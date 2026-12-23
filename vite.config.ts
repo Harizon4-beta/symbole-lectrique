@@ -27,13 +27,19 @@ e.respondWith(caches.match(r,{ignoreVary:true}).then(h=>h||fetch(r)))});
 /** L'artefact mono-fichier n'a ni manifeste ni icônes à côté de lui. */
 const strip = (): Plugin => ({ name: 'strip', enforce: 'pre', transformIndexHtml: { order: 'pre', handler: (h) => h.replace(/<link rel="(icon|apple-touch-icon|manifest)"[^>]*>\n?/g, '') } });
 
+/** Certains hébergeurs refusent le caractère U+FFFD, que des dépendances contiennent dans leurs chaînes. */
+const escaped = (): Plugin => ({
+  name: 'escaped', enforce: 'post',
+  generateBundle: { order: 'post', handler(_o, bundle) { for (const b of Object.values(bundle)) if (b.type === 'asset' && b.fileName.endsWith('.html')) b.source = b.source.toString().replaceAll('\uFFFD', '\\uFFFD'); } },
+});
+
 // Modules facultatifs de jsPDF (rendu HTML), inutiles ici : le PDF est produit depuis du SVG.
 const unused = Object.fromEntries(['html2canvas', 'dompurify', 'canvg'].map((m) => [m, fileURLToPath(new URL('./src/export/empty.ts', import.meta.url))]));
 
 export default defineConfig(({ mode }) => ({
   base: './',
   resolve: { alias: unused },
-  plugins: mode === 'single' ? [react(), strip(), viteSingleFile()] : [react(), offline()],
+  plugins: mode === 'single' ? [react(), strip(), viteSingleFile(), escaped()] : [react(), offline()],
   publicDir: mode === 'single' ? false : 'public',
   build: { target: 'es2022', outDir: mode === 'single' ? 'dist-single' : 'dist', chunkSizeWarningLimit: 1500 },
 }));
