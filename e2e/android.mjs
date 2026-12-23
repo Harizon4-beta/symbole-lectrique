@@ -83,7 +83,22 @@ const js = async (fn, ...args) => {
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
   return r.result.value;
 };
-const start = async () => { sh(`am start -W -n ${PKG}/.MainActivity`); await attach(); };
+/** Part du temps où le processeur de la tablette se repose, sur deux secondes. */
+const calm = async () => {
+  const read = () => sh('head -n 1 /proc/stat').split(/\s+/).slice(1, 9).map(Number), a = read();
+  await sleep(2000);
+  const d = read().map((v, i) => v - a[i]);
+  return (d[3] + d[4]) / d.reduce((s, v) => s + v, 0);
+};
+const repos = async (ms) => {
+  const t0 = Date.now(), etat = await until(async () => (await calm()) > 0.6, 'repos', ms).then(() => 'au repos', () => 'toujours occupée');
+  return `${etat} après ${((Date.now() - t0) / 1000).toFixed(0)} s`;
+};
+/**
+ * Démarrage à froid. Un émulateur n'a pas de carte graphique : il lui faut 3 à 7 s pour dessiner la première image, pendant
+ * lesquelles l'application attend son pilote. Un doigt posé à ce moment suffit pour qu'Android la déclare bloquée.
+ */
+const start = async () => { sh(`am start -W -n ${PKG}/.MainActivity`); await attach(); console.log(`   application ouverte, tablette ${await repos(30000)}`); };
 /** Place de la page à l'écran : sous la barre d'état, elle change avec l'orientation. */
 const measure = async () => { const w = await until(() => screen().find((n) => n.cls === 'android.webkit.WebView'), 'vue web'); view = { x: w.b[0], y: w.b[1], b: w.b, k: await js(() => devicePixelRatio) }; };
 const px = (p) => [Math.round(view.x + p.x * view.k), Math.round(view.y + p.y * view.k)].join(' ');
@@ -135,13 +150,8 @@ const pose = async (cat, id) => {
   await tap(`[data-sym="${id}"]`);
   return text('.toast span');
 };
-/** Part du temps où le processeur de la tablette se repose, sur deux secondes. */
-const calm = async () => {
-  const read = () => sh('head -n 1 /proc/stat').split(/\s+/).slice(1, 9).map(Number), a = read();
-  await sleep(2000);
-  const d = read().map((v, i) => v - a[i]);
-  return (d[3] + d[4]) / d.reduce((s, v) => s + v, 0);
-};
+/** Ce que faisait l'application lors du dernier blocage signalé par Android : les appels en cours de son fil d'interface. */
+const pile = () => (/"main" prio[^]*?(?=\n\s*\n|$)/.exec(sh(`dumpsys activity lastanr-traces 2>/dev/null || true`))?.[0] ?? '').split('\n').filter((l) => /^\s+(native:|at )/.test(l)).slice(0, 24).join('\n') || 'aucun';
 
 let failed = 0;
 async function scenario(name, fn) {
@@ -159,6 +169,8 @@ async function scenario(name, fn) {
     await tell('fenêtre', () => text('.modal h2')); await tell('message', () => text('.toast'));
     await tell('page', () => js(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 500)));
     await tell('journal', () => sh(`logcat -d -t 4000 | grep -iE '${PKG}|lowmemorykiller|render process|sandboxed_process' | grep -vE 'InputDispatcher|WindowManager: Relayout' | tail -n 25 || true`));
+    await tell('images lentes', () => sh(`logcat -d --pid=$(pidof -s ${PKG}) | grep -oE 'Davey! duration=[0-9]+ms|Skipped [0-9]+ frames' | tail -n 8 | tr '\\n' ' ' || true`));
+    await tell('blocage', () => pile());
     await shot(`echec-${name.slice(0, 24).normalize('NFD').replace(/[^a-z0-9]+/gi, '-')}`).catch(() => undefined);
   }
 }
@@ -379,8 +391,7 @@ console.log(`Android ${sh('getprop ro.build.version.release')} (API ${api}), ${s
 sh('input keyevent 82'); sh('logcat -c');
 adb('install', '-r', trial);
 // Une tablette qui vient de démarrer travaille encore : attendre qu'elle se repose, deux minutes au plus.
-const t0 = Date.now(), quiet = await until(async () => (await calm()) > 0.6, 'repos', 120000).then(() => 'au repos', () => 'toujours occupée');
-console.log(`Tablette ${quiet} après ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+console.log(`Tablette ${await repos(120000)}`);
 console.log(`Vue web : ${sh('for p in com.google.android.webview com.android.webview com.android.chrome; do dumpsys package $p | grep -m1 versionName; done; true').replace(/\s+/g, ' ')}`);
 assert.ok(!/android\.permission\.INTERNET/.test(sh(`dumpsys package ${PKG}`)), 'aucun accès au réseau');
 await (moderne ? complet() : ancien());
