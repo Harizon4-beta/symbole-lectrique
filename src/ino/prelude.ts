@@ -492,7 +492,8 @@ public:
   void __open(int n);
   HardwareSerial(int n) { __open(n); }
   void begin(unsigned long baud); void end(); int availableForWrite(); void flush();
-  void begin(unsigned long baud, int config, int rx = -1, int tx = -1) { begin(baud); }
+  void __pins(unsigned long baud, int rx, int tx);
+  void begin(unsigned long baud, int config, int rx = -1, int tx = -1) { __pins(baud, rx, tx); }
   operator bool() { return true; }
 #ifdef ESP32
   void setDebugOutput(bool on) {}
@@ -518,7 +519,86 @@ public:
 EspClass ESP;
 #endif
 `;
-export const CORE = TYPES + DEFS + BASE + TEXT;
+/* Minuteries d'un ESP32, et registres des ports d'un ATmega328P : l'adresse d'un port n'existe pas, seule sa valeur se lit et s'écrit. */
+const CHIP = `
+#ifdef ESP32
+#define ARDUINO_ISR_ATTR
+#define portMUX_TYPE int
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(m)
+#define portEXIT_CRITICAL(m)
+#define portENTER_CRITICAL_ISR(m)
+#define portEXIT_CRITICAL_ISR(m)
+#define portYIELD_FROM_ISR(...)
+#define pdTRUE 1
+#define pdFALSE 0
+#define pdPASS 1
+#define pdFAIL 0
+typedef int BaseType_t; typedef unsigned int UBaseType_t; typedef uint32_t TickType_t;
+typedef enum { ADC_0db, ADC_2_5db, ADC_6db, ADC_11db } adc_attenuation_t;
+void analogSetAttenuation(adc_attenuation_t attenuation) {}
+void analogSetPinAttenuation(uint8_t pin, adc_attenuation_t attenuation) {}
+struct hw_timer_t { uint32_t hz; uint64_t from; uint64_t kept; uint64_t end; uint64_t times; void (*f)(void *); void *a; uint8_t id; bool run; bool rep; };
+bool __used[4];
+void __alarm(int id, void (*f)(void *), void *a, uint64_t first, uint64_t every, uint64_t times);
+uint64_t timerRead(hw_timer_t *t) { if (!t->run) return t->kept; uint64_t n = (esp_timer_get_time() - t->from) * t->hz / 1000000ULL; return t->rep && t->end ? n % t->end : n; }
+void __arm(hw_timer_t *t) { uint64_t c = timerRead(t); __alarm(t->id, t->run && t->end ? t->f : NULL, t->a, c < t->end ? (t->end - c) * 1000000ULL / t->hz : 0, t->end * 1000000ULL / t->hz, t->rep ? t->times : 1); }
+hw_timer_t *timerBegin(uint32_t frequency) {
+#ifdef ESP32C3
+  int n = 2;
+#else
+  int n = 4;
+#endif
+  for (int i = 0; i < n; i++) if (!__used[i]) { __used[i] = true; hw_timer_t *t = new hw_timer_t(); t->id = i; t->hz = frequency; t->run = true; t->from = esp_timer_get_time(); return t; }
+  return NULL;
+}
+void timerWrite(hw_timer_t *t, uint64_t val) { t->kept = val; t->from = esp_timer_get_time() - val * 1000000ULL / t->hz; __arm(t); }
+void timerStop(hw_timer_t *t) { t->kept = timerRead(t); t->run = false; __arm(t); }
+void timerStart(hw_timer_t *t) { if (!t->run) { t->run = true; timerWrite(t, t->kept); } }
+void timerRestart(hw_timer_t *t) { timerWrite(t, 0); }
+void timerAlarm(hw_timer_t *t, uint64_t alarm_value, bool autoreload, uint64_t reload_count) { t->end = alarm_value; t->rep = autoreload; t->times = reload_count; __arm(t); }
+void timerAttachInterrupt(hw_timer_t *t, void (*userFunc)()) { t->f = (void (*)(void *))userFunc; t->a = NULL; __arm(t); }
+void timerAttachInterruptArg(hw_timer_t *t, void (*userFunc)(void *), void *arg) { t->f = userFunc; t->a = arg; __arm(t); }
+void timerDetachInterrupt(hw_timer_t *t) { t->f = NULL; __arm(t); }
+void timerEnd(hw_timer_t *t) { timerDetachInterrupt(t); __used[t->id] = false; delete t; }
+uint64_t timerReadMicros(hw_timer_t *t) { return timerRead(t) * 1000000ULL / t->hz; }
+uint64_t timerReadMillis(hw_timer_t *t) { return timerRead(t) * 1000ULL / t->hz; }
+double timerReadSeconds(hw_timer_t *t) { return (double)timerRead(t) / t->hz; }
+uint32_t timerGetFrequency(hw_timer_t *t) { return t->hz; }
+struct __Sem { int n; int max; };
+typedef __Sem *SemaphoreHandle_t;
+SemaphoreHandle_t xSemaphoreCreateCounting(int max, int n) { __Sem *s = new __Sem; s->n = n; s->max = max; return s; }
+SemaphoreHandle_t xSemaphoreCreateBinary() { return xSemaphoreCreateCounting(1, 0); }
+SemaphoreHandle_t xSemaphoreCreateMutex() { return xSemaphoreCreateCounting(1, 1); }
+BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t wait) { uint32_t t = millis(); while (!s->n) { if (millis() - t >= wait) return pdFALSE; vTaskDelay(1); } s->n--; return pdTRUE; }
+BaseType_t xSemaphoreGive(SemaphoreHandle_t s) { if (s->n >= s->max) return pdFALSE; s->n++; return pdTRUE; }
+#define xSemaphoreGiveFromISR(s, w) xSemaphoreGive(s)
+#else
+uint8_t __portGet(uint8_t r); void __portSet(uint8_t r, uint8_t v);
+class __Port {
+  uint8_t r;
+public:
+  __Port(uint8_t n) { r = n; }
+  operator uint8_t() const { return __portGet(r); }
+  __Port &operator=(uint8_t v) { __portSet(r, v); return *this; }
+  __Port &operator=(const __Port &p) { __portSet(r, __portGet(p.r)); return *this; }
+  __Port &operator|=(uint8_t v) { __portSet(r, __portGet(r) | v); return *this; }
+  __Port &operator&=(uint8_t v) { __portSet(r, __portGet(r) & v); return *this; }
+  __Port &operator^=(uint8_t v) { __portSet(r, __portGet(r) ^ v); return *this; }
+};
+#define PINB __Port(0)
+#define DDRB __Port(1)
+#define PORTB __Port(2)
+#define PINC __Port(3)
+#define DDRC __Port(4)
+#define PORTC __Port(5)
+#define PIND __Port(6)
+#define DDRD __Port(7)
+#define PORTD __Port(8)
+${[...'BCD'].map((p) => Array.from({ length: p === 'B' ? 6 : p === 'C' ? 6 : 8 }, (_, k) => `#define P${p}${k} ${k}\n#define DD${p}${k} ${k}\n#define PORT${p}${k} ${k}\n#define PIN${p}${k} ${k}`).join('\n')).join('\n')}
+#endif
+`;
+export const CORE = TYPES + DEFS + BASE + TEXT + CHIP;
 /** Broches nommées, différentes sur chaque carte. */
 export const PINS: Record<string, string> = {
   uno: 'static const uint8_t SS = 10, MOSI = 11, MISO = 12, SCK = 13, SDA = 18, SCL = 19, A0 = 14, A1 = 15, A2 = 16, A3 = 17, A4 = 18, A5 = 19, A6 = 20, A7 = 21;',

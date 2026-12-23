@@ -25,9 +25,12 @@ export class Vm<H = unknown> {
   readonly hints = new Map<string, { msg: string; line: number }>();
   /** Une fonction interne demande que la carte se mette à jour avant de continuer. */
   sync = false;
-  /** Interruptions en attente, et masquées par noInterrupts(). */
-  private irq: number[] = [];
+  /** Interruptions en attente, avec la valeur à leur donner, et masquées par noInterrupts(). */
+  private irq: { f: number; a?: Val }[] = [];
   masked = false;
+  /** Instant où sonne la prochaine minuterie, et ce qu'elle fait alors. */
+  bell = Infinity;
+  strike: () => void = () => { this.bell = Infinity; };
   private s: Val[] = [];
   private sp = 0;
   private pc = 0;
@@ -47,7 +50,7 @@ export class Vm<H = unknown> {
     for (const [a, l] of this.b.image) this.mem.set(l, a);
     this.us = this.wake = this.sp = this.pc = this.slept = 0;
     this.fault = undefined; this.sync = this.masked = false; this.isr = -1;
-    this.irq = []; this.calls = []; this.hints.clear();
+    this.irq = []; this.calls = []; this.hints.clear(); this.bell = Infinity;
     this.fp = this.b.map.stack; this.top = this.fp + this.b.fns[0].frame;
     this.texts = [undefined]; this.free = []; this.limit = 512; this.ring = 0; this.blocks = [];
   }
@@ -145,8 +148,8 @@ export class Vm<H = unknown> {
   /* ── Exécution ── */
   /** Attend : l'exécution reprend `us` microsecondes plus tard. */
   sleep(us: number) { this.wake = this.us + Math.max(0, us); }
-  /** Demande une interruption : la fonction `f` s'exécute dès que possible. */
-  interrupt(f: number) { if (f && this.irq.length < 16 && !this.irq.includes(f)) this.irq.push(f); }
+  /** Demande une interruption : la fonction `f` s'exécute dès que possible, avec la valeur `a`. */
+  interrupt(f: number, a?: Val) { if (f && this.irq.length < 16 && !this.irq.some((x) => x.f === f && x.a === a)) this.irq.push({ f, a }); }
   get waiting() { return this.wake > this.us; }
 
   /** Avance jusqu'à l'instant `until`. S'arrête avant si `sync` est demandé. */
@@ -172,15 +175,23 @@ export class Vm<H = unknown> {
       for (let i = l.length - 1; i >= 0; i--) { const q = l[i], v = S[--sp]; if (q.r < 0) this.copy(base + q.off, v as number, q.n); else this.put(q.r, base + q.off, v); }
       fp = base; top = z; pc = e.pc;
     };
-    /** Avant de continuer : attentes et interruptions. Faux : la tranche de temps est finie. */
+    /** Avant de continuer : attentes, minuteries et interruptions. Faux : la tranche de temps est finie. */
     const ready = (): boolean => {
-      if (this.isr < 0 && this.irq.length && !this.masked) {
-        const f = this.irq.shift()!, e = fns[f - 1];
-        if (e && !e.args.length && e.pc >= 0) { this.slept = this.wake; this.wake = 0; this.isr = F.length; enter(f - 1); }
+      for (;;) {
+        if (this.us >= this.bell) this.strike();
+        if (this.isr < 0 && this.irq.length && !this.masked) {
+          const { f, a } = this.irq.shift()!, e = fns[f - 1];
+          if (e && e.args.length < 2 && e.pc >= 0) { this.slept = this.wake; this.wake = 0; this.isr = F.length; if (e.args.length) S[sp++] = a ?? 0; enter(f - 1); }
+        }
+        const stop = Math.min(until, this.bell);
+        if (this.wake > this.us) {
+          this.us = Math.max(this.us, Math.min(this.wake, stop));
+          if (this.us >= this.bell && this.us < until) continue;
+          if (this.wake > this.us) return false;
+        }
+        lim = (stop - this.us) / STEP;
+        return this.us < until;
       }
-      if (this.wake > this.us) { if (this.wake > until) { this.us = Math.max(this.us, until); return false; } this.us = this.wake; }
-      lim = (until - this.us) / STEP;
-      return lim > 0;
     };
     if (!ready()) { save(pc); return; }
     for (;;) {
@@ -255,7 +266,7 @@ export class Vm<H = unknown> {
           sp -= k;
           if (code[pc + 2]) S[sp++] = v as Val;
           pc += 3;
-          if (this.wake > this.us || this.us >= until || this.irq.length) { save(pc); if (!ready()) { save(pc); return; } } else lim = (until - this.us) / STEP;
+          if (this.wake > this.us || this.us >= until || this.us >= this.bell || this.irq.length) { save(pc); if (!ready()) { save(pc); return; } } else lim = (Math.min(until, this.bell) - this.us) / STEP;
           if (this.sync) { save(pc); return; }
           break;
         }

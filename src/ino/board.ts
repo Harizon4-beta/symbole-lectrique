@@ -1,3 +1,4 @@
+import type { Val } from './ops';
 import { AGAIN, type Vm } from './vm';
 
 /** Cartes programmables : `pins` : broches qui existent ; `adc` : broches qui mesurent une tension ; `pwm` : broches qui produisent des impulsions réglables. */
@@ -45,7 +46,9 @@ export type Screen =
   | { k: 'digits'; segs: number[]; bright: number }
   | { k: 'leds'; rgb: string[] };
 interface Edge { t: number; v: number }
-interface Uart { n: number; baud: number; busy: number; log: string; count: number; input: number[] }
+/** Liaison série. `n` : 0 pour la prise USB ; `rx`, `tx` : ses broches ; `t` : dernière réception servie, en µs. */
+interface Uart { n: number; baud: number; busy: number; log: string; count: number; input: number[]; rx: number; tx: number; t: number }
+interface Timer { f: number; a?: Val; at: number; every: number; left: number }
 interface Watch { f: number; mode: number; was: number }
 type M = Vm<Board>;
 const same = (a: Port | undefined, b: Port) => !!a && a.m === b.m && a.v === b.v && a.hz === b.hz && a.deg === b.deg && a.tag === b.tag;
@@ -84,10 +87,13 @@ export class Board {
   private sinks = new Map<number, (m: M, s: string) => void>();
   private queues = new Map<number, number[]>();
   private bits = new Map<number, number>();
+  private timers = new Map<string, Timer>();
+  /** Appelés après chaque calcul du schéma : modules qui parlent d'eux-mêmes. */
+  readonly ticks = new Map<string, (m: M) => void>();
 
   constructor(readonly model: Model, readonly wires: Wires = BARE) { this.spec = MODELS[model]; this.adc = this.spec.adcMax; }
   reset() {
-    for (const l of [this.ports, this.shown, this.dirty, this.inputs, this.screens, this.outs, this.kept, this.edges, this.watched, this.uarts, this.sinks, this.queues, this.bits]) l.clear();
+    for (const l of [this.ports, this.shown, this.dirty, this.inputs, this.screens, this.outs, this.kept, this.edges, this.watched, this.uarts, this.sinks, this.queues, this.bits, this.timers, this.ticks]) l.clear();
     this.adc = this.spec.adcMax; this.seed = this.dice = 1; this.wide = 1n; this.seeded = this.calm = this.turned = false; this.rev++;
   }
 
@@ -152,6 +158,10 @@ export class Board {
     const k = v === 255 ? 255 : v & 255;
     if (!this.spec.pwm.includes(pin)) { m.hint(`La broche ${this.label(pin)} ne produit pas d’impulsions réglables : analogWrite n’y donne que 0 ou 1. Utilisez 3, 5, 6, 9, 10 ou 11`); this.set(m, pin, { m: 'out', v: v >= 128 ? 1 : 0 }); return; }
     if ((pin === 9 || pin === 10) && [...this.ports.values()].some((p) => p.deg !== undefined)) { m.hint(`Avec la bibliothèque Servo, analogWrite ne fonctionne plus sur les broches 9 et 10 : prenez 3, 5, 6 ou 11`); this.set(m, pin, { m: 'out', v: v >= 128 ? 1 : 0 }); return; }
+    if (pin === 3 || pin === 11) {
+      if (this.timing('t2')) m.hint(`MsTimer2 occupe la minuterie des broches 3 et 11 : analogWrite n’y fonctionne plus`);
+      else if ([...this.ports.values()].some((p) => p.tag && p.hz)) m.hint(`Pendant que tone() joue, analogWrite ne fonctionne pas sur les broches 3 et 11`);
+    } else if ((pin === 9 || pin === 10) && this.timing('t1')) m.hint(`TimerOne occupe la minuterie des broches 9 et 10 : écrivez Timer1.pwm(${pin}, valeur) au lieu d’analogWrite`);
     this.set(m, pin, { m: 'out', v: k / 255, hz: k > 0 && k < 255 ? (pin === 5 || pin === 6 ? 980 : 490) : undefined });
   }
   resolution(pin: number, bits: number) { this.bits.set(pin, bits); }
@@ -236,6 +246,7 @@ export class Board {
   }
   /** Regarde les broches surveillées, après un calcul du schéma. */
   poll(m: M) {
+    for (const f of this.ticks.values()) f(m);
     const [change, fall, rise] = this.spec.esp ? [3, 2, 1] : [1, 2, 3];
     for (const [pin, w] of this.watched) {
       const v = this.wires.level(pin), was = w.was;
@@ -244,9 +255,43 @@ export class Board {
     }
   }
 
+  /** Minuterie : appelle `f` toutes les `every` µs, `left` fois, et la première fois après `first` µs. Sans `f`, elle s'arrête. */
+  timer(m: M, key: string, f: number, every = 0, left = Infinity, a?: Val, first = every) {
+    if (f) { const n = Math.max(20, every); this.timers.set(key, { f, a, every: n, at: m.us + Math.max(first, 5), left }); } else this.timers.delete(key);
+    m.strike = () => {
+      for (const [k, t] of this.timers) if (t.at <= m.us) { m.interrupt(t.f, t.a); if (--t.left > 0) t.at += (Math.floor((m.us - t.at) / t.every) + 1) * t.every; else this.timers.delete(k); }
+      m.bell = Math.min(...[...this.timers.values()].map((t) => t.at));
+    };
+    m.bell = Math.min(...[...this.timers.values()].map((t) => t.at));
+  }
+  timing(key: string) { return this.timers.has(key); }
+
   /* ── Liaison série ── */
-  openSerial(at: number, n: number) { this.uarts.set(at, { n, baud: 0, busy: 0, log: '', count: 0, input: [] }); }
-  begin(m: M, at: number, baud: number) { const u = this.uarts.get(at); if (u) { u.baud = baud; u.busy = m.us; } }
+  openSerial(at: number, n: number, rx = -1, tx = -1) { this.uarts.set(at, { n, baud: 0, busy: 0, log: '', count: 0, input: [], rx, tx, t: 0 }); }
+  begin(m: M, at: number, baud: number, rx = -1, tx = -1) {
+    const u = this.uarts.get(at);
+    if (!u) return;
+    u.baud = baud; u.busy = u.t = m.us;
+    if (rx >= 0) u.rx = rx;
+    if (tx >= 0) u.tx = tx;
+    if (u.n) this.ticks.set(`uart:${at}`, (x) => this.hear(x, u));
+  }
+  /** Module qui parle sur la broche de réception d'une liaison série : un récepteur GPS envoie chaque seconde ce qu'il sait. */
+  private hear(m: M, u: Uart) {
+    const p = this.near(u.rx, 'sn-gps', 'co-bt'), from = u.t;
+    u.t = m.us;
+    if (!u.baud || !p) return;
+    if (/^RX/.test(p.n)) { m.hint(`La broche ${this.label(u.rx)}, qui reçoit, est raccordée à ${p.n} de ${p.tag} : croisez les deux fils, car l’un écoute ce que l’autre envoie`); return; }
+    if (!p.on) { m.hint(`${p.tag} n’est pas alimenté`); return; }
+    if (u.baud !== 9600) { m.hint(`${p.tag} parle à 9600 bauds : ouvrez cette liaison avec begin(9600)`); return; }
+    if (p.kind !== 'sn-gps') return;
+    const max = this.spec.esp ? 256 : 64;
+    // Le GPS donne l'heure universelle.
+    const utc = this.clock + this.t0 + new Date().getTimezoneOffset() * 60000;
+    for (let k = Math.floor(from / 1e6); k * 1e6 <= m.us; k++) for (const c of nmea(utc + k * 1000, k > 3).slice(Math.max(0, Math.floor((from - k * 1e6) * 0.00096)), Math.max(0, Math.floor((m.us - k * 1e6) * 0.00096)))) {
+      if (u.input.length < max) u.input.push(c.charCodeAt(0)); else m.hint(`Des caractères envoyés par ${p.tag} sont perdus : le croquis ne les lit pas assez souvent. Évitez delay() dans loop()`);
+    }
+  }
   print(m: M, at: number, s: string) {
     const u = this.uarts.get(at);
     if (!u) { this.sinks.get(at)?.(m, s); return; }
@@ -263,6 +308,8 @@ export class Board {
   input(_m: M, at: number): number[] { return this.uarts.get(at)?.input ?? this.queues.get(at) ?? []; }
   /** Moniteur série : le port de la prise USB. */
   get usb(): Uart | undefined { for (const u of this.uarts.values()) if (!u.n) return u; return undefined; }
+  /** Autres liaisons série ouvertes, avec le module raccordé. */
+  get links() { return [...this.uarts].filter(([, u]) => u.n && u.baud).map(([id, u]) => { const p = [...this.wires.parts(u.tx), ...this.wires.parts(u.rx)].find((x) => /^(co|sn|mcu)-/.test(x.kind)); return { id, u, p, name: p ? p.tag : `${u.rx < 0 ? '–' : this.label(u.rx)}, ${u.tx < 0 ? '–' : this.label(u.tx)}` }; }); }
   typed() { return !!this.usb?.input.length; }
 
   /* ── Appareils raccordés ── */
@@ -275,6 +322,14 @@ export class Board {
   /** Heure et date, en ms comme Date.UTC. */
   date(m: M) { return this.clock + this.t0 + m.us / 1000; }
   show(id: string, s: Screen) { this.screens.set(id, s); this.rev++; }
+}
+/** Ce qu'envoie un récepteur GPS à l'heure `t` : position, altitude, date et vitesse. Il lui faut un moment pour trouver ses satellites. */
+function nmea(t: number, fix: boolean): string {
+  const d = new Date(t), two = (n: number) => String(n).padStart(2, '0'), h = `${two(d.getUTCHours())}${two(d.getUTCMinutes())}${two(d.getUTCSeconds())}.00`, at = '4851.50400,N,00217.67000,E';
+  return [
+    fix ? `GPRMC,${h},A,${at},0.050,,${two(d.getUTCDate())}${two(d.getUTCMonth() + 1)}${two(d.getUTCFullYear() % 100)},,,A` : `GPRMC,${h},V,,,,,,,,,,N`,
+    fix ? `GPGGA,${h},${at},1,08,1.01,35.0,M,46.1,M,,` : `GPGGA,${h},,,,,0,00,99.99,,,,,,`,
+  ].map((s) => `$${s}*${[...s].reduce((x, c) => x ^ c.charCodeAt(0), 0).toString(16).toUpperCase().padStart(2, '0')}\r\n`).join('');
 }
 /** Nombres écrits dans le réglage d'un capteur : « 25 °C · 60 % » donne 25 et 60. */
 export const numbers = (s: string) => (s.match(/[-−]?\d+(?:,\d+)?/g) ?? []).map((n) => Number(n.replace('−', '-').replace(',', '.')));

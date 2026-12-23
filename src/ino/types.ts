@@ -120,3 +120,5 @@ export function show(t: T): string {
 }
 /** Signature d'une fonction, pour les messages. */
 export const sign = (f: Fn) => `${f.rec && f.n !== f.rec.n ? `${f.rec.n}::` : ''}${f.n}(${[...f.ps.map((p) => `${show(p.t)}${p.n ? ` ${p.n}` : ''}`), ...(f.rest ? ['…'] : [])].join(', ')})`;
+/** Table que l'on interroge avec un nom écrit par l'utilisateur : « toString » n'y trouve rien d'autre que ce qu'elle contient. */
+export const dict = <V>(o: Record<string, V>): Partial<Record<string, V>> => Object.assign(Object.create(null), o);

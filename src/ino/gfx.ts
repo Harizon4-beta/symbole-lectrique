@@ -315,16 +315,16 @@ const TFT = (cls: string, w: number, h: number, colors: string, more: string) =>
 #include <Adafruit_GFX.h>
 ${colors}
 class ${cls} : public Adafruit_GFX {
-  int8_t _cs, _dc, _rst, _mosi, _sck;
+  int8_t _cs, _dc, _rst, _mosi, _sck; SPIClass *_bus = NULL;
   void __open(int w, int h);
   bool __panel(int cs, int dc, int mosi, int sck);
   void __init(int cs, int dc, int mosi, int sck, int rst) { _cs = cs; _dc = dc; _mosi = mosi; _sck = sck; _rst = rst; __open(${w}, ${h}); }
 public:
-  ${cls}(int8_t cs, int8_t dc, int8_t rst = -1) { __init(cs, dc, MOSI, SCK, rst); }
+  ${cls}(int8_t cs, int8_t dc, int8_t rst = -1) { __init(cs, dc, MOSI, SCK, rst); _bus = &SPI; }
   ${cls}(int8_t cs, int8_t dc, int8_t mosi, int8_t sclk, int8_t rst) { __init(cs, dc, mosi, sclk, rst); }
   ${cls}(int8_t cs, int8_t dc, int8_t mosi, int8_t sclk, int8_t rst, int8_t miso) { __init(cs, dc, mosi, sclk, rst); }
-  ${cls}(SPIClass *spi, int8_t cs, int8_t dc, int8_t rst = -1) { __init(cs, dc, MOSI, SCK, rst); }
-  void __start() { pinMode(_cs, OUTPUT); digitalWrite(_cs, HIGH); pinMode(_dc, OUTPUT); digitalWrite(_dc, HIGH); if (_rst >= 0) { pinMode(_rst, OUTPUT); digitalWrite(_rst, HIGH); } __panel(_cs, _dc, _mosi, _sck); delay(150); }
+  ${cls}(SPIClass *spi, int8_t cs, int8_t dc, int8_t rst = -1) { __init(cs, dc, MOSI, SCK, rst); _bus = spi; }
+  void __start() { if (_bus) { _mosi = _bus->__mosi; _sck = _bus->__sck; } pinMode(_cs, OUTPUT); digitalWrite(_cs, HIGH); pinMode(_dc, OUTPUT); digitalWrite(_dc, HIGH); if (_rst >= 0) { pinMode(_rst, OUTPUT); digitalWrite(_rst, HIGH); } __panel(_cs, _dc, _mosi, _sck); delay(150); }
   static uint16_t color565(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
   void invertDisplay(bool i) {}
   void setSPISpeed(uint32_t freq) {}

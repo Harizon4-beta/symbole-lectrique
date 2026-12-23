@@ -1,7 +1,7 @@
 import { faultAt, Fault, type Note, type Tok } from './lex';
 import { cvt, Gen, gives, num, rel, shift, steady, two, una, type Entry, type Label, type X } from './gen';
 import { ADD, ARI, DIV, INV, JMP, MOD, MUL, NEG, NOT, REL, SHL, SHR, SUB, bin, type Val } from './ops';
-import { homeOf, nearest } from './parse';
+import { absent, nearest, renewed } from './parse';
 import {
   B1, constant, isFloat, isUnsigned, isWide, ptr, recOf, same, show, sign, SIZE, U16, U32, VOID,
   type Arr, type Enum, type Ex, type Fn, type FnT, type Init, type Item, type Num, type Nums, type Ptr, type Rec, type St, type T, type Target, type VarDecl,
@@ -29,7 +29,6 @@ const isNum = (t: T): t is Num => t.k === 'num';
 const many = (n: number, w: string) => `${n} ${w}${n > 1 ? 's' : ''}`;
 const RANGE: Record<number, [number, number]> = { 1: [-128, 127], 2: [0, 255], 3: [-32768, 32767], 4: [0, 65535], 5: [-2147483648, 2147483647], 6: [0, 4294967295] };
 /** Objets des bibliothèques, pour annoncer celle qui manque. */
-const OBJECT: Record<string, string> = { Wire: 'Wire.h', SPI: 'SPI.h', EEPROM: 'EEPROM.h' };
 const AUTO = 'auto';
 /** Fin de la mémoire, gardée pour les textes que prête c_str(). */
 export const LENT = 4096;
@@ -60,7 +59,7 @@ export class Checker {
   private pr: number;
   private nul: V['t'];
 
-  constructor(readonly num: Nums, readonly g: Target, private native: (f: Fn, more: boolean) => number, private macros: Iterable<string>) {
+  constructor(readonly num: Nums, readonly g: Target, private native: (f: Fn, more: boolean) => number, private macros: Iterable<string>, private lost: string[] = []) {
     this.map = { ...(g.esp ? ESP_MAP : AVR_MAP), heap: 0 };
     this.mem = new Uint8Array(this.map.size);
     this.view = new DataView(this.mem.buffer);
@@ -200,11 +199,11 @@ export class Checker {
   private unknown(n: string, p: Tok, call: boolean): Fault {
     if (this.seen.has(n)) return faultAt(p, '');
     this.seen.add(n);
-    if (OBJECT[n] ?? homeOf(n)) return faultAt(p, `« ${n} » vient d’une bibliothèque : ajoutez #include <${OBJECT[n] ?? homeOf(n)}> en haut du croquis`);
     const all = new Set<string>([...this.scopes.flatMap((s) => [...s.m.keys()]), ...(this.fn?.rec ? [...this.fn.rec.fields, ...this.fn.rec.fns].map((f) => f.n) : []), ...[...this.glob.keys(), ...this.macros].filter((k) => !k.startsWith('_') && !k.includes('::'))]);
     if (this.fn?.sees?.has(n)) return faultAt(p, `« ${n} » appartient à la fonction qui entoure celle-ci : l’application ne sait pas la lui transmettre. Déclarez « ${n} » en haut du croquis`);
     const near = nearest(n, [...all].filter((k) => { const s = this.local(k) ?? this.glob.get(k); return !s || !call || s.k === 'fn'; })) ?? nearest(n, all);
-    const hint = near ? `. Vouliez-vous écrire « ${near} » ?` : '';
+    const no = near && near.toLowerCase() === n.toLowerCase() ? undefined : absent(n, this.g.esp, near ? [] : this.lost), hint = near ? `. Vouliez-vous écrire « ${near} » ?` : '';
+    if (no) return faultAt(p, no);
     return faultAt(p, call ? `La fonction « ${n} » n’existe pas${hint || ' : écrivez-la, ou ajoutez la bibliothèque (#include) qui l’apporte'}` : `« ${n} » n’est pas déclaré${hint || ' : ajoutez par exemple « int ' + n + ' = 0; » avant de l’utiliser'}`);
   }
   /** Membre d'un objet, cherché aussi dans la classe dont il hérite. */
@@ -282,7 +281,7 @@ export class Checker {
       return 3 + Math.min(...l, Infinity) / 10;
     }
     const a = v.t.k === 'arr' ? ptr(v.t.of) : v.t;
-    if (a.k === 'rec') { if (!own) return Infinity; const op = this.outOf(a, t, false); return op ? 3 : Infinity; }
+    if (a.k === 'rec') { if (!own) return Infinity; const op = this.outOf(a, t, false); return op ? 3 + this.cost({ t: op.ret, lv: false, x: num(0), p: v.p }, t, false) / 10 : Infinity; }
     if (t.k === 'num') {
       if (a.k === 'ptr') return v.nil ? 2.8 : t.r === B1 ? 2.9 : Infinity;
       if (a.k !== 'num') return Infinity;
@@ -443,7 +442,8 @@ export class Checker {
     if (!l.length) throw faultAt(p, `« ${n} » n’accepte pas ces valeurs (${args.map((a) => (a.list ? '{…}' : show(plain(a.t)))).join(', ')}) : ${this.forms(from)}`);
     const ok = l.filter((f) => !f.gone && args.length >= f.ps.filter((q) => !q.def).length && (f.rest || args.length <= f.ps.length));
     if (!ok.length) {
-      const f = l[0], need = f.ps.filter((q) => !q.def).length, c = f.n === f.rec?.n;
+      const f = l[0], need = f.ps.filter((q) => !q.def).length, c = f.n === f.rec?.n, now = this.g.esp && f.lib && !f.rec && renewed(n);
+      if (now) throw faultAt(p, `« ${n} » a changé avec la version 3 des cartes ESP32 : écrivez ${now}`);
       if (l.length === 1) throw faultAt(p, `« ${n} » ${c ? 'se crée avec' : 'attend'} ${f.ps.length === 0 ? 'zéro valeur : les parenthèses restent vides' : `${need < f.ps.length ? `de ${need} à ${f.ps.length} valeurs` : many(need, 'valeur')}, ${sign(f).replace(/^[^(]*/, '')}`}. Il y en a ${args.length}`);
       throw faultAt(p, `« ${n} » n’accepte pas ${args.length ? many(args.length, 'valeur') : 'des parenthèses vides'} : ${this.forms(l)}`);
     }
@@ -460,7 +460,9 @@ export class Checker {
     const beats = (a: number[], b: number[]) => a.every((x, i) => x <= b[i]) && a.some((x, i) => x < b[i]);
     const best = can.filter((a) => can.every((b) => a === b || beats(a.c, b.c)));
     if (best.length) return best[0].f;
-    const top = can.filter((a) => !can.some((b) => beats(b.c, a.c)));
+    const top = can.filter((a) => !can.some((b) => beats(b.c, a.c))), own = top.filter((x) => from.includes(x.f));
+    // À égalité, une fonction ordinaire passe avant un modèle.
+    if (own.length === 1) return own[0].f;
     if (top[0].f.lib && !top[0].f.rec) return top[0].f;
     throw faultAt(p, `« ${n} » existe en plusieurs versions qui conviennent toutes (${args.map((a) => show(plain(a.t))).join(', ')}) : précisez le type, par exemple avec (int)`);
   }
@@ -472,7 +474,7 @@ export class Checker {
       // Une valeur par défaut ne voit pas les variables de la fonction qui appelle.
       const s = this.scopes, was = this.fn;
       this.scopes = []; this.fn = f.rec ? { ...f, stat: true } : undefined;
-      try { return this.param({ ...this.ex(q.def!), p }, q.t); } finally { this.scopes = s; this.fn = was; }
+      try { const v = this.ex(q.def!); return this.param(v.p.k === 'num' ? v : { ...v, p }, q.t); } finally { this.scopes = s; this.fn = was; }
     });
     for (const a of args.slice(f.ps.length)) l.push(this.extra(a));
     return l;
@@ -767,7 +769,7 @@ export class Checker {
     return { t, lv: false, x: f === '-' ? una(NEG, t.r, x) : f === '~' ? una(INV, t.r, x) : x, p };
   }
   private step(v: V, f: string, post: boolean, p: Tok): V {
-    if (!v.fns && v.t.k === 'rec') { const l = this.methods(v.t, `operator${f}`); if (l.length) return this.invoke(l.find((x) => x.ps.length === Number(post)) ?? l[0], v, l[0].ps.length ? [{ t: this.num.int, lv: false, x: num(0), p }] : [], p); }
+    if (!v.fns && v.t.k === 'rec') { const l = this.methods(v.t, `operator${f}`); if (l.length) { const g = l.find((x) => x.ps.length === Number(post)) ?? l[0]; return this.invoke(g, v, g.ps.length ? [{ t: this.num.int, lv: false, x: num(0), p }] : [], p); } }
     const s = v.s;
     if (s?.loc && !s.set && v.x.o === 'loc') this.rv(v);
     this.writable(v, p, 'modifier');
@@ -863,8 +865,10 @@ export class Checker {
     }
     const a = this.ex(e.a);
     if (!a.fns && a.t.k === 'rec') {
-      this.writable(a, e.a.p);
-      const b = this.ex(e.b), l = this.methods(a.t, `operator${f}`);
+      const l = this.methods(a.t, `operator${f}`);
+      // Un objet renvoyé par une fonction peut recevoir une valeur si sa classe le prévoit : EEPROM[3] = 7.
+      if (a.lv || a.t.cst || !l.length || a.t.n === 'String') this.writable(a, e.a.p);
+      const b = this.ex(e.b);
       if (l.length && (f !== '=' || b.list || b.fns || !this.derived(b.t, a.t))) { const g = l.length === 1 && f === '=' && this.cost(b, l[0].ps[0].t) === Infinity ? undefined : this.tryPick(l, b, a); if (g) return this.invoke(g, a, [b], p); if (f !== '=') { if (!b.list) this.rv(b); throw this.sum(a, b, f, p); } }
       if (f === '=') { const g = !b.list && !b.fns && this.derived(b.t, a.t) ? l.find((x) => x.ps[0].t.k === 'ref' && same(x.ps[0].t.to, a.t)) : undefined; if (g) return this.invoke(g, a, [b], p); return { t: a.t, lv: true, x: { o: 'cp', a: a.x, b: this.conv(b, plain(a.t), e.b.p).x, n: this.size(a.t), p }, p }; }
       const op = this.overload(f.slice(0, -1), a, b, p);

@@ -18,6 +18,8 @@ const lower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase()), upper 
 const long = (m: M, v: number, base: number) => inBase(v < 0 && base !== 10 && single(m) ? v + 2 ** 32 : v, base, false);
 const int = (v: bigint, max: number) => Number(v > BigInt(max) ? max : v < BigInt(-max - 1) ? -max - 1 : v);
 const rest = (s: Val[], i: number, n: number, from: number) => s.slice(i + from, i + n);
+/** Broches d'un port, et sorte de registre : 0 pour PIN, 1 pour DDR, 2 pour PORT. */
+const port = (r: number): [number[], number] => [[[8, 9, 10, 11, 12, 13], [14, 15, 16, 17, 18, 19], [0, 1, 2, 3, 4, 5, 6, 7]][Math.floor(r / 3)], r % 3];
 
 export const CORE_NATIVES: Record<string, Fn> = {
   /* ── Temps ── */
@@ -50,6 +52,26 @@ export const CORE_NATIVES: Record<string, Fn> = {
   attachInterrupt: (m, s, i) => m.host.watch(m, s[i], s[i + 1], s[i + 2]),
   detachInterrupt: (m, s, i) => m.host.watch(m, s[i], 0, 0),
   __mask: (m, s, i) => { m.masked = !!s[i]; },
+  __alarm: (m, s, i) => m.host.timer(m, `h${s[i]}`, s[i + 1], Number(s[i + 4]), Number(s[i + 5]) || Infinity, s[i + 2], Number(s[i + 3])),
+  // Registres des ports : pour chaque port, PIN lit les niveaux, DDR choisit les sorties, PORT commande les sorties et les résistances de rappel.
+  __portGet: (m, s, i) => {
+    const [pins, k] = port(s[i]);
+    let v = 0;
+    for (const [b, pin] of pins.entries()) {
+      const p = m.host.ports.get(pin), out = p?.m === 'out';
+      if (k === 1 ? out : k === 2 ? p?.m === 'up' || (out && p!.v >= 0.5) : false) v |= 1 << b;
+      if (!k) { const l = m.host.read(m, pin); if (l === AGAIN) return AGAIN; if (l) v |= 1 << b; }
+    }
+    return v;
+  },
+  __portSet: (m, s, i) => {
+    const [pins, k] = port(s[i]), v = s[i + 1], h = m.host;
+    for (const [b, pin] of pins.entries()) {
+      const p = h.ports.get(pin), out = p?.m === 'out', on = p?.m === 'up' || (out && p!.v >= 0.5), bit = (v >> b) & 1;
+      if (k === 1) { if (!!bit !== out) h.set(m, pin, bit ? { m: 'out', v: Number(on) } : { m: on ? 'up' : 'in', v: 0 }); }
+      else if (k === 2 || bit) { const w = k ? bit : Number(!on); if (out) h.write(m, pin, w); else if (!!w !== on) h.set(m, pin, { m: w ? 'up' : 'in', v: 0 }); }
+    }
+  },
 
   /* ── Hasard ── */
   random: (m, s, i) => {
@@ -150,7 +172,8 @@ export const CORE_NATIVES: Record<string, Fn> = {
   'Print.printf': (m, s, i, n) => put(m, s[i], format(m as Vm, m.cstr(s[i + 1]), rest(s, i, n, 2), true)),
 
   /* ── Liaison série ── */
-  'HardwareSerial.__open': (m, s, i) => m.host.openSerial(s[i], s[i + 1]),
+  'HardwareSerial.__open': (m, s, i) => m.host.openSerial(s[i], s[i + 1], ...(({ 1: m.host.model === 'c3' ? [18, 19] : [15, 16], 2: [19, 20] } as Record<number, number[]>)[s[i + 1]] ?? [])),
+  'HardwareSerial.__pins': (m, s, i) => m.host.begin(m, s[i], s[i + 1], s[i + 2], s[i + 3]),
   'HardwareSerial.begin': (m, s, i) => m.host.begin(m, s[i], s[i + 1]),
   'HardwareSerial.end': (m, s, i) => m.host.begin(m, s[i], 0),
   'HardwareSerial.availableForWrite': () => 63,

@@ -1,5 +1,6 @@
+import { homeOf } from './libs';
 import { faultAt, Fault, type Note, type Tok } from './lex';
-import { F32, constant, numbers, ptr, recOf, same, show, sign, VOID, type Arr, type Enum, type Ex, type Fn, type Init, type Item, type Nums, type Param, type Rec, type St, type T, type Target, type VarDecl } from './types';
+import { F32, constant, dict, numbers, ptr, recOf, same, show, sign, VOID, type Arr, type Enum, type Ex, type Fn, type Init, type Item, type Nums, type Param, type Rec, type St, type T, type Target, type VarDecl } from './types';
 
 /* Analyse d'un croquis : de la suite de mots à l'arbre des fonctions, instructions et expressions. S'arrête à la première erreur d'écriture. */
 
@@ -8,14 +9,30 @@ const SPEC = new Set([...BASE, 'struct', 'class', 'union', 'enum', 'const', 'vol
 const WORDS = new Set([...SPEC, 'if', 'else', 'while', 'do', 'for', 'switch', 'case', 'default', 'break', 'continue', 'return', 'goto', 'new', 'delete', 'sizeof', 'this', 'true', 'false', 'nullptr', 'NULL', 'operator', 'public', 'private', 'protected', 'friend', 'template', 'using', 'namespace', 'throw', 'try', 'catch', 'asm', 'static_cast', 'reinterpret_cast', 'const_cast', 'dynamic_cast']);
 const LEVELS = [['||'], ['&&'], ['|'], ['^'], ['&'], ['==', '!='], ['<', '>', '<=', '>='], ['<<', '>>'], ['+', '-'], ['*', '/', '%']];
 const SETS = ['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='];
-const ALT: Record<string, string> = { and: '&&', or: '||', not: '!', xor: '^', bitand: '&', bitor: '|', compl: '~', not_eq: '!=' };
+const ALT = dict({ and: '&&', or: '||', not: '!', xor: '^', bitand: '&', bitor: '|', compl: '~', not_eq: '!=' });
 /** Bibliothèque qui apporte une classe, pour l'annoncer quand elle manque. */
-const HOME: Record<string, string> = {
-  Servo: 'Servo.h', LiquidCrystal: 'LiquidCrystal.h', LiquidCrystal_I2C: 'LiquidCrystal_I2C.h', DHT: 'DHT.h', OneWire: 'OneWire.h', DallasTemperature: 'DallasTemperature.h', DeviceAddress: 'DallasTemperature.h', Keypad: 'Keypad.h',
-  Stepper: 'Stepper.h', AccelStepper: 'AccelStepper.h', SoftwareSerial: 'SoftwareSerial.h', TM1637Display: 'TM1637Display.h', Adafruit_NeoPixel: 'Adafruit_NeoPixel.h', Adafruit_SSD1306: 'Adafruit_SSD1306.h', RTC_DS3231: 'RTClib.h', RTC_DS1307: 'RTClib.h', DateTime: 'RTClib.h',
-  BH1750: 'BH1750.h', Adafruit_BME280: 'Adafruit_BME280.h', HX711: 'HX711.h', MAX6675: 'max6675.h', Adafruit_INA219: 'Adafruit_INA219.h', VL53L0X: 'VL53L0X.h', Adafruit_ADS1115: 'Adafruit_ADS1X15.h', Adafruit_ADS1015: 'Adafruit_ADS1X15.h', Adafruit_MPU6050: 'Adafruit_MPU6050.h',
-};
-export const homeOf = (n: string): string | undefined => HOME[n];
+/** Ce qui existe sur une vraie carte sans que l'application sache le simuler : réseau, tâches, sommeil, registres des minuteries… */
+const FAR = new Set((
+  'WiFi WiFiClient WiFiClientSecure WiFiServer WiFiUDP WebServer AsyncWebServer HTTPClient MDNS NTPClient PubSubClient BluetoothSerial BLEDevice BLEServer BLECharacteristic esp_now_init esp_now_send ArduinoOTA configTime getLocalTime SPIFFS LittleFS SD File '
+  + 'TaskHandle_t QueueHandle_t EventGroupHandle_t xTaskCreate xTaskCreatePinnedToCore vTaskDelete vTaskSuspend vTaskResume vTaskDelayUntil xTaskGetTickCount xPortGetCoreID xQueueCreate xQueueSend xQueueReceive xQueueSendFromISR xTaskNotifyGive ulTaskNotifyTake '
+  + 'esp_deep_sleep_start esp_deep_sleep esp_light_sleep_start esp_sleep_enable_timer_wakeup esp_sleep_enable_ext0_wakeup esp_sleep_enable_ext1_wakeup esp_sleep_enable_gpio_wakeup esp_sleep_get_wakeup_cause esp_task_wdt_init esp_task_wdt_reset touchRead touchAttachInterrupt i2s_driver_install '
+  + 'ISR EMPTY_INTERRUPT TCCR0A TCCR0B TCCR1A TCCR1B TCCR1C TCCR2A TCCR2B TCNT0 TCNT1 TCNT2 OCR0A OCR0B OCR1A OCR1B OCR2A OCR2B ICR1 TIMSK0 TIMSK1 TIMSK2 TIFR0 TIFR1 TIFR2 GTCCR ADMUX ADCSRA ADCSRB ADC ADCL ADCH DIDR0 SPCR SPDR SPSR TWBR TWCR TWDR TWSR TWAR '
+  + 'UBRR0 UBRR0H UBRR0L UCSR0A UCSR0B UCSR0C UDR0 PCICR PCIFR PCMSK0 PCMSK1 PCMSK2 EICRA EIMSK EIFR MCUCR MCUSR SMCR SREG WDTCSR PRR set_sleep_mode sleep_enable sleep_disable sleep_cpu sleep_mode sleep_bod_disable LowPower portOutputRegister portInputRegister portModeRegister digitalPinToBitMask digitalPinToPort'
+).split(' '));
+/** Fonctions des cartes ESP32 remplacées dans la version 3 de « esp32 by Espressif ». */
+const NEW3 = dict({ ledcSetup: 'ledcAttach(broche, fréquence, bits)', ledcAttachPin: 'ledcAttach(broche, fréquence, bits)', ledcDetachPin: 'ledcDetach(broche)', timerAlarmWrite: 'timerAlarm(minuterie, durée, true, 0)', timerAlarmEnable: 'timerAlarm(minuterie, durée, true, 0), qui la lance aussi', timerAlarmDisable: 'timerStop(minuterie)' });
+/** Celles qui ont gardé leur nom, mais pas leurs valeurs. */
+const SHORT3 = dict({ timerBegin: 'timerBegin(1000000), qui compte en microsecondes', timerAttachInterrupt: 'timerAttachInterrupt(minuterie, fonction)' });
+export const renewed = (n: string) => SHORT3[n];
+/** Pourquoi un nom manque : sa bibliothèque n'est pas demandée, ou l'application ne le connaît pas. `lost` : bibliothèques demandées mais non simulées. */
+export function absent(n: string, esp: boolean, lost: string[]): string | undefined {
+  const h = homeOf(n);
+  if (h) return `« ${n} » vient d’une bibliothèque : ajoutez #include <${h}> en haut du croquis`;
+  if (esp && NEW3[n]) return `« ${n} » n’existe plus depuis la version 3 des cartes ESP32 : écrivez ${NEW3[n]}`;
+  if (esp && n === 'dacWrite') return 'Cette carte n’a pas de sortie analogique : utilisez analogWrite, qui produit des impulsions';
+  if (FAR.has(n)) return `« ${n} » : l’application ne sait pas le simuler. Exporté, ce croquis reste utilisable sur la vraie carte`;
+  return lost.length ? `« ${n} » vient peut-être de ${lost.map((x) => `« ${x} »`).join(' ou ')}, que l’application ne sait pas simuler` : undefined;
+}
 
 /** Nombre de lettres à changer pour passer d'un mot à l'autre. */
 function gap(a: string, b: string): number {
@@ -51,14 +68,15 @@ export class Parser {
   /** Le mot PROGMEM accompagne la variable en cours. */
   private flash = false;
 
-  constructor(toks: Tok[], readonly g: Target) {
+  constructor(toks: Tok[], readonly g: Target, private lost: string[] = []) {
     this.num = numbers(g);
     this.t = [];
     for (let i = 0; i < toks.length; i++) {
       const x = toks[i];
       // « std:: » ne change rien ici.
       if (x.k === 'id' && x.v === 'std' && toks[i + 1]?.v === '::') { i++; continue; }
-      this.t.push(x.k === 'id' && ALT[x.v] ? { ...x, k: 'op', v: ALT[x.v] } : x);
+      const alt = x.k === 'id' && ALT[x.v];
+      this.t.push(alt ? { ...x, k: 'op', v: alt } : x);
     }
     const e = this.t[this.t.length - 1];
     this.t.push({ k: 'end', v: '', line: e?.line ?? 1, col: (e?.col ?? 0) + (e?.len ?? 1), len: 1, f: e?.f ?? 0, sp: false, bol: true });
@@ -128,7 +146,8 @@ export class Parser {
     return /^[;=,([{:)]$/.test(this.peek(2).v) ? this.noType(p) : faultAt(q, `Il manque un signe entre « ${p.v} » et « ${q.v} »`);
   }
   private noType(p: Tok): Fault {
-    if (HOME[p.v]) return faultAt(p, `« ${p.v} » vient d’une bibliothèque : ajoutez #include <${HOME[p.v]}> en haut du croquis`);
+    const no = absent(p.v, this.g.esp, this.lost);
+    if (no) return faultAt(p, no);
     const n = nearest(p.v, [...SPEC, ...this.scopes.flatMap((s) => [...s].flatMap(([k, t]) => (t && !k.startsWith('_') ? [k] : [])))]);
     return faultAt(p, `« ${p.v} » n’est pas un type connu${n ? `. Vouliez-vous écrire « ${n} » ?` : ' : il manque peut-être une bibliothèque (#include)'}`);
   }
@@ -194,25 +213,20 @@ export class Parser {
     // Pointeur de fonction : void (*nom)(int), void (*tableau[3])().
     if (this.is('(') && this.is('*', 1)) {
       this.i += 2;
-      const p = this.tok, n = p.k === 'id' ? this.t[this.i++].v : '', dims = this.dims();
+      this.eat('const') ?? this.eat('volatile');
+      const p = this.tok, { n, c } = p.k === 'id' ? this.member_(this.t[this.i++]) : { n: '', c: undefined }, dims = this.dims();
       this.need(')');
       const q = this.params();
       let f: T = ptr({ k: 'fn', ret: t, args: q.ps.map((x) => x.t), rest: q.rest });
       for (const d of dims.reverse()) f = { k: 'arr', of: f, n: -1, dim: d };
       if (!n && !abstract) throw this.bad(p);
-      return { n, t: f, p };
+      return { n, t: f, p, c };
     }
     const p = this.tok;
     let n = '', c: Rec | undefined;
     if (p.k === 'id' && !WORDS.has(p.v)) {
-      this.i++; n = p.v;
-      while (this.is('::')) {
-        const r = this.find(n);
-        if (r?.k !== 'rec') throw faultAt(p, `« ${n} » n’est pas une classe connue`);
-        c = recOf(r); this.i++;
-        const d = this.eat('~') ? '~' : '';
-        n = d + (this.is('operator') ? this.operator() : this.name());
-      }
+      this.i++;
+      ({ n, c } = this.member_(p));
       if (/^B[01]{1,8}$/.test(n) && !p.f) throw faultAt(p, `« ${n} » est déjà pris par Arduino : c’est le nombre binaire ${n.slice(1)}. Choisissez un autre nom`);
     } else if (p.v === 'operator' && p.k === 'id') n = this.operator();
     else if (!abstract) {
@@ -223,6 +237,18 @@ export class Parser {
     if (this.is('[')) for (const d of this.dims().reverse()) t = { k: 'arr', of: t, n: -1, dim: d } satisfies Arr;
     if (!abstract) this.skipAttr();
     return { n, t, p, c };
+  }
+  /** Nom, ou membre d'une classe : « Compteur::total ». */
+  private member_(p: Tok): { n: string; c?: Rec } {
+    let n = p.v, c: Rec | undefined;
+    while (this.is('::')) {
+      const r = this.find(n);
+      if (r?.k !== 'rec') throw faultAt(p, `« ${n} » n’est pas une classe connue`);
+      c = recOf(r); this.i++;
+      const d = this.eat('~') ? '~' : '';
+      n = d + (this.is('operator') ? this.operator() : this.name());
+    }
+    return { n, c };
   }
   private dims(): (Ex | undefined)[] { const l: (Ex | undefined)[] = []; while (this.eat('[')) { l.push(this.is(']') ? undefined : this.assign()); this.need(']'); } return l; }
   private name() { const p = this.tok; if (p.k !== 'id' || WORDS.has(p.v)) throw this.bad(p); this.i++; return p.v; }
@@ -446,7 +472,8 @@ export class Parser {
     this.need(';');
   }
   /** Types écrits dans une déclaration, à ranger avant elle. */
-  private flush(out: Item[]) { for (const e of this.enums.splice(0)) out.push({ k: 'enum', e }); for (const r of this.recs.splice(0)) out.push({ k: 'rec', r }); }
+  /** Types lus depuis `e` énumérations et `r` structures : ceux d'une classe encore ouverte ne reviennent pas à ses fonctions. */
+  private flush(out: Item[], e = 0, r = 0) { for (const x of this.enums.splice(e)) out.push({ k: 'enum', e: x }); for (const x of this.recs.splice(r)) out.push({ k: 'rec', r: x }); }
   private top(out: Item[]) {
     const p = this.tok;
     // Constructeur, destructeur ou opérateur écrit hors de sa classe : Classe::Classe(…).
@@ -615,8 +642,8 @@ export class Parser {
   }
   private local(): St[] {
     this.flash = false;
-    const p = this.tok, s = this.spec(), out: Item[] = [], l: VarDecl[] = [];
-    this.flush(out);
+    const p = this.tok, en = this.enums.length, re = this.recs.length, s = this.spec(), out: Item[] = [], l: VarDecl[] = [];
+    this.flush(out, en, re);
     const pre: St[] = out.map((x) => (x.k === 'rec' ? { k: 'rec', r: x.r, p } : { k: 'enum', e: (x as { e: Enum }).e, p }));
     if (!s.t) throw this.unknown() ?? this.bad(p);
     if (this.eat(';')) return pre;

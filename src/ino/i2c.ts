@@ -174,7 +174,9 @@ const moved = (b: Board) => b.keep('i2c', () => new Map<string, number>());
 export function modules(m: M, bus: Bus): { p: Part; a: number }[] {
   const { wires } = m.host, clk = new Set(wires.parts(bus.scl).filter((p) => p.n === 'SCL').map((p) => p.id)), own = moved(m.host), used = new Set(own.values());
   let free = 0x27;
-  return wires.parts(bus.sda).filter((p) => p.n === 'SDA' && KINDS[p.kind] && clk.has(p.id) && p.on).map((p) => {
+  /** Un capteur VL53L0X dont XSHUT est à 0 dort, et reprend son adresse d'origine. */
+  const asleep = (p: Part) => p.kind === 'sn-tof' && p.next('XSHUT').length > 0 && p.volts('XSHUT') < 1 && (own.delete(p.id), true);
+  return wires.parts(bus.sda).filter((p) => p.n === 'SDA' && KINDS[p.kind] && clk.has(p.id) && p.on && !asleep(p)).map((p) => {
     let a = own.get(p.id) ?? KINDS[p.kind].at(p);
     if (p.kind === 'ds-lcd' && !own.has(p.id)) { while (used.has(free)) free--; a = free--; }
     return { p, a };
