@@ -1,0 +1,406 @@
+/**
+ * Parcours complets dans un vrai navigateur, au doigt, sur un écran de tablette.
+ *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,modeles,ecrans pour choisir)
+ */
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
+import { preview } from 'vite';
+import assert from 'node:assert/strict';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const shots = process.env.SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+const server = process.env.URL ? null : await preview({ preview: { port: 4179, strictPort: true }, logLevel: 'silent' });
+const URL_ = process.env.URL ?? 'http://localhost:4179/';
+
+const browser = await chromium.launch();
+let failed = 0;
+
+async function open(viewport = { width: 1180, height: 820 }, extra = {}) {
+  const ctx = await browser.newContext({ viewport, hasTouch: true, locale: 'fr-FR', acceptDownloads: true, ...extra });
+  const page = await ctx.newPage(), problems = [];
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', (e) => problems.push(`exception : ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(`console : ${m.text()}`); });
+  await page.goto(URL_);
+  await page.waitForSelector('.home');
+  const cdp = await ctx.newCDPSession(page);
+  const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, id) => ({ x: p.x, y: p.y, id })) });
+  const u = {
+    ctx, page, problems,
+    shot: (n) => (shots ? page.waitForTimeout(250).then(() => page.screenshot({ path: `${shots}/${n}.png` })) : null),
+    /** coordonnées du folio vers l'écran */
+    async at(x, y) {
+      return page.evaluate(([x, y]) => {
+        const c = document.querySelector('.canvas'), r = c.getBoundingClientRect(), m = c.querySelector('svg > g').transform.baseVal[0].matrix;
+        return { x: r.left + m.e + x * m.a, y: r.top + m.f + y * m.d };
+      }, [x, y]);
+    },
+    async tap(x, y) { const p = await u.at(x, y); await touch('touchStart', [p]); await touch('touchEnd', []); await page.waitForTimeout(40); },
+    async hold(x, y, ms = 700) { const p = await u.at(x, y); await touch('touchStart', [p]); await page.waitForTimeout(ms); await touch('touchEnd', []); await page.waitForTimeout(40); },
+    async press(x, y) { await touch('touchStart', [await u.at(x, y)]); await page.waitForTimeout(140); },
+    async release() { await touch('touchEnd', []); await page.waitForTimeout(140); },
+    async swipe(a, b, n = 8) {
+      await touch('touchStart', [a]);
+      for (let i = 1; i <= n; i++) { await touch('touchMove', [{ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n }]); await page.waitForTimeout(12); }
+      await touch('touchEnd', []);
+      await page.waitForTimeout(60);
+    },
+    async drag(x1, y1, x2, y2) { await u.swipe(await u.at(x1, y1), await u.at(x2, y2)); },
+    async pinch(cx, cy, d1, d2) {
+      const f = (d) => [{ x: cx - d, y: cy }, { x: cx + d, y: cy }];
+      await touch('touchStart', f(d1));
+      for (let i = 1; i <= 8; i++) await touch('touchMove', f(d1 + ((d2 - d1) * i) / 8));
+      await touch('touchEnd', []);
+      await page.waitForTimeout(60);
+    },
+    /** projet tel qu'il est réellement enregistré */
+    async saved() {
+      await page.waitForSelector('.saved.ok', { state: 'attached' });
+      return page.evaluate(async () => {
+        const db = await new Promise((r) => { const q = indexedDB.open('schemelec'); q.onsuccess = () => r(q.result); });
+        const get = (s, k) => new Promise((r) => { const q = db.transaction(s).objectStore(s).get(k); q.onsuccess = () => r(q.result); });
+        const p = await get('projects', await get('kv', 'last'));
+        db.close();
+        return p;
+      });
+    },
+    async add(id, cat) {
+      if (!(await page.$('#sym-search'))) await page.tap('[data-panel=symbols]');
+      if (cat) { const back = await page.$('.p-head [aria-label=Retour]'); if (back) await back.tap(); await page.tap(`[data-cat=${cat}]`); }
+      await page.tap(`[data-sym="${id}"]`);
+      await page.waitForTimeout(40);
+    },
+  };
+  return u;
+}
+async function scenario(u, name, fn) {
+  const n = u.problems.length;
+  try { await fn(); if (u.problems.length > n) throw new Error(u.problems.slice(n).join('\n')); console.log(`✓ ${name}`); } catch (e) { failed++; await u.shot(`echec-${name.slice(0, 20).replace(/\W+/g, '-')}`)?.catch(() => undefined); console.log(`✗ ${name}\n   ${e.stack}`); }
+}
+
+async function edition() {
+const u = await open(), { page } = u;
+
+await scenario(u, 'créer un schéma vierge et enchaîner des symboles au toucher', async () => {
+  await page.tap('[data-testid=new-project]');
+  await page.waitForSelector('.editor');
+  await u.add('bp-nc', 'cmd');
+  await u.add('bp-no');
+  await u.add('km-coil', 'pre');
+  const p = await u.saved(), f = p.folios[0];
+  assert.deepEqual(f.syms.map((s) => s.tag), ['S1', 'S2', 'KM1']);
+  assert.equal(f.wires.length, 2, 'les symboles enchaînés sont raccordés');
+  await u.shot('10-chaine');
+});
+
+await scenario(u, 'renommer un composant par double toucher', async () => {
+  const s = (await u.saved()).folios[0].syms[1];
+  await page.tap('[data-tool=select]');
+  await u.tap(s.x, s.y + 30); await u.tap(s.x, s.y + 30);
+  await page.waitForSelector('.rename');
+  await page.fill('#rn-tag', 'S10');
+  await page.fill('#rn-label', 'Marche convoyeur');
+  await page.fill('#rn-value', '1 NO vert');
+  await u.shot('11-renommer');
+  await page.tap('[data-testid=rename-ok]');
+  const n = (await u.saved()).folios[0].syms[1];
+  assert.deepEqual([n.tag, n.label, n.value], ['S10', 'Marche convoyeur', '1 NO vert']);
+});
+
+await scenario(u, 'changer la couleur d’un fil, dont vert et jaune', async () => {
+  const w = (await u.saved()).folios[0].wires[0], a = w.pts[0], b = w.pts[1];
+  await u.tap((a.x + b.x) / 2, (a.y + b.y) / 2);
+  await page.waitForSelector('.selbar .swatches');
+  for (const [name, id] of [['Rouge', 'rouge'], ['Bleu', 'bleu'], ['Noir', 'noir'], ['Vert', 'vert'], ['Jaune', 'jaune'], ['Vert/jaune', 'vertjaune']]) {
+    await page.tap(`.selbar .sw[title="${name}"]`);
+    assert.equal((await u.saved()).folios[0].wires[0].color, id);
+  }
+  await u.shot('12-couleur');
+});
+
+await scenario(u, 'glisser un symbole depuis la bibliothèque', async () => {
+  await page.tap('[data-panel=symbols]').catch(() => undefined);
+  if (!(await page.$('#sym-search'))) await page.tap('[data-panel=symbols]');
+  await page.fill('#sym-search', 'voyant');
+  const n = (await u.saved()).folios[0].syms.length;
+  const box = await (await page.waitForSelector('[data-sym="h-lamp"], [data-sym="h-green"]')).boundingBox();
+  const to = await u.at(860, 400);
+  await u.swipe({ x: box.x + 40, y: box.y + 40 }, { x: to.x, y: to.y + 56 }, 14);
+  const f = (await u.saved()).folios[0];
+  assert.equal(f.syms.length, n + 1);
+  const s = f.syms.at(-1);
+  assert.ok(Math.abs(s.x - 860) <= 20 && Math.abs(s.y + 30 - 400) <= 40, `posé en ${s.x},${s.y}`);
+  await page.fill('#sym-search', '');
+});
+
+await scenario(u, 'tracer un fil d’une borne à l’autre', async () => {
+  const f = (await u.saved()).folios[0], lamp = f.syms.at(-1), coil = f.syms[2];
+  await page.tap('[data-panel=wires]');
+  await page.tap('.wirec[data-color=bleu]');
+  await u.drag(coil.x, coil.y + 60, lamp.x, lamp.y + 60);
+  const g = (await u.saved()).folios[0], w = g.wires.at(-1);
+  assert.equal(g.wires.length, f.wires.length + 1);
+  assert.equal(w.color, 'bleu');
+  assert.deepEqual([w.pts[0], w.pts.at(-1)], [{ x: coil.x, y: coil.y + 60 }, { x: lamp.x, y: lamp.y + 60 }]);
+  // En deux touchers également
+  await u.tap(f.syms[0].x, f.syms[0].y); await u.tap(lamp.x, lamp.y);
+  const h = (await u.saved()).folios[0];
+  assert.equal(h.wires.length, g.wires.length + 1);
+  assert.deepEqual(h.wires.at(-1).pts.at(-1), { x: lamp.x, y: lamp.y });
+  await u.shot('13-fils');
+  await page.tap('.hint .strong');
+});
+
+await scenario(u, 'déplacer, pivoter, supprimer, annuler et rétablir', async () => {
+  const f = (await u.saved()).folios[0], lamp = f.syms.at(-1);
+  await u.drag(lamp.x, lamp.y + 30, lamp.x + 80, lamp.y + 70);
+  let g = (await u.saved()).folios[0];
+  const l2 = g.syms.find((s) => s.id === lamp.id);
+  assert.deepEqual([l2.x, l2.y], [lamp.x + 80, lamp.y + 40]);
+  assert.ok(g.wires.some((w) => w.pts.at(-1).x === l2.x && w.pts.at(-1).y === l2.y), 'le fil suit le symbole');
+  await page.tap('[data-testid=rotate]');
+  g = (await u.saved()).folios[0];
+  assert.equal(g.syms.at(-1).rot, 90);
+  await u.shot('14-pivot');
+  await page.tap('[data-testid=undo]');
+  assert.equal((await u.saved()).folios[0].syms.at(-1).rot, 0);
+  await u.tap(l2.x, l2.y + 30);
+  await page.tap('[data-testid=delete]');
+  assert.equal((await u.saved()).folios[0].syms.length, f.syms.length - 1);
+  await page.tap('.toast button');
+  assert.equal((await u.saved()).folios[0].syms.length, f.syms.length);
+  await page.tap('[data-testid=redo]');
+  assert.equal((await u.saved()).folios[0].syms.length, f.syms.length - 1);
+  await page.tap('[data-testid=undo]');
+});
+
+await scenario(u, 'zoomer à deux doigts et déplacer la vue', async () => {
+  const z = async () => parseInt(await page.textContent('.zoom output'), 10), a = await z(), before = JSON.stringify((await u.saved()).folios);
+  const c = await page.locator('.canvas').boundingBox();
+  await u.pinch(c.x + c.width / 2, c.y + c.height / 2, 60, 150);
+  assert.ok((await z()) > a * 1.8, `zoom ${a} vers ${await z()}`);
+  const p0 = await u.at(0, 0);
+  await u.swipe({ x: c.x + 60, y: c.y + 120 }, { x: c.x + 160, y: c.y + 180 });
+  const p1 = await u.at(0, 0);
+  assert.ok(Math.abs(p1.x - p0.x - 100) < 8 && Math.abs(p1.y - p0.y - 60) < 8, 'la vue suit le doigt');
+  await page.tap('[aria-label="Voir tout le folio"]');
+  assert.equal(JSON.stringify((await u.saved()).folios), before, 'le schéma est intact');
+});
+
+await scenario(u, 'sélection multiple par appui long puis duplication', async () => {
+  const f = (await u.saved()).folios[0];
+  await page.tap('[data-tool=select]');
+  await u.hold(f.syms[0].x, f.syms[0].y + 30);
+  await u.tap(f.syms[1].x, f.syms[1].y + 30);
+  assert.equal(await page.textContent('.selbar .count'), '2 sélectionnés');
+  await page.tap('.selbar [title=Dupliquer]');
+  const g = (await u.saved()).folios[0];
+  assert.equal(g.syms.length, f.syms.length + 2);
+  assert.equal(new Set(g.syms.map((s) => s.tag)).size, g.syms.length, 'repères uniques');
+  await page.tap('[data-testid=undo]');
+});
+
+await scenario(u, 'créer un symbole personnalisé et le poser', async () => {
+  await page.tap('[data-panel=mine]');
+  await page.tap('[data-testid=new-symbol]');
+  await page.waitForSelector('.creator');
+  const c = await page.locator('[data-testid=creator-canvas]').boundingBox(), k = Math.min(c.width, c.height) / 320;
+  const q = (x, y) => ({ x: c.x + c.width / 2 + x * k, y: c.y + c.height / 2 + y * k });
+  const tapAt = (x, y) => { const p = q(x, y); return page.touchscreen.tap(p.x, p.y); };
+  await page.tap('[data-ctool=rect]'); await u.swipe(q(-30, -20), q(30, 20));
+  await page.tap('[data-ctool=line]'); await u.swipe(q(0, -60), q(0, -20)); await u.swipe(q(0, 20), q(0, 60));
+  await page.tap('[data-ctool=arc]'); await u.swipe(q(-15, 0), q(15, 0));
+  await page.tap('[data-ctool=circle]'); await u.swipe(q(0, 0), q(10, 0));
+  await page.tap('[data-ctool=text]'); await tapAt(20, 10);
+  await page.fill('#t-s', 'VX'); await page.press('#t-s', 'Enter');
+  await page.tap('[data-ctool=term]'); await tapAt(0, -60); await tapAt(0, 60);
+  await page.tap('[data-testid=save-symbol]');
+  assert.match(await page.textContent('.err'), /nom/);
+  await page.fill('#c-name', 'Vérin spécial'); await page.fill('#c-prefix', 'YV'); await page.selectOption('#c-kind', 'load');
+  await u.shot('15-createur');
+  await page.tap('[data-testid=save-symbol]');
+  await page.waitForSelector('.creator', { state: 'detached' });
+  const n = (await u.saved()).folios[0].syms.length;
+  await page.tap('.panel .tile');
+  const p = await u.saved(), s = p.folios[0].syms.at(-1), d = p.custom[s.def];
+  assert.equal(p.folios[0].syms.length, n + 1);
+  assert.equal(s.tag, 'YV1');
+  assert.equal(d.shapes.length, 8);
+  assert.deepEqual(d.terms.map((t) => [t.x, t.y, t.dir]), [[0, 0, 'N'], [0, 120, 'S']]);
+  await u.shot('16-symbole-perso');
+});
+
+await scenario(u, 'retrouver le projet après rechargement', async () => {
+  const a = await u.saved();
+  await page.reload();
+  await page.waitForSelector('.editor');
+  const b = await u.saved();
+  assert.deepEqual(b.folios, a.folios);
+  await page.tap('.home-b');
+  await page.waitForSelector('.card[data-project]');
+  await u.shot('17-accueil');
+});
+
+await u.ctx.close();
+}
+
+async function dossier() {
+const u = await open(), { page } = u;
+await scenario(u, 'simuler un démarrage direct au doigt', async () => {
+  await page.tap('[data-template=direct]');
+  await page.waitForSelector('.editor');
+  const f = (await u.saved()).folios[1], tag = (t, d) => f.syms.find((s) => s.tag === t && (!d || s.def === d));
+  await page.tap('[data-testid=sim]');
+  await page.waitForTimeout(150);
+  const act = async () => (await page.$$eval('.act', (e) => e.map((x) => x.textContent))).sort();
+  assert.deepEqual(await act(), []);
+  const s2 = tag('S2'), s1 = tag('S1'), au = tag('S0'), f1 = tag('F1', 'f-th-nc');
+  await u.press(s2.x, s2.y + 30); await u.release();
+  assert.deepEqual(await act(), ['H1', 'KM1', 'M1'], 'automaintien');
+  await u.shot('18-simulation');
+  await page.tap('.tabs button:first-child'); await page.waitForTimeout(150);
+  await u.shot('19-puissance');
+  await page.tap('.tabs button:nth-child(2)'); await page.waitForTimeout(100);
+  await u.press(s1.x, s1.y + 30); await u.release();
+  assert.deepEqual(await act(), []);
+  await u.press(s2.x, s2.y + 30); await u.release();
+  await u.tap(au.x, au.y + 30); await page.waitForTimeout(120);
+  assert.deepEqual(await act(), [], "l'arrêt d'urgence coupe et reste enfoncé");
+  await u.press(s2.x, s2.y + 30); assert.deepEqual(await act(), []); await u.release();
+  await u.tap(au.x, au.y + 30); await u.press(s2.x, s2.y + 30); await u.release();
+  assert.deepEqual(await act(), ['H1', 'KM1', 'M1']);
+  await u.tap(f1.x, f1.y + 30); await page.waitForTimeout(120);
+  assert.deepEqual(await act(), ['H2'], 'défaut thermique signalé');
+  await page.tap('[data-testid=sim]');
+});
+
+await scenario(u, 'gérer les folios, la nomenclature et la vérification', async () => {
+  await page.tap('.tabs .add');
+  assert.equal((await u.saved()).folios.length, 3);
+  await page.tap('[data-panel=folios]');
+  await u.shot('20-folios');
+  await page.tap('.folios li:nth-child(3) [aria-label=Supprimer]');
+  assert.equal((await u.saved()).folios.length, 2);
+  await page.tap('[data-panel=bom]');
+  assert.ok((await page.$$('.bom li')).length > 6);
+  await u.shot('21-materiel');
+  await page.tap('.bom li:nth-child(2) button');
+  await page.waitForTimeout(60);
+  await page.tap('[data-testid=check]');
+  await page.waitForSelector('.ok-box');
+  await page.tap('.modal [aria-label=Fermer]');
+  await page.tap('[data-panel=project]');
+  await page.fill('#m-client', 'Client exemple'); await page.press('#m-client', 'Enter');
+  assert.equal((await u.saved()).meta.client, 'Client exemple');
+  await u.shot('22-projet');
+});
+
+await scenario(u, 'exporter en PDF, PNG, SVG, CSV et fichier projet', async () => {
+  await page.tap('[data-testid=export]');
+  await u.shot('23-export');
+  const files = {};
+  for (const [id, head, min] of [['pdf', '%PDF', 20000], ['png', '\x89PNG', 60000], ['svg', '<?xml', 60000], ['csv', '\ufeffRep', 200], ['json', '{', 2000]]) {
+    const [d] = await Promise.all([page.waitForEvent('download'), page.tap(`[data-export=${id}]`)]);
+    const path = await d.path(), buf = readFileSync(path);
+    files[id] = path;
+    assert.ok(statSync(path).size > min, `${id} : ${statSync(path).size} octets`);
+    if (id !== 'csv') assert.ok(buf.toString('latin1').startsWith(head), id);
+    if (shots) await d.saveAs(`${shots}/export.${id}`);
+    await page.waitForTimeout(100);
+  }
+  await page.tap('.modal [aria-label=Fermer]');
+  const p = await u.saved();
+  await page.tap('.home-b'); await page.waitForSelector('.home');
+  await page.setInputFiles('#import', { name: 'a.json', mimeType: 'application/json', buffer: readFileSync(files.json) });
+  await page.waitForSelector('.editor');
+  await page.waitForTimeout(150);
+  const q = await u.saved();
+  assert.notEqual(q.id, p.id);
+  assert.deepEqual(q.folios, p.folios);
+  await page.tap('.home-b'); await page.waitForSelector('.home');
+  await page.setInputFiles('#import', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from('{"v":2}') });
+  await page.waitForSelector('.toast');
+  assert.match(await page.textContent('.toast'), /n'est pas un projet/);
+});
+
+await scenario(u, 'renommer, dupliquer et supprimer un projet', async () => {
+  const n = await page.locator('.card[data-project]').count();
+  const first = page.locator('.card[data-project]').first();
+  await first.locator('.ico').tap(); await first.getByText('Renommer').tap();
+  await first.locator('input').fill('Armoire 12'); await first.locator('.mini').tap();
+  await page.waitForSelector('text=Armoire 12');
+  await first.locator('.ico').tap(); await first.getByText('Dupliquer').tap();
+  await page.waitForSelector('text=Armoire 12 (copie)');
+  const copy = page.locator('.card[data-project]', { hasText: 'Armoire 12 (copie)' });
+  await copy.locator('.ico').tap(); await copy.getByText('Supprimer').tap(); await copy.locator('.mini.danger').tap();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('.card[data-project]').count(), n);
+});
+
+await u.ctx.close();
+}
+
+async function modeles() {
+const u = await open(), { page } = u;
+await scenario(u, 'tous les modèles s’ouvrent, se vérifient et se simulent', async () => {
+  for (const id of ['direct', 'reverse', 'star', 'plc', 'twoway', 'building']) {
+    await page.tap(`[data-template=${id}]`); await page.waitForSelector('.editor');
+    await page.tap('[data-testid=check]'); await page.waitForSelector('.ok-box'); await page.tap('.modal [aria-label=Fermer]');
+    await u.shot(`30-${id}`);
+    await page.tap('[data-testid=sim]'); await page.waitForTimeout(200);
+    assert.equal(await page.$('.simbar .short'), null, `${id} : court-circuit`);
+    await u.shot(`31-${id}-sim`);
+    await page.tap('.home-b'); await page.waitForSelector('.home');
+  }
+});
+
+await scenario(u, 'utilisable hors connexion après la première visite', async () => {
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForFunction(async () => (await caches.keys()).length > 0);
+  await page.waitForTimeout(300);
+  await u.ctx.setOffline(true);
+  await page.reload();
+  await page.waitForSelector('.home');
+  await page.tap('[data-template=twoway]'); await page.waitForSelector('.editor');
+  await page.tap('[data-testid=export]');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.tap('[data-export=pdf]')]);
+  assert.ok(statSync(await d.path()).size > 10000);
+  await u.ctx.setOffline(false);
+});
+await u.ctx.close();
+}
+
+async function affichage([name, viewport, extra]) {
+  const v = await open(viewport, extra);
+  await scenario(v, `affichage ${name}`, async () => {
+    const id = name.replace(/ /g, '-');
+    await v.shot(`40-${id}-accueil`);
+    await v.page.tap('[data-template=direct]'); await v.page.waitForSelector('.editor');
+    await v.shot(`41-${id}-editeur`);
+    const wide = await v.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    assert.ok(wide <= 0, `débordement horizontal de ${wide} px`);
+    const small = await v.page.$$eval('.top button, .rail button, .tools button, .zoom button', (e) => e.filter((x) => x.offsetParent && (x.getBoundingClientRect().height < 40 || x.getBoundingClientRect().right > innerWidth + 1 && !x.closest('.rail'))).map((x) => x.outerHTML.slice(0, 90)));
+    assert.deepEqual(small, []);
+    if (viewport.width < 600) await v.page.tap('.p-head [aria-label="Fermer le panneau"]');
+    const f = (await v.saved()).folios[1], s = f.syms.find((x) => x.tag === 'KM1' && x.def === 'km-coil');
+    await v.tap(s.x, s.y + 30);
+    await v.shot(`42-${id}-selection`);
+    const bar = await v.page.locator('.selbar').boundingBox();
+    assert.ok(bar.x >= 0 && bar.x + bar.width <= viewport.width, 'barre contextuelle visible');
+    await v.page.tap('[data-testid=props]'); await v.shot(`43-${id}-proprietes`);
+    await v.page.tap('.inspector [aria-label=Fermer]');
+    await v.page.tap('[data-panel=mine]'); await v.page.tap('[data-testid=new-symbol]'); await v.shot(`44-${id}-createur`);
+  });
+  await v.ctx.close();
+}
+
+const ecrans = [['portrait', { width: 820, height: 1180 }, {}], ['paysage sombre', { width: 1180, height: 820 }, { colorScheme: 'dark' }], ['telephone', { width: 400, height: 800 }, {}]];
+const groupes = { edition, dossier, modeles, ecrans: () => Promise.all(ecrans.map(affichage)) };
+const choix = process.env.ONLY?.split(',') ?? Object.keys(groupes);
+await Promise.all(choix.map((g) => groupes[g]()));
+
+await browser.close();
+if (server) await new Promise((r) => server.httpServer.close(r));
+console.log(failed ? `\n${failed} parcours en échec` : '\nTous les parcours passent');
+process.exit(failed ? 1 : 0);

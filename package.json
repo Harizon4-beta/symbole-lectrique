@@ -1,0 +1,35 @@
+{
+  "name": "schemelec",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Schématisation électrique industrielle et tertiaire pour tablette",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:single": "vite build --mode single",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "node e2e/run.mjs"
+  },
+  "dependencies": {
+    "@fontsource/figtree": "^5.3.1",
+    "jspdf": "^4.2.1",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "svg2pdf.js": "^2.10.0",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@expo-google-fonts/roboto-condensed": "^0.4.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,88 @@
+import { Bold, CopyPlus, FlipHorizontal2, Link2, Minus, Pencil, Plus, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { ALL_WIRE_COLORS, MORE_WIRE_COLORS, WIRE_COLORS } from '../model/colors';
+import type { WireColor } from '../model/types';
+import { linkTargets } from '../model/devices';
+import { getDef } from '../symbols/registry';
+import { duplicateSel, flipSel, patchText, patchWires, removeSel, renameSym, rotateSel, toast, useApp } from '../store/app';
+import { swatch } from './Canvas';
+
+/** Barre contextuelle, à place fixe pour ne jamais masquer les éléments voisins de la sélection. */
+export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => void }) {
+  const p = useApp((s) => s.project)!, folio = p.folios[useApp((s) => s.folio)], sel = useApp((s) => s.sel);
+  const [more, setMore] = useState(false);
+  const [links, setLinks] = useState(false);
+  const syms = folio.syms.filter((s) => sel.includes(s.id)), wires = folio.wires.filter((w) => sel.includes(w.id));
+  const text = sel.length === 1 ? folio.texts.find((t) => t.id === sel[0]) : undefined;
+  const frame = sel.length === 1 ? folio.frames.find((t) => t.id === sel[0]) : undefined;
+  const one = sel.length === 1 && syms.length === 1 ? syms[0] : undefined;
+  const def = one && getDef(p, one.def);
+  const targets = def?.family === 'slave' && !def.sim?.coil ? linkTargets(p, def) : [];
+  const onlyWires = wires.length > 0 && !syms.length;
+  const color = wires.length && wires.every((w) => w.color === wires[0].color) ? wires[0].color : null;
+
+  const paint = (c: WireColor) => { patchWires(wires.map((w) => w.id), { color: c }); setMore(false); };
+  const paintNet = () => {
+    if (!color) return;
+    const n = patchWires(wires.map((w) => w.id), { color }, true);
+    toast(`${n} fil${n > 1 ? 's' : ''} du même potentiel en ${ALL_WIRE_COLORS.find((c) => c.id === color)!.name.toLowerCase()}`, true);
+  };
+  return (
+    <div className="selbar" onPointerDown={(e) => e.stopPropagation()} role="toolbar" aria-label="Actions sur la sélection">
+      {(sel.length > 1 || multi) && <span className="count">{sel.length} sélectionné{sel.length > 1 ? 's' : ''}</span>}
+      {one && (
+        <button className="tag" onClick={() => useApp.setState({ rename: one.id })} title="Renommer" data-testid="rename">
+          <Pencil size={16} /><b>{one.tag || 'Nommer'}</b>
+        </button>
+      )}
+      {targets.length > 0 && one && (
+        <span className="pop-host">
+          <button className="ico" onClick={() => setLinks(!links)} title="Rattacher à un appareil" aria-expanded={links}><Link2 size={20} /></button>
+          {links && (
+            <div className="pop" role="menu">
+              <p>Contact de :</p>
+              <div className="chips">{targets.map((t) => <button key={t} className={t === one.tag ? 'chip on' : 'chip'} onClick={() => { renameSym(one.id, t); setLinks(false); }}>{t}</button>)}</div>
+            </div>
+          )}
+        </span>
+      )}
+      {text && (
+        <>
+          <button className="tag" onClick={() => useApp.setState({ rename: text.id })}><Pencil size={16} /><b>Modifier</b></button>
+          <button className="ico" title="Réduire" onClick={() => patchText(text.id, { size: Math.max(8, text.size - 2) })}><Minus size={20} /></button>
+          <button className="ico" title="Agrandir" onClick={() => patchText(text.id, { size: Math.min(60, text.size + 2) })}><Plus size={20} /></button>
+          <button className={text.bold ? 'ico on' : 'ico'} title="Gras" onClick={() => patchText(text.id, { bold: !text.bold })}><Bold size={20} /></button>
+        </>
+      )}
+      {frame && <button className="tag" onClick={() => useApp.setState({ rename: frame.id })}><Pencil size={16} /><b>{frame.label || 'Nommer'}</b></button>}
+      {onlyWires && (
+        <span className="pop-host">
+          <span className="swatches">
+            {(color && MORE_WIRE_COLORS.some((c) => c.id === color) ? [...WIRE_COLORS, MORE_WIRE_COLORS.find((c) => c.id === color)!] : WIRE_COLORS).map((c) => (
+              <button key={c.id} className={color === c.id ? 'sw on' : 'sw'} style={swatch(c.id)} title={c.name} aria-label={c.name} aria-pressed={color === c.id} onClick={() => paint(c.id)} />
+            ))}
+            <button className="ico" title="Autres couleurs" aria-expanded={more} onClick={() => setMore(!more)}><Plus size={18} /></button>
+          </span>
+          {more && (
+            <div className="pop">
+              <p>Autres couleurs</p>
+              <div className="chips">{MORE_WIRE_COLORS.map((c) => <button key={c.id} className="chip" onClick={() => paint(c.id)}><i className="dot" style={swatch(c.id)} />{c.name}</button>)}</div>
+              {color && <button className="wide" onClick={() => { paintNet(); setMore(false); }}><Link2 size={16} /> Étendre à tout le potentiel</button>}
+            </div>
+          )}
+        </span>
+      )}
+      <i className="sep" />
+      {syms.length > 0 && (
+        <>
+          <button className="ico" title="Pivoter de 90°" data-testid="rotate" onClick={rotateSel}><RotateCw size={20} /></button>
+          <button className="ico" title="Retourner" onClick={flipSel}><FlipHorizontal2 size={20} /></button>
+        </>
+      )}
+      <button className="ico" title="Dupliquer" onClick={duplicateSel}><CopyPlus size={20} /></button>
+      {(one || (onlyWires && wires.length === 1)) && <button className="ico" title="Propriétés" data-testid="props" onClick={() => useApp.setState((s) => ({ inspector: !s.inspector }))}><SlidersHorizontal size={20} /></button>}
+      <button className="ico danger" title="Supprimer" data-testid="delete" onClick={removeSel}><Trash2 size={20} /></button>
+      {multi && <button className="mini strong" onClick={onDone}>OK</button>}
+    </div>
+  );
+}

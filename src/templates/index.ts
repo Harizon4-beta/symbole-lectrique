@@ -1,0 +1,180 @@
+import type { Project } from '../model/types';
+import { Builder, emptyProject, pt } from './builder';
+
+export interface Template { id: string; name: string; desc: string; tag: string; folio?: number; make: () => Project }
+
+const N3 = 'noir' as const;
+
+/** Départ commun : arrivée, sectionneur, transformateur de commande 400/24 V. */
+function supplyPart(b: Builder, y: number) {
+  const src = b.s('src-3ppe', 200, y, '');
+  const q1 = b.s('q-sf3', 200, y + 70, 'Q1', { label: 'Sectionneur', value: '25 A aM' });
+  b.poles(N3, src, 0, q1, 0);
+  return { src, q1 };
+}
+function control(b: Builder, y1: number, y2: number, yq: number) {
+  const q2 = b.s('q-mt2', 860, yq, 'Q2', { value: '1 A courbe D' });
+  const t1 = b.s('t-mono', 860, yq + 120, 'T1', { value: '400/24 V 63 VA', params: { usec: 24 } });
+  const f2 = b.s('f-1', 860, yq + 230, 'F2', { value: '2 A' });
+  const a = b.s('link', 860, yq + 330, '24V~'), c = b.s('link', 900, yq + 330, '0V~', { lx: 30 });
+  b.w(N3, pt(200, y1), [q2, 0], [860, y1]).w(N3, pt(240, y2), [q2, 1], [900, y2]);
+  b.w('rouge', [q2, 2], [t1, 0]).w('rouge', [q2, 3], [t1, 1]);
+  b.w('rouge', [t1, 2], [f2, 0]).w('rouge', [f2, 1], [a, 0]).w('bleu', [t1, 3], [c, 0]);
+}
+
+function direct(): Project {
+  const b = new Builder('Démarrage direct moteur');
+  b.folio('Puissance');
+  const { src, q1 } = supplyPart(b, 60);
+  const km = b.s('km-3p', 200, 290, 'KM1');
+  const f1 = b.s('f-th3', 200, 410, 'F1', { value: '4 à 6 A' });
+  const m = b.s('m-3', 200, 560, 'M1', { label: 'Convoyeur', value: '2,2 kW' });
+  b.poles(N3, q1, 3, km, 0).poles(N3, km, 3, f1, 0).poles(N3, f1, 3, m, 0).w('vertjaune', [src, 3], [m, 3]);
+  control(b, 240, 220, 270);
+
+  b.folio('Commande');
+  const p = b.s('link', 130, 80, '24V~', { rot: 90 }), n = b.s('link', 130, 690, '0V~', { rot: 90 });
+  b.w('rouge', [p, 0], pt(840, 80)).w('bleu', [n, 0], pt(840, 690));
+  const fc = b.s('f-th-nc', 300, 110, 'F1'), au = b.s('au-nc', 300, 200, 'S0', { label: "Arrêt d'urgence" }), s1 = b.s('bp-nc', 300, 290, 'S1', { label: 'Arrêt' });
+  const s2 = b.s('bp-no', 300, 390, 'S2', { label: 'Marche' }), k = b.s('k-no', 400, 390, 'KM1', { terms: { 0: '13', 1: '14' } }), c = b.s('km-coil', 300, 560, 'KM1', { label: 'Moteur' });
+  b.w('rouge', pt(300, 80), [fc, 0]).w('rouge', [fc, 1], [au, 0]).w('rouge', [au, 1], [s1, 0]).w('rouge', [s1, 1], [s2, 0]);
+  b.w('rouge', pt(300, 370), [k, 0], [400, 370]).w('rouge', [k, 1], pt(300, 480), [400, 480]).w('rouge', [s2, 1], [c, 0]).w('bleu', [c, 1], pt(300, 690));
+  const k2 = b.s('k-no', 620, 390, 'KM1', { terms: { 0: '23', 1: '24' } }), h1 = b.s('h-green', 620, 560, 'H1', { label: 'En marche', params: { lamp: 'vert' } });
+  b.w('rouge', pt(620, 80), [k2, 0]).w('rouge', [k2, 1], [h1, 0]).w('bleu', [h1, 1], pt(620, 690));
+  const fo = b.s('f-th-no', 840, 390, 'F1'), h2 = b.s('h-lamp', 840, 560, 'H2', { label: 'Défaut', params: { lamp: 'rouge' } });
+  b.w('rouge', pt(840, 80), [fo, 0]).w('rouge', [fo, 1], [h2, 0]).w('bleu', [h2, 1], pt(840, 690));
+  return b.p;
+}
+
+function reverse(): Project {
+  const b = new Builder('Inversion du sens de marche');
+  b.folio('Puissance');
+  const { src, q1 } = supplyPart(b, 50);
+  const k1 = b.s('km-3p', 200, 310, 'KM1', { label: 'Avant' }), k2 = b.s('km-3p', 440, 310, 'KM2', { label: 'Arrière' });
+  b.poles(N3, q1, 3, k1, 0);
+  [280, 260, 240].forEach((y, i) => b.w(N3, pt(200 + 40 * i, y), [k2, i], [440 + 40 * i, y]));
+  const f1 = b.s('f-th3', 200, 460, 'F1', { value: '4 à 6 A' }), m = b.s('m-3', 200, 590, 'M1', { label: 'Portail', value: '1,5 kW' });
+  b.poles(N3, k1, 3, f1, 0).poles(N3, f1, 3, m, 0).w('vertjaune', [src, 3], [m, 3]);
+  b.w(N3, [k2, 3], pt(280, 390), [440, 390]).w(N3, [k2, 4], pt(240, 410), [480, 410]).w(N3, [k2, 5], pt(200, 430), [520, 430]);
+  control(b, 220, 200, 260);
+
+  b.folio('Commande');
+  const p = b.s('link', 130, 70, '24V~', { rot: 90 }), n = b.s('link', 130, 700, '0V~', { rot: 90 });
+  b.w('rouge', [p, 0], pt(940, 70)).w('bleu', [n, 0], pt(940, 700));
+  const fc = b.s('f-th-nc', 260, 100, 'F1'), s0 = b.s('bp-nc', 260, 190, 'S0', { label: 'Arrêt' });
+  b.w('rouge', pt(260, 70), [fc, 0]).w('rouge', [fc, 1], [s0, 0]);
+  const col = (x: number, own: string, other: string, btn: string, label: string) => {
+    const s = b.s('bp-no', x, 310, btn, { label }), k = b.s('k-no', x + 100, 310, own, { terms: { 0: '13', 1: '14' } });
+    const v = b.s('k-nc', x, 440, other, { terms: { 0: '21', 1: '22' } }), c = b.s('km-coil', x, 570, own, { label });
+    b.w('rouge', pt(x, 280), [k, 0], [x + 100, 280]).w('rouge', [k, 1], pt(x, 400), [x + 100, 400]).w('rouge', [s, 1], [v, 0]).w('rouge', [v, 1], [c, 0]).w('bleu', [c, 1], pt(x, 700));
+    return s;
+  };
+  const s1 = col(260, 'KM1', 'KM2', 'S1', 'Avant');
+  b.w('rouge', [s0, 1], [s1, 0]);
+  const s2 = col(580, 'KM2', 'KM1', 'S2', 'Arrière');
+  b.w('rouge', pt(260, 260), [s2, 0], [580, 260]);
+  const fo = b.s('f-th-no', 940, 310, 'F1'), h = b.s('h-lamp', 940, 570, 'H1', { label: 'Défaut', params: { lamp: 'rouge' } });
+  b.w('rouge', pt(940, 70), [fo, 0]).w('rouge', [fo, 1], [h, 0]).w('bleu', [h, 1], pt(940, 700));
+  return b.p;
+}
+
+function starDelta(): Project {
+  const b = new Builder('Démarrage étoile-triangle');
+  b.folio('Puissance');
+  const { src, q1 } = supplyPart(b, 50);
+  const k1 = b.s('km-3p', 200, 290, 'KM1', { label: 'Ligne' }), k3 = b.s('km-3p', 440, 290, 'KM3', { label: 'Triangle' }), k2 = b.s('km-3p', 640, 460, 'KM2', { label: 'Étoile' });
+  const f1 = b.s('f-th3', 200, 380, 'F1', { value: '9 à 13 A' }), m = b.s('m-6', 200, 480, 'M1', { label: 'Ventilateur', value: '11 kW' });
+  b.poles(N3, q1, 3, k1, 0).poles(N3, k1, 3, f1, 0).poles(N3, f1, 3, m, 0).w('vertjaune', [src, 3], [m, 3]);
+  [270, 260, 250].forEach((y, i) => b.w(N3, pt(200 + 40 * i, y), [k3, i], [440 + 40 * i, y]));
+  // Triangle : L1→W2, L2→U2, L3→V2
+  [700, 680, 660].forEach((y, i) => b.w(N3, [k3, 3 + i], [m, 4 + i], [440 + 40 * i, y], [200 + 40 * i, y]));
+  [430, 410, 390].forEach((y, i) => b.w(N3, pt(440 + 40 * i, y), [k2, i], [640 + 40 * i, y]));
+  b.w(N3, [k2, 3], [k2, 5], [640, 540], [720, 540]).w(N3, [k2, 4], pt(680, 540));
+  control(b, 220, 200, 240);
+
+  b.folio('Commande');
+  const p = b.s('link', 130, 70, '24V~', { rot: 90 }), n = b.s('link', 130, 710, '0V~', { rot: 90 });
+  b.w('rouge', [p, 0], pt(1040, 70)).w('bleu', [n, 0], pt(1040, 710));
+  const fc = b.s('f-th-nc', 240, 90, 'F1'), s1 = b.s('bp-nc', 240, 170, 'S1', { label: 'Arrêt' }), s2 = b.s('bp-no', 240, 270, 'S2', { label: 'Marche' }), k = b.s('k-no', 330, 270, 'KM1', { terms: { 0: '13', 1: '14' } });
+  b.w('rouge', pt(240, 70), [fc, 0]).w('rouge', [fc, 1], [s1, 0]).w('rouge', [s1, 1], [s2, 0]).w('rouge', pt(240, 250), [k, 0], [330, 250]).w('rouge', [k, 1], pt(240, 360), [330, 360]);
+  const c1 = b.s('km-coil', 240, 590, 'KM1', { label: 'Ligne' }), kt = b.s('kt-on', 420, 590, 'KT1', { params: { delay: 5 }, value: '5 s' });
+  b.w('rouge', [s2, 1], [c1, 0]).w('bleu', [c1, 1], pt(240, 710));
+  b.w('rouge', pt(240, 380), pt(800, 380)).w('rouge', pt(420, 380), [kt, 0]).w('bleu', [kt, 1], pt(420, 710));
+  const branch = (x: number, timed: string, terms: Record<number, string>, other: string, own: string, label: string) => {
+    const t = b.s(timed, x, 400, 'KT1', { terms }), v = b.s('k-nc', x, 490, other, { terms: { 0: '21', 1: '22' } }), c = b.s('km-coil', x, 590, own, { label });
+    b.w('rouge', pt(x, 380), [t, 0]).w('rouge', [t, 1], [v, 0]).w('rouge', [v, 1], [c, 0]).w('bleu', [c, 1], pt(x, 710));
+  };
+  branch(620, 'kt-nc-on', { 0: '55', 1: '56' }, 'KM3', 'KM2', 'Étoile');
+  branch(800, 'kt-no-on', { 0: '67', 1: '68' }, 'KM2', 'KM3', 'Triangle');
+  const k3n = b.s('k-no', 1040, 400, 'KM3', { terms: { 0: '33', 1: '34' } }), h = b.s('h-green', 1040, 590, 'H1', { label: 'Régime établi', params: { lamp: 'vert' } });
+  b.w('rouge', pt(1040, 70), [k3n, 0]).w('rouge', [k3n, 1], [h, 0]).w('bleu', [h, 1], pt(1040, 710));
+  return b.p;
+}
+
+function twoWay(): Project {
+  const b = new Builder('Éclairage va-et-vient');
+  b.folio('Éclairage couloir');
+  const src = b.s('src-1pnpe', 400, 50, ''), q = b.s('q-mt1n', 400, 130, 'Q1', { label: 'Éclairage', value: '10 A courbe C' });
+  const s1 = b.s('t-vv', 420, 340, 'S1', { rot: 180, label: 'Entrée' }), s2 = b.s('t-vv', 380, 430, 'S2', { label: 'Palier' }), e = b.s('t-lum', 400, 560, 'E1', { label: 'Couloir', params: { lamp: 'blanc' } });
+  b.w('rouge', [src, 0], [q, 0]).w('bleu', [src, 1], [q, 1]).w('rouge', [q, 2], [s1, 2]);
+  b.w('noir', [s1, 1], [s2, 0]).w('noir', [s1, 0], [s2, 1]).w('noir', [s2, 2], [e, 0]);
+  b.w('bleu', [q, 3], [e, 1], [440, 240], [560, 240], [560, 650], [400, 650]);
+  return b.p;
+}
+
+function building(): Project {
+  const b = new Builder('Tableau tertiaire');
+  b.folio('Distribution');
+  const src = b.s('src-1pnpe', 200, 50, ''), q0 = b.s('q-id2', 200, 110, 'Q0', { value: '40 A 30 mA type A' });
+  b.w('rouge', [src, 0], [q0, 0]).w('bleu', [src, 1], [q0, 1]);
+  const qs = [320, 560, 800, 1020].map((x, i) => b.s('q-mt1n', x, 270, `Q${i + 1}`, { label: ['Couloir', 'Prises', 'Eau chaude', 'Bureau'][i], value: ['10 A', '16 A', '20 A', '10 A'][i] }));
+  b.w('rouge', [q0, 2], [qs[3], 0], [200, 220], [1020, 220]).w('bleu', [q0, 3], [qs[3], 1], [240, 240], [1060, 240]);
+  [0, 1, 2].forEach((i) => b.w('rouge', pt([320, 560, 800][i], 220), [qs[i], 0]).w('bleu', pt([360, 600, 840][i], 240), [qs[i], 1]));
+  // Couloir : télérupteur
+  const s1 = b.s('t-bp', 260, 400, 'S1', { label: 'Couloir' }), kl = b.s('t-tl', 320, 500, 'KL1'), e1 = b.s('t-lum', 320, 600, 'E1', { params: { lamp: 'blanc' } });
+  b.w('rouge', [qs[0], 2], [kl, 0]).w('rouge', pt(320, 380), [s1, 0], [260, 380]).w('noir', [s1, 1], [kl, 2]).w('noir', [kl, 1], [e1, 0]);
+  b.w('bleu', [qs[0], 3], [kl, 3], [360, 700], [260, 700]).w('bleu', [e1, 1], pt(320, 700));
+  // Prises
+  const xs = b.s('t-pc', 560, 450, 'XS1', { label: 'Bureau' });
+  b.w('rouge', [qs[1], 2], [xs, 0]).w('bleu', [qs[1], 3], [xs, 1]);
+  // Chauffe-eau commandé par horloge
+  const h = b.s('t-clock', 740, 400, 'KT1', { label: 'Horloge' }), km = b.s('t-jn', 800, 500, 'KM1'), ce = b.s('t-ce', 800, 610, 'E2', { label: 'Chauffe-eau', value: '2 kW' });
+  b.w('rouge', [qs[2], 2], [km, 0]).w('bleu', [qs[2], 3], [km, 1]).w('rouge', pt(800, 380), [h, 0], [740, 380]).w('noir', [h, 1], [km, 4]);
+  b.w('bleu', [km, 5], pt(840, 480), [740, 580], [770, 580], [770, 480]).w('noir', [km, 2], [ce, 0]).w('bleu', [km, 3], [ce, 1]);
+  b.w('vertjaune', [src, 2], [ce, 2], [280, 200], [880, 200]).w('vertjaune', pt(640, 200), [xs, 2]);
+  // Bureau
+  const s2 = b.s('t-sa', 1020, 410, 'S2', { label: 'Bureau' }), e3 = b.s('t-fluo', 1020, 520, 'E3', { params: { lamp: 'blanc' } });
+  b.w('rouge', [qs[3], 2], [s2, 0]).w('noir', [s2, 1], [e3, 0]).w('bleu', [e3, 1], [qs[3], 3], [1020, 650], [1060, 650]);
+  return b.p;
+}
+
+function plc(): Project {
+  const b = new Builder('Automate 24 V DC');
+  b.folio('Entrées et sorties');
+  const src = b.s('src-1pnpe', 140, 50, ''), q = b.s('q-mt1n', 140, 120, 'Q1', { value: '6 A' }), g = b.s('g-24', 140, 260, 'G1', { value: '24 V 5 A' });
+  b.w('rouge', [src, 0], [q, 0]).w('bleu', [src, 1], [q, 1]).w('rouge', [q, 2], [g, 0]).w('bleu', [q, 3], [g, 1]).w('vertjaune', [src, 2], [g, 2]);
+  const a1 = b.s('a-in', 420, 250, 'A1'), a2 = b.s('a-out', 420, 420, 'A2');
+  b.w('bleu', [g, 3], pt(860, 80), [140, 390], [320, 390], [320, 80]);
+  b.w('bleu', [g, 4], pt(800, 700), [180, 700]);
+  [['bp-no', 'S1', 'Marche'], ['bp-nc', 'S2', 'Arrêt'], ['b-fc-no', 'S3', 'Avancé'], ['b-p-no', 'B1', 'Pression']].forEach(([d, t, l], i) => {
+    const x = 420 + 80 * i, s = b.s(d, x, 140, t);
+    b.w('bleu', pt(x, 80), [s, 0]).w('bleu', [s, 1], [a1, 2 * i]);
+    b.f.texts.push({ id: `t${i}`, x: x + 6, y: 226, s: l, size: 9 });
+  });
+  b.w('bleu', [a1, 8], pt(800, 700), [740, 230], [800, 230]).w('bleu', pt(860, 80), [a2, 0], [860, 390], [740, 390]);
+  [['ka-coil', 'KA1'], ['km-coil', 'KM1'], ['y-ev', 'YV1'], ['h-green', 'H1']].forEach(([d, t], i) => {
+    const x = 420 + 80 * i, s = b.s(d, x, 570, t, d === 'h-green' ? { params: { lamp: 'vert' } } : {});
+    b.w('bleu', [a2, 1 + 2 * i], [s, 0]).w('bleu', [s, 1], pt(x, 700));
+  });
+  return b.p;
+}
+
+export const TEMPLATES: Template[] = [
+  { id: 'direct', name: 'Démarrage direct', desc: 'Moteur triphasé, un sens de marche', tag: 'Industriel', folio: 1, make: direct },
+  { id: 'reverse', name: 'Inversion de sens', desc: 'Deux contacteurs verrouillés', tag: 'Industriel', make: reverse },
+  { id: 'star', name: 'Étoile-triangle', desc: 'Démarrage temporisé, moteur 6 bornes', tag: 'Industriel', make: starDelta },
+  { id: 'plc', name: 'Automate 24 V DC', desc: 'Entrées et sorties TOR', tag: 'Industriel', make: plc },
+  { id: 'twoway', name: 'Va-et-vient', desc: 'Éclairage commandé de deux points', tag: 'Tertiaire', make: twoWay },
+  { id: 'building', name: 'Tableau tertiaire', desc: 'Télérupteur, prises, chauffe-eau', tag: 'Tertiaire', make: building },
+];
+export { emptyProject };

@@ -1,0 +1,76 @@
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import type { Project } from '../model/types';
+import { crossRefs } from '../model/devices';
+import { buildNetlist } from '../model/netlist';
+import { wireNumbers } from '../model/numbers';
+import { sheetOf } from '../model/sheet';
+import { FolioContent, SheetFrame } from '../render/FolioSvg';
+import regular from '../assets/draw-500.ttf?inline';
+import bold from '../assets/draw-700.ttf?inline';
+
+const FAMILY = 'RobotoDraw';
+const b64 = (uri: string) => uri.slice(uri.indexOf(',') + 1);
+
+/** Produit le SVG autonome d'un folio, identique à ce qui est affiché. */
+export function folioSvg(p: Project, index: number): SVGSVGElement {
+  const s = sheetOf(p.format), net = buildNetlist(p), box = document.createElement('div');
+  const root = createRoot(box);
+  flushSync(() => root.render(
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${s.w} ${s.h}`} width={`${s.mmW}mm`} height={`${s.mmH}mm`}>
+      <SheetFrame p={p} index={index} />
+      <FolioContent p={p} f={p.folios[index]} dots={net.dots[index]} refs={crossRefs(p)} numbers={p.opts.nums ? wireNumbers(p, net) : undefined} />
+    </svg>,
+  ));
+  const svg = box.querySelector('svg')!.cloneNode(true) as SVGSVGElement;
+  root.unmount();
+  svg.querySelectorAll('text').forEach((t) => {
+    t.setAttribute('font-family', FAMILY);
+    t.setAttribute('font-weight', t.getAttribute('font-weight') === '700' ? 'bold' : 'normal');
+  });
+  return svg;
+}
+
+export function svgText(p: Project, index: number): string {
+  const svg = folioSvg(p, index), st = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+  st.textContent = `@font-face{font-family:${FAMILY};font-weight:400;src:url(data:font/ttf;base64,${b64(regular)})}@font-face{font-family:${FAMILY};font-weight:700;src:url(data:font/ttf;base64,${b64(bold)})}`;
+  svg.prepend(st);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(svg)}`;
+}
+
+export async function pngBlob(p: Project, index: number): Promise<Blob> {
+  const s = sheetOf(p.format), k = 3508 / s.w;
+  const img = new Image();
+  const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText(p, index))}`;
+  await new Promise<void>((res, rej) => { img.onload = () => res(); img.onerror = () => rej(new Error('image')); img.src = src; });
+  await img.decode().catch(() => undefined);
+  const c = document.createElement('canvas');
+  c.width = Math.round(s.w * k); c.height = Math.round(s.h * k);
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('png'))), 'image/png'));
+}
+
+export async function pdfBlob(p: Project): Promise<Blob> {
+  const [{ jsPDF }, { svg2pdf }] = await Promise.all([import('jspdf'), import('svg2pdf.js')]);
+  const s = sheetOf(p.format);
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [s.mmW, s.mmH], compress: true });
+  doc.addFileToVFS('r.ttf', b64(regular)); doc.addFont('r.ttf', FAMILY, 'normal');
+  doc.addFileToVFS('b.ttf', b64(bold)); doc.addFont('b.ttf', FAMILY, 'bold');
+  doc.setProperties({ title: p.name, author: p.meta.author, subject: 'Schéma électrique' });
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden';
+  document.body.append(host);
+  try {
+    for (let i = 0; i < p.folios.length; i++) {
+      if (i) doc.addPage([s.mmW, s.mmH], 'landscape');
+      const svg = folioSvg(p, i);
+      host.replaceChildren(svg);
+      await svg2pdf(svg, doc, { x: 0, y: 0, width: s.mmW, height: s.mmH });
+      doc.outline.add(null, `${i + 1}. ${p.folios[i].title}`, { pageNumber: i + 1 });
+    }
+  } finally { host.remove(); }
+  return doc.output('blob');
+}

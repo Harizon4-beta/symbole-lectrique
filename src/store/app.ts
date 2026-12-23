@@ -1,0 +1,397 @@
+import { create } from 'zustand';
+import type { Folio, Frame, Project, Pt, Rot, SymbolDef, SymInst, SymParams, TextItem, Wire, WireColor } from '../model/types';
+import { boxOf, hitBoxes, snap, symBox, termPositions, uid, type Box, type TermPos } from '../model/geom';
+import { healWires, insertInWires, wireValid } from '../model/routing';
+import { orientSelection } from '../model/autoroute';
+import { buildNetlist, normTag } from '../model/netlist';
+import { allSyms, auxTerms, isMaster, nextTag, tagFor } from '../model/devices';
+import { sheetOf } from '../model/sheet';
+import { emptyFolio } from '../templates/builder';
+import { getDef } from '../symbols/registry';
+import { LIB_BY_ID } from '../symbols/library';
+import * as db from './storage';
+
+export type Tool = 'select' | 'zone' | 'hand' | 'wire' | 'text' | 'frame';
+export type Panel = 'symbols' | 'wires' | 'text' | 'mine' | 'folios' | 'bom' | 'project';
+export type Dialog = null | 'export' | 'check' | 'help' | { creator: SymbolDef | null };
+
+interface State {
+  ready: boolean;
+  projects: Project[];
+  library: SymbolDef[];
+  project: Project | null;
+  folio: number;
+  sel: string[];
+  past: Project[];
+  future: Project[];
+  tool: Tool;
+  wireColor: WireColor;
+  poles: 1 | 3 | 4;
+  chain: boolean;
+  panel: Panel | null;
+  inspector: boolean;
+  rename: string | null;
+  dialog: Dialog;
+  sim: boolean;
+  saved: 'ok' | 'saving' | 'error';
+  toast: { msg: string; undo?: boolean; id: number } | null;
+  /** symbole en cours de pose par glisser-déposer */
+  ghost: { def: SymbolDef; x: number; y: number } | null;
+  /** demande de cadrage : le plan se recentre quand la valeur change */
+  fit: number;
+  focus: { ids: string[]; n: number } | null;
+  viewCenter: Pt;
+  zoom: number;
+}
+
+export const useApp = create<State>(() => ({
+  ready: false, projects: [], library: [], project: null, folio: 0, sel: [], past: [], future: [], tool: 'select', wireColor: 'noir', poles: 1, chain: true,
+  panel: 'symbols', inspector: false, rename: null, dialog: null, sim: false, saved: 'ok', toast: null, ghost: null, fit: 0, focus: null, viewCenter: { x: 594, y: 390 }, zoom: 1,
+}));
+const get = useApp.getState, set = useApp.setState;
+
+export const defOf = (p: Project, id: string) => getDef(p, id);
+export const curFolio = (): Folio => { const s = get(); return s.project!.folios[s.folio]; };
+
+/* ── Démarrage et sauvegarde ── */
+export async function boot() {
+  const load = async () => set({ projects: await db.loadProjects(), library: await db.loadSymbols() });
+  try { await load(); } catch { /* stockage indisponible */ }
+  const last = await db.getKv<string>('last').catch(() => undefined);
+  const p = get().projects.find((x) => x.id === last);
+  if (p) openProject(p);
+  set({ ready: true });
+  void db.connectCloud(() => {
+    void load().then(() => {
+      const cur = get().project, fresh = cur && get().projects.find((x) => x.id === cur.id);
+      if (cur && fresh && fresh.updated > cur.updated && !get().past.length) set({ project: fresh });
+    });
+  });
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+let pending: Project | null = null;
+export async function flush() {
+  clearTimeout(timer);
+  const p = pending;
+  if (!p) return;
+  pending = null;
+  try {
+    await db.saveProject(p);
+    set((s) => ({ saved: pending ? 'saving' : 'ok', projects: [p, ...s.projects.filter((x) => x.id !== p.id)] }));
+  } catch { set({ saved: 'error' }); }
+}
+function scheduleSave(p: Project) {
+  pending = p;
+  set({ saved: 'saving' });
+  clearTimeout(timer);
+  timer = setTimeout(() => void flush(), 500);
+}
+
+let toastId = 0;
+export const toast = (msg: string, undo = false) => {
+  const id = ++toastId;
+  set({ toast: { msg, undo, id } });
+  setTimeout(() => { if (get().toast?.id === id) set({ toast: null }); }, undo ? 5000 : 3500);
+};
+
+/* ── Projets ── */
+export function openProject(p: Project, folio = 0) {
+  set({ project: p, folio, sel: [], past: [], future: [], sim: false, inspector: false, rename: null, dialog: null, tool: 'select', panel: 'symbols', fit: get().fit + 1 });
+  void db.setKv('last', p.id);
+}
+export function createProject(p: Project, folio = 0) { openProject(p, folio); scheduleSave(p); }
+export async function closeProject() {
+  await flush();
+  set({ project: null, sim: false, sel: [], dialog: null });
+  void db.setKv('last', '');
+}
+export async function removeProject(id: string) {
+  await db.deleteProject(id);
+  set((s) => ({ projects: s.projects.filter((p) => p.id !== id) }));
+}
+export async function duplicateProject(p: Project) {
+  const now = Date.now(), c: Project = { ...structuredClone(p), id: uid(), name: `${p.name} (copie)`, created: now, updated: now };
+  await db.saveProject(c);
+  set((s) => ({ projects: [c, ...s.projects] }));
+}
+export async function renameProject(p: Project, name: string) {
+  const c = { ...p, name, updated: Date.now() };
+  await db.saveProject(c);
+  set((s) => ({ projects: s.projects.map((x) => (x.id === p.id ? c : x)) }));
+}
+export async function importProject(text: string): Promise<Project> {
+  const o = JSON.parse(text) as Project;
+  if (o?.v !== 1 || !Array.isArray(o.folios) || !o.folios.length || !o.folios.every((f) => Array.isArray(f.syms) && Array.isArray(f.wires))) throw new Error('format');
+  const now = Date.now();
+  const meta: Partial<Project['meta']> = o.meta ?? {}, opts: Partial<Project['opts']> = o.opts ?? {};
+  const p: Project = {
+    ...o, id: uid(), name: String(o.name || 'Projet importé'), format: o.format === 'A3' ? 'A3' : 'A4', custom: o.custom ?? {}, created: now, updated: now,
+    meta: { client: '', author: '', company: '', number: '', date: '', rev: 'A', ...meta }, opts: { nums: false, refs: true, terms: true, ...opts },
+    folios: o.folios.map((f) => ({ id: f.id || uid(), title: String(f.title ?? ''), syms: f.syms, wires: f.wires.filter((w) => Array.isArray(w.pts) && wireValid(w)), texts: f.texts ?? [], frames: f.frames ?? [] })),
+  };
+  await db.saveProject(p);
+  set((s) => ({ projects: [p, ...s.projects] }));
+  return p;
+}
+
+/* ── Historique ── */
+export function commit(p: Project, sel?: string[]) {
+  const s = get();
+  if (!s.project || p === s.project) { if (sel) set({ sel }); return; }
+  const n = { ...p, updated: Date.now() };
+  set({ project: n, past: [...s.past.slice(-99), s.project], future: [], ...(sel ? { sel } : {}), ...(s.toast?.undo ? { toast: null } : {}) });
+  scheduleSave(n);
+}
+export function undo() {
+  const s = get(), prev = s.past[s.past.length - 1];
+  if (!prev || !s.project) return;
+  const n = { ...prev, updated: Date.now() };
+  set({ project: n, past: s.past.slice(0, -1), future: [s.project, ...s.future], sel: [], rename: null, folio: Math.min(s.folio, n.folios.length - 1), ...(s.toast?.undo ? { toast: null } : {}) });
+  scheduleSave(n);
+}
+export function redo() {
+  const s = get(), next = s.future[0];
+  if (!next || !s.project) return;
+  const n = { ...next, updated: Date.now() };
+  set({ project: n, past: [...s.past, s.project], future: s.future.slice(1), sel: [], rename: null, folio: Math.min(s.folio, n.folios.length - 1), ...(s.toast?.undo ? { toast: null } : {}) });
+  scheduleSave(n);
+}
+export const withFolio = (p: Project, i: number, f: Folio): Project => ({ ...p, folios: p.folios.map((x, j) => (j === i ? f : x)) });
+export const commitFolio = (f: Folio, sel?: string[]) => { const s = get(); commit(withFolio(s.project!, s.folio, f), sel); };
+
+/* ── Pose de symboles ── */
+const selSyms = (f: Folio) => { const s = new Set(get().sel); return f.syms.filter((x) => s.has(x.id)); };
+
+/** Bornes libres d'un symbole, dans une direction. */
+function freeTerms(p: Project, f: Folio, s: SymInst, dir: 'N' | 'S'): TermPos[] {
+  const used = new Set<string>();
+  for (const w of f.wires) for (const e of [w.pts[0], w.pts[w.pts.length - 1]]) used.add(`${e.x},${e.y}`);
+  return termPositions(getDef(p, s.def), s).filter((t) => t.dir === dir && !used.has(`${t.x},${t.y}`)).sort((a, b) => a.x - b.x);
+}
+
+export function placeSymbol(def: SymbolDef, at: Pt | null) {
+  const st = get(), { sheet, p0 } = { sheet: sheetOf(st.project!.format), p0: st.project! };
+  const p: Project = def.custom ? { ...p0, custom: { ...p0.custom, [def.id]: def } } : p0;
+  const f = p.folios[st.folio];
+  const base = { rot: 0 as Rot };
+  const b0 = symBox(def, { x: 0, y: 0, ...base });
+  let pos: Pt, wires = f.wires, from: SymInst | undefined;
+  if (at) pos = { x: snap(at.x - (b0.x + b0.w / 2)), y: snap(at.y - (b0.y + b0.h / 2)) };
+  else {
+    // Enchaînement : le nouveau symbole se place sous la sélection et s'y raccorde.
+    const s = selSyms(f);
+    from = st.chain && s.length === 1 && def.terms.some((t) => t.dir === 'N') ? s[0] : undefined;
+    const down = from ? freeTerms(p, f, from, 'S') : [];
+    const tops = def.terms.filter((t) => t.dir === 'N').sort((a, b) => a.x - b.x);
+    if (from && down.length && tops.length) {
+      pos = { x: down[0].x - tops[0].x, y: Math.max(...down.map((d) => d.y)) + 40 - tops[0].y };
+      if (pos.y + b0.y + b0.h > sheet.area.y + sheet.area.h) { from = undefined; pos = { x: st.viewCenter.x, y: st.viewCenter.y }; }
+    } else { from = undefined; const up = f.syms.length ? 0 : 200 / st.zoom; pos = { x: snap(st.viewCenter.x - (b0.x + b0.w / 2)), y: snap(st.viewCenter.y - up - (b0.y + b0.h / 2)) }; }
+    // Évite d'empiler deux symboles au même endroit.
+    if (!from) {
+      const boxes = [...f.syms.map((x) => symBox(getDef(p, x.def), x)), ...f.wires.flatMap((w) => w.pts.slice(1).map((q, i) => boxOf([w.pts[i], q])))], a = sheet.area, o = pos;
+      const free = (q: Pt) => { const b = symBox(def, { ...q, ...base }); return b.x >= a.x && b.y >= a.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h && !boxes.some((x) => hitBoxes(x, { x: b.x - 10, y: b.y - 10, w: b.w + 20, h: b.h + 20 })); };
+      const spots = [0, 1, -1, 2, -2, 3, -3].flatMap((j) => [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5].map((i) => ({ x: o.x + i * 80, y: o.y + j * 100, d: Math.hypot(i, j * 1.3) }))).sort((q, r) => q.d - r.d);
+      const at = spots.find(free);
+      if (at) pos = { x: at.x, y: at.y };
+    }
+  }
+  pos = { x: snap(pos.x), y: snap(pos.y) };
+  const a = sheet.area;
+  pos.x = snap(Math.max(a.x + 10 - b0.x, Math.min(a.x + a.w - 10 - b0.x - b0.w, pos.x)));
+  pos.y = snap(Math.max(a.y + 10 - b0.y, Math.min(a.y + a.h - 10 - b0.y - b0.h, pos.y)));
+  const prefer = selSyms(f)[0]?.tag;
+  let s: SymInst = { id: uid(), def: def.id, ...pos, ...base, tag: tagFor(p, def, prefer) };
+  s = auxTerms(p, s, def);
+  const terms = termPositions(def, s);
+  if (from) {
+    const down = freeTerms(p, f, from, 'S'), tops = terms.filter((t) => t.dir === 'N').sort((x, y) => x.x - y.x);
+    wires = [...wires];
+    for (const d of down) {
+      const t = tops.find((x) => x.x === d.x && x.y > d.y);
+      if (t) wires.push({ id: uid(), color: isPe(d) || isPe(t) ? 'vertjaune' : st.wireColor, pts: [{ x: d.x, y: d.y }, { x: t.x, y: t.y }] });
+    }
+  } else wires = insertInWires(wires, terms, uid);
+  commit(withFolio(p, st.folio, { ...f, syms: [...f.syms, s], wires }), [s.id]);
+  set({ tool: 'select', rename: null });
+}
+const isPe = (t: TermPos) => normTag(t.n) === 'PE';
+
+/** Après un déplacement, un symbole isolé lâché sur un fil s'y insère. */
+export function insertAfterMove(p: Project, f: Folio, ids: string[]): Folio {
+  if (ids.length !== 1) return f;
+  const s = f.syms.find((x) => x.id === ids[0]);
+  if (!s) return f;
+  const terms = termPositions(getDef(p, s.def), s);
+  const ends = new Set(f.wires.flatMap((w) => [w.pts[0], w.pts[w.pts.length - 1]]).map((e) => `${e.x},${e.y}`));
+  if (terms.some((t) => ends.has(`${t.x},${t.y}`))) return f;
+  const wires = insertInWires(f.wires, terms, uid);
+  return wires === f.wires ? f : { ...f, wires };
+}
+
+/* ── Sélection ── */
+export const select = (sel: string[]) => set({ sel, rename: null });
+export function removeSel() {
+  const s = get(), p = s.project!, f = curFolio(), ids = new Set(s.sel);
+  if (!ids.size) return;
+  const gone = f.syms.filter((x) => ids.has(x.id));
+  const syms = f.syms.filter((x) => !ids.has(x.id));
+  const others = new Set(syms.flatMap((x) => termPositions(getDef(p, x.def), x).map((t) => `${t.x},${t.y}`)));
+  let wires = f.wires.filter((w) => !ids.has(w.id));
+  for (const g of gone) wires = healWires(wires, termPositions(getDef(p, g.def), g), others);
+  commitFolio({ ...f, syms, wires, texts: f.texts.filter((x) => !ids.has(x.id)), frames: f.frames.filter((x) => !ids.has(x.id)) }, []);
+  set({ inspector: false, rename: null });
+  toast(ids.size > 1 ? `${ids.size} éléments supprimés` : 'Élément supprimé', true);
+}
+
+interface Clip { syms: SymInst[]; wires: Wire[]; texts: TextItem[]; frames: Frame[]; custom: Record<string, SymbolDef> }
+let clip: Clip | null = null;
+export const hasClip = () => !!clip;
+export function copySel(): Clip | null {
+  const s = get(), f = curFolio(), ids = new Set(s.sel);
+  if (!ids.size) return null;
+  const syms = f.syms.filter((x) => ids.has(x.id));
+  // Les fils reliant deux éléments copiés suivent, même s'ils ne sont pas sélectionnés.
+  const t = new Set(syms.flatMap((x) => termPositions(getDef(s.project!, x.def), x).map((q) => `${q.x},${q.y}`)));
+  const wires = f.wires.filter((w) => ids.has(w.id) || (t.has(`${w.pts[0].x},${w.pts[0].y}`) && t.has(`${w.pts[w.pts.length - 1].x},${w.pts[w.pts.length - 1].y}`)));
+  const custom = Object.fromEntries(syms.filter((x) => s.project!.custom[x.def]).map((x) => [x.def, s.project!.custom[x.def]]));
+  clip = { syms, wires, texts: f.texts.filter((x) => ids.has(x.id)), frames: f.frames.filter((x) => ids.has(x.id)), custom };
+  return clip;
+}
+export function paste(c: Clip | null = clip, d = 40) {
+  const s = get();
+  if (!c || !s.project) return;
+  let p: Project = { ...s.project, custom: { ...s.project.custom, ...c.custom } };
+  const f = p.folios[s.folio], tags = new Map<string, string>(), ids: string[] = [];
+  const nid = () => { const i = uid(); ids.push(i); return i; };
+  for (const x of c.syms) {
+    const def = getDef(p, x.def);
+    if (x.tag && isMaster(def) && !tags.has(normTag(x.tag))) {
+      const exists = allSyms(p).some((q) => normTag(q.s.tag) === normTag(x.tag));
+      tags.set(normTag(x.tag), exists ? nextTag(p, normTag(x.tag).replace(/\d+$/, '') || def.prefix, [...tags.values()]) : x.tag);
+    }
+  }
+  const syms = c.syms.map((x) => ({ ...x, id: nid(), x: x.x + d, y: x.y + d, tag: tags.get(normTag(x.tag)) ?? x.tag }));
+  const wires = c.wires.map((w) => ({ ...w, id: nid(), pts: w.pts.map((q) => ({ x: q.x + d, y: q.y + d })) }));
+  const mv = <T extends { x: number; y: number }>(o: T) => ({ ...o, id: nid(), x: o.x + d, y: o.y + d });
+  p = withFolio(p, s.folio, { ...f, syms: [...f.syms, ...syms], wires: [...f.wires, ...wires], texts: [...f.texts, ...c.texts.map(mv)], frames: [...f.frames, ...c.frames.map(mv)] });
+  commit(p, ids);
+}
+export function duplicateSel() { const keep = clip, c = copySel(); clip = keep; if (c) paste(c); }
+
+const orient = (fn: (s: SymInst) => { rot: Rot; flip: boolean }) => {
+  const s = get(), p = s.project!;
+  commitFolio(orientSelection(curFolio(), (id) => getDef(p, id), new Set(s.sel), fn));
+};
+export const rotateSel = () => orient((s) => ({ rot: ((s.rot + 90) % 360) as Rot, flip: !!s.flip }));
+export const flipSel = () => orient((s) => ({ rot: s.rot, flip: !s.flip }));
+
+/* ── Modifications ── */
+export function patchSyms(ids: string[], patch: Partial<SymInst>) {
+  const p = get().project!, k = new Set(ids);
+  commit({ ...p, folios: p.folios.map((f) => (f.syms.some((s) => k.has(s.id)) ? { ...f, syms: f.syms.map((s) => (k.has(s.id) ? { ...s, ...patch } : s)) } : f)) });
+}
+export const patchParams = (id: string, patch: SymParams) => {
+  const s = allSyms(get().project!).find((x) => x.s.id === id)!.s;
+  patchSyms([id], { params: { ...s.params, ...patch } });
+};
+/** Renommer un appareil renomme aussi ses contacts ; renommer un contact le rattache ailleurs. */
+export function renameSym(id: string, tag: string) {
+  const p = get().project!, all = allSyms(p), me = all.find((x) => x.s.id === id);
+  tag = tag.trim();
+  if (!me || tag === me.s.tag) return;
+  const old = normTag(me.s.tag), group = old && isMaster(me.def) ? all.filter((x) => normTag(x.s.tag) === old && (x.def.family === 'slave' || x.s.id === id)) : [me];
+  const clash = isMaster(me.def) && tag && all.some((x) => x.s.id !== id && isMaster(x.def) && normTag(x.s.tag) === normTag(tag));
+  if (group.length > 1) {
+    patchSyms(group.map((x) => x.s.id), { tag });
+    toast(`${tag} : appareil et ${group.length - 1} contact${group.length > 2 ? 's' : ''} renommés`, true);
+  } else {
+    const s = auxTerms(p, { ...me.s, tag }, me.def);
+    patchSyms([id], { tag, terms: me.def.family === 'slave' ? s.terms : me.s.terms });
+  }
+  if (clash) toast(`Attention : ${tag} existe déjà dans le projet`, true);
+}
+export function patchWires(ids: string[], patch: Partial<Wire>, wholeNet = false) {
+  const p = get().project!;
+  let k = new Set(ids);
+  if (wholeNet) {
+    const net = buildNetlist(p), roots = new Set(ids.map((i) => net.uf.find(net.wires.get(i)!)));
+    k = new Set([...net.wires].filter(([, n]) => roots.has(net.uf.find(n))).map(([i]) => i));
+  }
+  commit({ ...p, folios: p.folios.map((f) => (f.wires.some((w) => k.has(w.id)) ? { ...f, wires: f.wires.map((w) => (k.has(w.id) ? { ...w, ...patch } : w)) } : f)) });
+  return k.size;
+}
+export function patchText(id: string, patch: Partial<TextItem>) { const f = curFolio(); commitFolio({ ...f, texts: f.texts.map((t) => (t.id === id ? { ...t, ...patch } : t)) }); }
+export function patchFrame(id: string, patch: Partial<Frame>) { const f = curFolio(); commitFolio({ ...f, frames: f.frames.map((t) => (t.id === id ? { ...t, ...patch } : t)) }); }
+export function addText(at: Pt) {
+  const f = curFolio(), t: TextItem = { id: uid(), x: snap(at.x), y: snap(at.y), s: 'Texte', size: 14 };
+  commitFolio({ ...f, texts: [...f.texts, t] }, [t.id]);
+  set({ tool: 'select', rename: t.id });
+}
+export function addFrame(b: Box) {
+  const f = curFolio(), r: Frame = { id: uid(), ...b, label: 'Coffret' };
+  commitFolio({ ...f, frames: [...f.frames, r] }, [r.id]);
+  set({ tool: 'select', rename: r.id });
+}
+export function addWires(list: Wire[]) {
+  const f = curFolio(), ok = list.filter(wireValid);
+  if (ok.length) commitFolio({ ...f, wires: [...f.wires, ...ok] }, []);
+}
+
+/* ── Folios ── */
+export function setFolio(i: number) { set((s) => ({ folio: i, sel: [], rename: null, inspector: false, fit: s.fit + 1 })); }
+export function addFolio() { const p = get().project!; commit({ ...p, folios: [...p.folios, emptyFolio(`Folio ${p.folios.length + 1}`)] }); setFolio(p.folios.length); }
+export function patchFolio(i: number, patch: Partial<Folio>) { const p = get().project!; commit(withFolio(p, i, { ...p.folios[i], ...patch })); }
+export function moveFolio(i: number, d: -1 | 1) {
+  const p = get().project!, j = i + d;
+  if (j < 0 || j >= p.folios.length) return;
+  const f = [...p.folios];
+  [f[i], f[j]] = [f[j], f[i]];
+  commit({ ...p, folios: f });
+  setFolio(j);
+}
+export function duplicateFolio(i: number) {
+  const p = get().project!, c: Folio = structuredClone(p.folios[i]);
+  const re = <T extends { id: string }>(x: T) => ({ ...x, id: uid() });
+  const n: Folio = { ...c, id: uid(), title: `${c.title} (copie)`, syms: c.syms.map(re), wires: c.wires.map(re), texts: c.texts.map(re), frames: c.frames.map(re) };
+  commit({ ...p, folios: [...p.folios.slice(0, i + 1), n, ...p.folios.slice(i + 1)] });
+  setFolio(i + 1);
+}
+export function removeFolio(i: number) {
+  const p = get().project!;
+  if (p.folios.length < 2) return;
+  commit({ ...p, folios: p.folios.filter((_, j) => j !== i) });
+  setFolio(Math.max(0, Math.min(i, p.folios.length - 2)));
+  toast('Folio supprimé', true);
+}
+export const patchProject = (patch: Partial<Project>) => commit({ ...get().project!, ...patch });
+
+/** Va au bon folio et centre la vue sur des éléments. */
+export function focusOn(folio: number, ids: string[]) {
+  set((s) => ({ folio, sel: ids, dialog: null, rename: null, focus: { ids, n: (s.focus?.n ?? 0) + 1 } }));
+}
+export function idsBox(p: Project, f: Folio, ids: string[]): Box | null {
+  const k = new Set(ids), pts: Pt[] = [];
+  const add = (b: Box) => pts.push({ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y + b.h });
+  for (const s of f.syms) if (k.has(s.id)) add(symBox(getDef(p, s.def), s));
+  for (const w of f.wires) if (k.has(w.id)) pts.push(...w.pts);
+  for (const t of f.texts) if (k.has(t.id)) add(textBox(t));
+  for (const r of f.frames) if (k.has(r.id)) add(r);
+  return pts.length ? boxOf(pts) : null;
+}
+export const textBox = (t: TextItem): Box => ({ x: t.x, y: t.y - t.size * 0.8, w: Math.max(10, t.s.length * t.size * 0.48), h: t.size });
+
+/* ── Symboles personnalisés ── */
+export async function saveCustom(d: SymbolDef) {
+  const n = { ...d, updated: Date.now() };
+  await db.saveSymbol(n);
+  set((s) => ({ library: [...s.library.filter((x) => x.id !== n.id), n].sort((a, b) => a.name.localeCompare(b.name, 'fr')) }));
+  const p = get().project;
+  if (p?.custom[n.id]) commit({ ...p, custom: { ...p.custom, [n.id]: n } });
+}
+export async function removeCustom(id: string) {
+  await db.deleteSymbol(id);
+  set((s) => ({ library: s.library.filter((x) => x.id !== id) }));
+}
+export const isBuiltin = (id: string) => id in LIB_BY_ID;
