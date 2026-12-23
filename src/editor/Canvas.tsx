@@ -93,6 +93,8 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
     viewRef.current = { x, y, k };
     setViewState(viewRef.current);
   }, [sheet]);
+  /** Vue du folio entier, tant que rien n'a été zoomé ni déplacé. */
+  const fitted = useRef<View | null>(null);
   const fit = useCallback((b?: Box, maxK = 2.2) => {
     const el = host.current;
     if (!el) return;
@@ -103,6 +105,7 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
     const k = Math.min(maxK, (w - 2 * pad) / t.w, (h - 2 * pad) / t.h);
     known.current = { w, h: el.clientHeight };
     setView({ k, x: w / 2 - (t.x + t.w / 2) * k, y: up + h / 2 - (t.y + t.h / 2) * k });
+    if (!b) fitted.current = viewRef.current;
   }, [sheet, setView]);
   const zoomAt = useCallback((f: number, cx?: number, cy?: number) => {
     const el = host.current, v = viewRef.current;
@@ -115,13 +118,17 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
     const el = host.current!;
     const ro = new ResizeObserver(() => {
       const w = el.clientWidth, h = el.clientHeight, s = known.current;
-      if (s.w && (s.w !== w || s.h !== h)) { const v = viewRef.current; setView({ ...v, x: v.x + (w - s.w) / 2, y: v.y + (h - s.h) / 2 }); }
+      if (s.w && (s.w !== w || s.h !== h)) {
+        const v = viewRef.current;
+        // Tablette tournée : le folio entier se recadre. Une vue choisie garde son centre.
+        if (v === fitted.current && w > h !== s.w > s.h) fit(); else setView({ ...v, x: v.x + (w - s.w) / 2, y: v.y + (h - s.h) / 2 });
+      }
       known.current = { w, h };
       setSize({ w, h });
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [setView]);
+  }, [fit, setView]);
   useLayoutEffect(() => {
     const el = host.current!, k0 = 0.95;
     fit();

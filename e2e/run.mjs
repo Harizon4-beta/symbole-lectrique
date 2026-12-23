@@ -592,6 +592,22 @@ async function affichage([name, viewport, extra]) {
     await v.page.tap('.inspector [aria-label=Fermer]');
     await v.page.tap('[data-panel=mine]'); await v.page.tap('[data-testid=new-symbol]'); await v.shot(`44-${id}-createur`);
   });
+  if (viewport.width >= 600) await scenario(v, `tourner la tablette (${name})`, async () => {
+    const { page } = v, size = { width: viewport.height, height: viewport.width };
+    /** Débord du folio hors de la zone de dessin, en pixels. */
+    const hors = () => page.evaluate(() => { const c = document.querySelector('.canvas').getBoundingClientRect(), f = document.querySelector('.canvas svg > g > rect').getBoundingClientRect(); return Math.round(Math.max(0, c.left - f.left, f.right - c.right, c.top - f.top, f.bottom - c.bottom)); });
+    const turn = async (s) => { await page.setViewportSize(s); await page.waitForTimeout(200); };
+    await page.reload(); await page.waitForSelector('.editor');
+    assert.equal(await hors(), 0, 'folio entier au départ');
+    await turn(size); await v.shot(`45-${name.replace(/ /g, '-')}-tourne`);
+    assert.equal(await hors(), 0, 'folio entier une fois tournée');
+    await turn(viewport); assert.equal(await hors(), 0, 'folio entier au retour');
+    // Une vue choisie garde son échelle et son centre.
+    const c = await page.locator('.canvas').boundingBox(), vue = () => page.evaluate(() => { const r = document.querySelector('.canvas').getBoundingClientRect(), m = document.querySelector('.canvas svg > g').transform.baseVal[0].matrix; return [m.a.toFixed(3), Math.round((r.width / 2 - m.e) / m.a), Math.round((r.height / 2 - m.f) / m.d)]; });
+    await v.pinch(c.x + c.width / 2, c.y + c.height / 2, 60, 150);
+    const avant = await vue(); await turn(size); assert.deepEqual(await vue(), avant);
+    await turn(viewport); assert.deepEqual(await vue(), avant);
+  });
   await v.ctx.close();
 }
 

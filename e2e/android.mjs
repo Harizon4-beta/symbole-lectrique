@@ -224,6 +224,7 @@ async function complet() {
     sh('settings put system accelerometer_rotation 0'); const r = +sh('settings get system user_rotation') || 0;
     sh(`settings put system user_rotation ${(r + 1) % 4}`); await sleep(2500);
     assert.ok(await js(() => innerHeight > innerWidth), 'portrait'); await measure(); await shot('11-portrait');
+    assert.ok(await js(() => { const c = document.querySelector('.canvas').getBoundingClientRect(), f = document.querySelector('.canvas svg > g > rect').getBoundingClientRect(); return f.left >= c.left && f.right <= c.right && f.bottom <= c.bottom; }), 'folio entier une fois tournée');
     sh(`settings put system user_rotation ${r}`); await sleep(2500);
     assert.ok(await js(() => innerWidth > innerHeight), 'paysage'); await measure();
     sh('cmd uimode night yes'); await sleep(1500);
