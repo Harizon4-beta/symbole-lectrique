@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import {
   addFolio, closeProject, copySel, duplicateSel, flush, hasClip, paste, patchProject, redo, removeSel, rotateSel, setFolio, undo, useApp, type Panel, type Tool,
 } from '../store/app';
-import { allSyms } from '../model/devices';
+import { allSyms, isFluid } from '../model/devices';
 import type { Project } from '../model/types';
 import { Canvas, swatch, type CanvasApi } from './Canvas';
 import { useSim, type Sim } from './useSim';
@@ -47,7 +47,7 @@ function TopBar({ name }: { name: string }) {
 
 /** État de la simulation : défauts et appareils en service sur tous les folios. */
 function SimBar({ sim, p }: { sim: Sim; p: Project }) {
-  const f = sim.frame;
+  const f = sim.frame, fluid = useMemo(() => allSyms(p).some((d) => isFluid(d.def)), [p]);
   const active = useMemo(() => {
     const out = new Map<string, string>();
     for (const { s, def } of allSyms(p)) {
@@ -62,7 +62,7 @@ function SimBar({ sim, p }: { sim: Sim; p: Project }) {
       {f.short ? (
         <div className="short" role="alert"><Zap size={22} /><span><b>Court-circuit</b>{f.short.msg}</span><button className="mini" onClick={sim.reset}>Réarmer</button></div>
       ) : (
-        <div className="live"><span className="chips">{active.length ? active.map(([t, c]) => <i key={t} className={`act ${c}`}>{t}</i>) : <span>Touchez un bouton, un capteur ou un disjoncteur pour l'actionner</span>}</span><button className="ico" onClick={sim.reset} aria-label="Remettre au repos" title="Remettre au repos"><RotateCcw size={18} /></button></div>
+        <div className="live"><span className="chips">{active.length ? active.map(([t, c]) => <i key={t} className={`act ${c}`}>{t}</i>) : <span>Touchez un bouton, un {fluid ? 'distributeur ou une source' : 'capteur ou un disjoncteur'} pour l'actionner</span>}</span><button className="ico" onClick={sim.reset} aria-label="Remettre au repos" title="Remettre au repos"><RotateCcw size={18} /></button></div>
       )}
       {!f.short && f.warnings.map((w) => <div key={w} className="warn"><TriangleAlert size={18} />{w}</div>)}
     </div>

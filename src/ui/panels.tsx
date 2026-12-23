@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ChevronLeft, Copy, Download, Frame, Pencil, Plus, Search, Trash2, Type, X } from 'lucide-react';
-import { memo, useMemo, useRef, useState, type PointerEvent as RPE, type ReactNode, type RefObject } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPE, type ReactNode, type RefObject } from 'react';
 import type { SymbolDef, WireColor } from '../model/types';
 import { MORE_WIRE_COLORS, WIRE_COLORS, type WireColorDef } from '../model/colors';
 import { snap, symBox } from '../model/geom';
@@ -20,7 +20,15 @@ import { bomCsv, saveFile, slug } from '../export/files';
 export const plain = (s: string) => s.normalize('NFD').toLowerCase().replace(/[\u0300-\u036f'’h-]/g, '').replace(/\//g, ' ');
 const index = new Map(LIBRARY.map((d) => [d.id, plain(`${d.name} ${d.prefix} ${d.keys ?? ''} ${d.sub ?? ''}`)]));
 
-export function PanelShell({ title, children, back, action }: { title: string; children: ReactNode; back?: () => void; action?: ReactNode }) {
+/** `page` : contenu affiché. Un nouveau contenu commence en haut ; le premier (null) se retrouve où on l'avait laissé. */
+export function PanelShell({ title, children, back, action, page = null }: { title: string; children: ReactNode; back?: () => void; action?: ReactNode; page?: string | null }) {
+  const body = useRef<HTMLDivElement>(null), left = useRef(0), shown = useRef(page);
+  useLayoutEffect(() => {
+    if (shown.current === page) return;
+    if (shown.current === null) left.current = body.current!.scrollTop;
+    shown.current = page;
+    body.current!.scrollTop = page === null ? left.current : 0;
+  }, [page]);
   return (
     <>
       <header className="p-head">
@@ -28,7 +36,7 @@ export function PanelShell({ title, children, back, action }: { title: string; c
         <h2>{title}</h2>{action}
         <button className="ico" onClick={() => useApp.setState({ panel: null })} aria-label="Fermer le panneau"><X size={20} /></button>
       </header>
-      <div className="p-body">{children}</div>
+      <div className="p-body" ref={body}>{children}</div>
     </>
   );
 }
@@ -37,9 +45,9 @@ const RECENT = 'schemelec-recents';
 const readRecent = (): string[] => { try { return JSON.parse(localStorage.getItem(RECENT) ?? '[]') as string[]; } catch { return []; } };
 const pushRecent = (id: string) => { try { localStorage.setItem(RECENT, JSON.stringify([id, ...readRecent().filter((x) => x !== id)].slice(0, 6))); } catch { /* facultatif */ } };
 
-type TileProps = { api: RefObject<CanvasApi | null>; extra?: ReactNode; /** hauteur du dessin d'un bloc présenté en grand */ big?: number } & ({ def: SymbolDef; block?: undefined } | { block: Block; def?: undefined });
+type TileProps = { api: RefObject<CanvasApi | null>; extra?: ReactNode; /** hauteur du dessin d'un bloc présenté en grand */ big?: number; /** dessin en largeur */ wide?: boolean } & ({ def: SymbolDef; block?: undefined } | { block: Block; def?: undefined });
 /** Vignette d'un symbole ou d'un bloc : toucher pour ajouter, glisser vers le folio pour placer. */
-export const Tile = memo(function Tile({ def, block, api, extra, big }: TileProps) {
+export const Tile = memo(function Tile({ def, block, api, extra, big, wide }: TileProps) {
   const { name } = def ?? block, id = def ? def.id : `blk:${block.id}`;
   const pic = (n: number) => (def ? <SymbolThumb def={def} size={n} /> : <BlockThumb id={block.id} w={n} />);
   const st = useRef<{ x: number; y: number; drag: boolean } | null>(null);
@@ -74,7 +82,7 @@ export const Tile = memo(function Tile({ def, block, api, extra, big }: TileProp
     <div className="tile-w">
       <button className={big ? 'tile large' : 'tile'} data-sym={id} title={name} onPointerDown={down} onPointerMove={move} onPointerUp={(e) => { if (st.current?.drag) move(e); end(true); }} onPointerCancel={() => end(false)}
         onClick={() => { if (moved.current) { moved.current = false; return; } if (def) placeSymbol(def, null); else placeBlock(block.id); pushRecent(id); if (matchMedia('(max-width: 640px)').matches) useApp.setState({ panel: null }); }}>
-        {block && big ? <BlockThumb id={block.id} w="100%" h={big} /> : pic(64)}
+        {block && big ? <BlockThumb id={block.id} w="100%" h={big} /> : def && wide ? <SymbolThumb def={def} size={136} h={60} /> : pic(64)}
         <span>{big ? <b>{name}</b> : name}{big && <small>{block?.hint}</small>}</span>
       </button>
       {extra}
@@ -114,7 +122,7 @@ export function SymbolsPanel({ api }: { api: RefObject<CanvasApi | null> }) {
     return def ? [<Tile key={id} def={def} api={api} />] : block ? [<Tile key={id} block={block} api={api} />] : [];
   });
   return (
-    <PanelShell title={title && !found ? title : 'Symboles'} back={title && !found ? () => setCat(null) : undefined}>
+    <PanelShell page={cat} title={title && !found ? title : 'Symboles'} back={title && !found ? () => setCat(null) : undefined}>
       <div className="search">
         <Search size={18} />
         <input id="sym-search" type="search" placeholder="Rechercher un symbole" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
@@ -132,7 +140,7 @@ export function SymbolsPanel({ api }: { api: RefObject<CanvasApi | null> }) {
           {mineIn.length > 0 && <><h3>Mes symboles</h3><div className="tiles">{mineIn.map((d) => <Tile key={d.id} def={d} api={api} />)}</div></>}
           {sections.length > 6 && <nav className="jump" aria-label="Rubriques">{sections.map((s, i) => <button key={s.name} className="chip" onClick={() => document.getElementById(`sub-${i}`)?.scrollIntoView({ behavior: 'smooth' })}>{chipName(s.name)}</button>)}</nav>}
           {sections.map((s, i) => (
-            <section key={s.name} id={`sub-${i}`}><h3>{s.name}</h3><div className="tiles">{s.defs.map((d) => <Tile key={d.id} def={d} api={api} />)}</div></section>
+            <section key={s.name} id={`sub-${i}`}><h3>{s.name}</h3><div className={s.wide ? 'tiles wide' : 'tiles'}>{s.defs.map((d) => <Tile key={d.id} def={d} api={api} wide={s.wide} />)}</div></section>
           ))}
         </>
       ) : (
@@ -277,7 +285,7 @@ export function ProjectPanel() {
       <Segmented label="Format" value={p.format} onChange={(v) => { patchProject({ format: v }); useApp.setState((s) => ({ fit: s.fit + 1 })); }} options={[{ v: 'A4', l: 'A4 paysage' }, { v: 'A3', l: 'A3 paysage' }]} />
       <h3>Affichage</h3>
       <Switch on={p.opts.terms} onChange={(v) => patchProject({ opts: { ...p.opts, terms: v } })} label="Repères de bornes" />
-      <Switch on={p.opts.refs} onChange={(v) => patchProject({ opts: { ...p.opts, refs: v } })} label="Références croisées" hint={`Position des bobines et de leurs contacts${refs ? ` (${refs} contacts liés)` : ''}.`} />
+      <Switch on={p.opts.refs} onChange={(v) => patchProject({ opts: { ...p.opts, refs: v } })} label="Références croisées" hint={`Position des bobines et de leurs contacts${refs ? ` (${refs} repères liés)` : ''}.`} />
       <Switch on={p.opts.nums} onChange={(v) => patchProject({ opts: { ...p.opts, nums: v } })} label="Numéros de fils" />
     </PanelShell>
   );

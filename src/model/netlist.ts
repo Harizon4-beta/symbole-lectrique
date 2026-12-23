@@ -48,6 +48,12 @@ export function folioNets(def: (id: string) => SymbolDef, f: Folio) {
   return { wire: flat(wire), term: flat(term) };
 }
 export type FolioNets = ReturnType<typeof folioNets>;
+/** Conduites d'air ou d'huile d'un folio : fils reliés à un orifice. */
+export function pipesOf(def: (id: string) => SymbolDef, f: Folio): Set<string> {
+  if (!f.syms.some((s) => def(s.def).sim?.fluid)) return new Set(f.wires.filter((w) => w.dash).map((w) => w.id));
+  const n = folioNets(def, f), on = new Set(f.syms.flatMap((s) => def(s.def).terms.flatMap((t, i) => (t.fl ? [n.term.get(`${s.id}:${i}`)!] : []))));
+  return new Set(f.wires.filter((w) => w.dash || on.has(n.wire.get(w.id)!)).map((w) => w.id));
+}
 
 function junctions(wires: Wire[], terms: Pt[]) {
   const probe = new Map<string, Pt>();
@@ -124,12 +130,13 @@ export function buildNetlist(p: Project): Netlist {
   return { uf, syms, wires, dots, links, loose };
 }
 
-/** Attribue un numéro ou un nom de potentiel à chaque équipotentielle. */
+/** Attribue un numéro ou un nom de potentiel à chaque équipotentielle. Une conduite n'est numérotée que si on le demande. */
 export function nameNets(p: Project, net: Netlist): Map<number, string> {
-  const names = new Map<number, string>();
+  const names = new Map<number, string>(), pipes = new Set<number>();
   const root = (n: number) => net.uf.find(n);
   for (const { s, def, nodes, terms } of net.syms) {
-    if (def.family === 'potential' && s.tag) nodes.forEach((n) => names.set(root(n), s.tag.trim()));
+    if (def.sim?.fluid) nodes.forEach((n) => pipes.add(root(n)));
+    else if (def.family === 'potential' && s.tag) nodes.forEach((n) => names.set(root(n), s.tag.trim()));
     else if (def.family === 'none' && def.sim?.src) terms.forEach((t, i) => names.set(root(nodes[i]), t.n));
   }
   const used = new Set<string>();
@@ -146,7 +153,7 @@ export function nameNets(p: Project, net: Netlist): Map<number, string> {
     });
     for (const w of order) {
       const r = root(net.wires.get(w.id)!);
-      if (names.has(r)) continue;
+      if (names.has(r) || pipes.has(r)) continue;
       while (used.has(String(n))) n++;
       names.set(r, String(n++));
     }

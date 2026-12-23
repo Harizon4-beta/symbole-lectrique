@@ -69,6 +69,9 @@ const netsAt = (f: Folio, nets: FolioNets, a: Anchor): number[] => [
 /** Construit le ou les fils entre deux accroches, avec d'éventuels points de passage. */
 export function buildWires(p: Project, f: Folio, from: Anchor, via: Pt[], to: Anchor, poles: number, color: WireColor): Wire[] {
   const def = (id: string) => getDef(p, id), nets = folioNets(def, f);
+  // Une conduite qui part d'un orifice de pilotage, ou d'une autre conduite de pilotage, se trace en trait interrompu.
+  const pilot = (a: Anchor) => (a.kind === 'term' ? def(f.syms.find((x) => x.id === a.sym)!.def).terms[a.i!].fl === 'pilot' : a.kind === 'wire' && f.wires.some((w) => w.dash && w.pts.some((q, i) => i < w.pts.length - 1 && onSeg(a, q, w.pts[i + 1]))));
+  const dash = (s: Anchor, e: Anchor) => (pilot(s) || pilot(e) ? { dash: true } : {});
   const around = (s: Anchor, e: Anchor) => { const own = new Set([...netsAt(f, nets, s), ...netsAt(f, nets, e)]); return { obs: obstaclesOf(f, def, nets, own), kin: f.wires.filter((w) => own.has(nets.wire.get(w.id)!)).map((w) => w.pts) }; };
   if (via.length || poles === 1) {
     let pts: Pt[] = [{ x: from.x, y: from.y }];
@@ -82,7 +85,7 @@ export function buildWires(p: Project, f: Folio, from: Anchor, via: Pt[], to: An
     }
     if (pts.length < 2 || same(pts[0], pts[pts.length - 1])) return [];
     const pe = isPeTerm(p, f, from) || isPeTerm(p, f, to);
-    return [{ id: uid(), pts: via.length ? clean(pts) : branchOff(clean(pts), kin), color: pe ? 'vertjaune' : color }];
+    return [{ id: uid(), pts: via.length ? clean(pts) : branchOff(clean(pts), kin), color: pe ? 'vertjaune' : color, ...dash(from, to) }];
   }
   const dx = to.x - from.x, dy = to.y - from.y;
   const cross = (dx >= 0) === (dy >= 0) ? -20 : 20;
@@ -97,7 +100,7 @@ export function buildWires(p: Project, f: Folio, from: Anchor, via: Pt[], to: An
     obs.wires.push(...done);
     const pts = branchOff(clean(connect(s, e, leave(s, e), leave(e, s), obs, lane)), kin);
     done.push(pts);
-    return { id: uid(), color, pts } as Wire;
+    return { id: uid(), color, pts, ...dash(s, e) } as Wire;
   }).filter((w): w is Wire => !!w && w.pts.length > 1);
 }
 function clean(pts: Pt[]): Pt[] {

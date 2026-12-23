@@ -55,13 +55,17 @@ describe('dessins', () => {
     }
   });
   it('chaque rubrique est remplie, et les symboles partagés existent', () => {
-    for (const c of ['electro']) for (const s of sectionsOf(c)) {
+    for (const c of ['electro', 'fluid']) for (const s of sectionsOf(c)) {
       expect(s.defs.length, s.name).toBeGreaterThan(0);
       expect(s.defs.every(Boolean), s.name).toBe(true);
       expect(new Set(s.defs.map((d) => d.id)).size).toBe(s.defs.length);
     }
     const names = sectionsOf('electro').flatMap((s) => s.defs.map((d) => d.id));
     for (const id of ['bp-no', 'sa-2', 'sa-3', 'r-pot3', 'u-var']) expect(names).toContain(id);
+    // Ce qui, au schéma électrique, correspond à un distributeur, un vérin ou une pompe est à portée de main.
+    const last = sectionsOf('fluid').at(-1)!;
+    expect(last.name).toMatch(/^Au schéma électrique/);
+    expect(last.defs.every((d) => d.cat !== 'fluid')).toBe(true);
   });
 });
 

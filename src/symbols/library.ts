@@ -1,4 +1,5 @@
 import type { Prim, SimContact, SymbolDef, Term } from '../model/types';
+import { defBox } from '../model/geom';
 import {
   analog, bar, bladeNO, bot, box, C, cNC, cNO, cross, D, diamond, fuseOnBlade, linkNC, linkNO, moon, NC, NO, numIn, numOut, opt, P, PH_IN, PH_OUT,
   poles, polesSim, R, T, term, top, xs, zig, type Extra,
@@ -555,13 +556,21 @@ const SHARED: Record<string, [string[], string[]?]> = {
   'Préactionneurs : transistors et gradateurs': [[], ['u-var', 'u-var-c']],
   'Diodes et composants passifs': [['r-1', 'c-1', 'l-1', 'd-1', 'v-bridge']],
 };
-/** Rubriques d'une catégorie, dans l'ordre de la bibliothèque. */
-export function sectionsOf(id: string): { name: string; defs: SymbolDef[] }[] {
-  const own = LIBRARY.filter((d) => d.cat === id);
-  return [...new Set(own.map((d) => d.sub!))].map((name) => {
-    const [before = [], after = []] = SHARED[name] ?? [], pick = (l: string[]) => l.map((x) => LIB_BY_ID[x]);
-    return { name, defs: [...pick(before), ...own.filter((d) => d.sub === name), ...pick(after)] };
-  });
+/** Rubriques entières empruntées à d'autres catégories : ce qui, au schéma électrique, porte le repère d'un distributeur, d'un vérin ou d'une pompe. */
+const BORROWED: Record<string, [string, string[]][]> = {
+  fluid: [['Au schéma électrique : bobines, capteurs, moteurs', ['y-dist', 'y-ev', 'b-mag-no', 'b-fc-no', 'b-fc-nc', 'b-p-no', 'b-p-nc', 'b-n-no', 'b-n-nc', 'm-3', 'm-1', 'm-pump']]],
+};
+/** Rubriques d'une catégorie, dans l'ordre de la bibliothèque. `wide` : dessins surtout en largeur. */
+export function sectionsOf(id: string): { name: string; defs: SymbolDef[]; wide: boolean }[] {
+  const own = LIBRARY.filter((d) => d.cat === id), pick = (l: string[]) => l.map((x) => LIB_BY_ID[x]);
+  const wide = (l: SymbolDef[]) => l.filter((d) => { const b = defBox(d); return b.w > b.h * 1.6; }).length * 2 > l.length;
+  return [
+    ...[...new Set(own.map((d) => d.sub!))].map((name): [string, SymbolDef[]] => {
+      const [before = [], after = []] = SHARED[name] ?? [];
+      return [name, [...pick(before), ...own.filter((d) => d.sub === name), ...pick(after)]];
+    }),
+    ...(BORROWED[id] ?? []).map(([name, l]): [string, SymbolDef[]] => [name, pick(l)]),
+  ].map(([name, defs]) => ({ name, defs, wide: wide(defs) }));
 }
 
 const cut = new Map<string, SymbolDef>();

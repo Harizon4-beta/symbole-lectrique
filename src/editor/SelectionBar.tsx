@@ -1,8 +1,9 @@
 import { Bold, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Pencil, Plus, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ALL_WIRE_COLORS, MORE_WIRE_COLORS, WIRE_COLORS } from '../model/colors';
 import type { WireColor } from '../model/types';
 import { linkTargets } from '../model/devices';
+import { pipesOf } from '../model/netlist';
 import { blockIds, wholeBlock } from '../model/insert';
 import { getDef } from '../symbols/registry';
 import { duplicateSel, flipSel, patchText, patchWires, removeSel, renameSym, rotateSel, select, toast, useApp } from '../store/app';
@@ -23,6 +24,8 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
   // Élément d'un ensemble ou d'un bloc commande : on peut reprendre le bloc entier.
   const grp = [...syms, ...wires].find((x) => x.grp)?.grp, block = grp ? blockIds(folio, grp) : [], whole = wholeBlock(folio, sel);
   const color = wires.length && wires.every((w) => w.color === wires[0].color) ? wires[0].color : null;
+
+  const pipes = useMemo(() => pipesOf((id) => getDef(p, id), folio), [p, folio]), pipe = onlyWires && wires.every((w) => pipes.has(w.id)), dashed = wires.every((w) => w.dash);
 
   const paint = (c: WireColor) => { patchWires(wires.map((w) => w.id), { color: c }); setMore(false); };
   const paintNet = () => {
@@ -74,6 +77,11 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
             </div>
           )}
         </span>
+      )}
+      {pipe && (
+        <button className={dashed ? 'ico on' : 'ico'} title="Pilotage ou drain (trait interrompu)" aria-pressed={dashed} data-testid="dash" onClick={() => patchWires(wires.map((w) => w.id), { dash: !dashed || undefined })}>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path d="M1 10h5M8 10h4M14 10h5" /></svg>
+        </button>
       )}
       {block.length > 1 && block.some((id) => !sel.includes(id)) && <button className="tag" title="Sélectionner tout le bloc" data-testid="whole" onClick={() => select(block)}><Group size={18} /><b>Bloc</b></button>}
       <i className="sep" />

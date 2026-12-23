@@ -1,6 +1,6 @@
 /**
  * Parcours complets dans un vrai navigateur, au doigt, sur un écran de tablette.
- *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,android,modeles,ecrans pour choisir)
+ *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,fluides,android,modeles,ecrans pour choisir)
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -535,10 +535,116 @@ await scenario(u, 'Android : après un plantage, l’accueil s’ouvre au lieu d
 await u.ctx.close();
 }
 
+async function fluides() {
+const u = await open(), { page } = u;
+const folio = async (i = 0) => (await u.saved()).folios[i];
+/** Glisse un symbole cherché par son nom jusqu'à un point du folio. */
+const glisser = async (id, mot, x, y) => {
+  if (!(await page.$('#sym-search'))) await page.tap('[data-panel=symbols]');
+  await page.fill('#sym-search', mot);
+  const t = page.locator(`[data-sym="${id}"]`).first(); await t.scrollIntoViewIfNeeded();
+  const b = await t.boundingBox(), to = await u.at(x, y);
+  await u.swipe({ x: b.x + b.width / 2, y: b.y + 30 }, { x: to.x, y: to.y + 56 }, 14);
+  await page.fill('#sym-search', '');
+};
+/** Longueur dessinée du vérin, en unités du folio : elle grandit quand la tige sort. */
+const tige = (tag) => page.evaluate((tag) => { const r = document.querySelector(`.canvas [data-tag="${tag}"] > g`).getBoundingClientRect(); return Math.round(r.width / document.querySelector('.canvas svg > g').transform.baseVal[0].matrix.a); }, tag);
+/** Attend que la tige atteigne la longueur voulue. */
+const course = async (tag, ok, quoi) => { for (let i = 0; i < 60; i++) { if (ok(await tige(tag))) return; await page.waitForTimeout(100); } assert.fail(`${quoi} : ${await tige(tag)}`); };
+const conduite = async (a, b, couleur = 'bleu') => { if (!(await page.$('.wirec'))) await page.tap('[data-panel=wires]'); await page.tap(`.wirec[data-color=${couleur}]`); await u.drag(a[0], a[1], b[0], b[1]); await page.tap('.hint .strong'); };
+
+await scenario(u, 'pneumatique : une source, un distributeur et un vérin, actionnés au doigt', async () => {
+  await page.tap('[data-testid=new-project]'); await page.waitForSelector('.editor');
+  await glisser('pn-52-ev', 'électrodistributeur 5/2 monostable', 500, 440);
+  // Enchaînée sous le distributeur, la source va à l'orifice 1, pas au premier venu.
+  await u.add('pn-src', 'fluid');
+  await glisser('fl-cyl2', 'vérin double effet', 560, 200);
+  let f = await folio();
+  const [v, s, a] = f.syms;
+  assert.deepEqual([v.tag, s.tag, a.tag, v.params.marks], ['V1', 'AIR', 'A1', ['YV1']]);
+  assert.deepEqual(f.wires.map((w) => [w.pts[0], w.pts.at(-1)]), [[{ x: v.x + 20, y: v.y + 80 }, { x: s.x, y: s.y }]]);
+  await conduite([v.x, v.y], [a.x, a.y + 60]); await conduite([v.x + 40, v.y], [a.x + 80, a.y + 60]);
+  f = await folio();
+  assert.deepEqual(f.wires.map((w) => !!w.dash), [false, false, false]);
+  await u.shot('60-pneumatique');
+  await page.tap('[data-testid=sim]'); await page.waitForTimeout(300);
+  assert.match(await page.textContent('.simbar'), /distributeur ou une source/);
+  const court = await tige('A1');
+  await u.tap(v.x, v.y + 40); await course('A1', (l) => l > court + 30, 'la tige sort'); await u.shot('61-pneumatique-sorti');
+  await u.tap(v.x, v.y + 40); await course('A1', (l) => l === court, 'la tige rentre');
+  await page.tap('[data-testid=sim]');
+});
+
+await scenario(u, 'une bobine et son distributeur portent le même repère, même renommés', async () => {
+  await page.tap('.tabs .add');
+  await u.add('y-dist', 'fluid');
+  assert.match(await page.textContent('.toast'), /YV1 : relié à V1, au folio 1/);
+  const y = (await folio(1)).syms[0];
+  await page.tap('[data-tool=select]'); await u.tap(y.x + 20, y.y + 30); await u.tap(y.x + 20, y.y + 30);
+  await page.waitForSelector('.rename'); await page.fill('#rn-tag', 'YV12'); await page.tap('[data-testid=rename-ok]');
+  assert.match(await page.textContent('.toast'), /YV12 : renommé aussi sur V1/);
+  assert.deepEqual((await folio()).syms[0].params.marks, ['YV12']);
+  // Et dans l'autre sens, depuis la fiche du distributeur.
+  await page.locator('.tabs [role=tab]').first().tap(); await page.waitForTimeout(80);
+  const v = (await folio()).syms[0];
+  await u.tap(v.x, v.y + 40); await u.tap(v.x, v.y + 40); await page.waitForSelector('.rename');
+  assert.equal(await page.inputValue('#rn-m0'), 'YV12');
+  await page.fill('#rn-m0', '1Y1'); await u.shot('62-reperes'); await page.tap('[data-testid=rename-ok]');
+  assert.equal((await folio(1)).syms[0].tag, '1Y1');
+  // Commandé par sa bobine, le distributeur ne s'actionne plus au doigt.
+  const sur = await page.evaluate(() => document.querySelectorAll('.canvas .usable').length); assert.equal(sur, 0);
+  await page.tap('[data-testid=sim]'); await page.waitForTimeout(200);
+  const avant = await tige('A1'); await u.tap(v.x, v.y + 40); await page.waitForTimeout(500);
+  assert.equal(await tige('A1'), avant); await page.tap('[data-testid=sim]');
+});
+
+await scenario(u, 'conduite de pilotage en trait interrompu, diamètre et réglage de pression', async () => {
+  await page.tap('.tabs .add'); await page.tap('[aria-label="Voir tout le folio"]');
+  await glisser('pn-52-2p', 'bistable piloté', 640, 300); await glisser('pn-32-bp', 'à poussoir', 360, 480);
+  const [v, b] = (await folio(2)).syms;
+  await conduite([b.x, b.y], [v.x - 110, v.y + 50], 'noir');
+  let w = (await folio(2)).wires[0];
+  assert.deepEqual([w.dash, w.pts.at(-1)], [true, { x: v.x - 110, y: v.y + 50 }]);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.canvas path[stroke-dasharray]')].some((p) => p.getAttribute('fill') === 'none')), true);
+  const m = w.pts.length > 2 ? { x: (w.pts[1].x + w.pts[2].x) / 2, y: (w.pts[1].y + w.pts[2].y) / 2 } : w.pts[0];
+  await page.tap('[data-tool=select]'); await u.tap(m.x, m.y);
+  await page.tap('[data-testid=dash]'); assert.equal((await folio(2)).wires[0].dash, undefined);
+  await page.tap('[data-testid=dash]'); assert.equal((await folio(2)).wires[0].dash, true);
+  await page.tap('[data-testid=props]');
+  assert.equal(await page.textContent('.inspector h2'), 'Conduite');
+  await page.locator('.inspector .seg button', { hasText: /^8$/ }).tap(); await u.shot('63-conduite');
+  w = (await folio(2)).wires[0]; assert.deepEqual([w.section, w.num], ['Ø 8 mm', undefined]);
+  await page.tap('.inspector [aria-label=Fermer]');
+  await glisser('pn-reg', 'régulateur de pression', 700, 560);
+  const r = (await folio(2)).syms.at(-1);
+  await u.tap(r.x + 40, r.y); await u.tap(r.x + 40, r.y); await page.waitForSelector('.rename');
+  assert.equal(await page.getAttribute('#rn-value', 'placeholder'), 'Ex. 4 bar');
+  await page.fill('#rn-value', '5,5 bar'); await page.tap('[data-testid=rename-ok]');
+  const n = (await folio(2)).syms.at(-1); assert.deepEqual([n.params.bar, n.value], [5.5, undefined]);
+  assert.ok((await page.$$eval('.canvas text', (t) => t.map((x) => x.textContent))).includes('5,5 bar'));
+});
+
+await scenario(u, 'le modèle hydraulique vit avec sa commande électrique', async () => {
+  await page.tap('.home-b'); await page.waitForSelector('.home');
+  await page.tap('[data-template=hydraulic]'); await page.waitForSelector('.editor');
+  const f = await folio(), un = (tag, def) => f.syms.find((s) => s.tag === tag && (!def || s.def === def)), s2 = un('S2'), s3 = un('S3');
+  await page.tap('[data-testid=sim]'); await page.waitForTimeout(200);
+  const court = await tige('A1');
+  await u.tap(s3.x, s3.y + 30); await page.waitForTimeout(700);
+  assert.equal(await tige('A1'), court, 'pas de mouvement sans pompe');
+  await u.tap(s2.x, s2.y + 30); await course('A1', (l) => l > court + 30, 'la tige sort');
+  const actifs = await page.$$eval('.simbar .act', (e) => e.map((x) => x.textContent));
+  for (const t of ['KM1', 'M1', 'P1', 'YV1']) assert.ok(actifs.includes(t), `${t} en service : ${actifs}`);
+  assert.equal(await page.$('.simbar .warn'), null); await u.shot('64-hydraulique');
+  await page.tap('[data-testid=sim]');
+});
+await u.ctx.close();
+}
+
 async function modeles() {
 const u = await open(), { page } = u;
 await scenario(u, 'tous les modèles s’ouvrent, se vérifient et se simulent', async () => {
-  for (const id of ['direct', 'reverse', 'star', 'plc', 'arduino', 'esp32', 'twoway', 'building']) {
+  for (const id of ['direct', 'reverse', 'star', 'plc', 'pneumatic', 'hydraulic', 'arduino', 'esp32', 'twoway', 'building']) {
     await page.tap(`[data-template=${id}]`); await page.waitForSelector('.editor');
     await page.tap('[data-testid=check]'); await page.waitForSelector('.ok-box'); await page.tap('.modal [aria-label=Fermer]');
     await u.shot(`30-${id}`);
@@ -576,7 +682,7 @@ async function affichage([name, viewport, extra]) {
     assert.ok(wide <= 0, `débordement horizontal de ${wide} px`);
     const small = await v.page.$$eval('.top button, .rail button, .tools button, .zoom button', (e) => e.filter((x) => x.offsetParent && (x.getBoundingClientRect().height < 40 || x.getBoundingClientRect().right > innerWidth + 1 && !x.closest('.rail'))).map((x) => x.outerHTML.slice(0, 90)));
     assert.deepEqual(small, []);
-    for (const c of ['ens', 'bcmd', 'electro']) {
+    for (const c of ['ens', 'bcmd', 'electro', 'fluid']) {
       await v.page.tap(`[data-cat=${c}]`); await v.shot(`41-${id}-${c}`);
       const cut = await v.page.$eval('.p-body', (e) => e.scrollWidth - e.clientWidth);
       assert.ok(cut <= 0, `bibliothèque ${c} trop large de ${cut} px`);
@@ -612,7 +718,7 @@ async function affichage([name, viewport, extra]) {
 }
 
 const ecrans = [['portrait', { width: 820, height: 1180 }, {}], ['paysage sombre', { width: 1180, height: 820 }, { colorScheme: 'dark' }], ['telephone', { width: 400, height: 800 }, {}]];
-const groupes = { edition, dossier, ensembles, android, modeles, ecrans: () => Promise.all(ecrans.map(affichage)) };
+const groupes = { edition, dossier, ensembles, fluides, android, modeles, ecrans: () => Promise.all(ecrans.map(affichage)) };
 const choix = process.env.ONLY?.split(',') ?? Object.keys(groupes);
 await Promise.all(choix.map((g) => groupes[g]()));
 

@@ -1,14 +1,15 @@
 import { CircleAlert, CircleCheck, FileImage, FileJson, FileText, LoaderCircle, Printer, Shapes, Table, TriangleAlert, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { check, linkTargets } from '../model/devices';
+import { check, isFluid, linkHint, linkTargets, partners, settingOf } from '../model/devices';
 import { LAMP_COLORS } from '../model/colors';
-import type { LampColor, Project } from '../model/types';
+import type { LampColor, Mark, Project, SymbolDef } from '../model/types';
 import { termPositions } from '../model/geom';
+import { pipesOf } from '../model/netlist';
 import { getDef } from '../symbols/registry';
 import { android, handOver } from '../android';
 import { bomCsv, projectFile, saveFile, slug } from '../export/files';
-import { focusOn, patchFrame, patchParams, patchSyms, patchText, patchWires, renameSym, toast, useApp } from '../store/app';
-import { Field, Modal, Segmented } from './bits';
+import { focusOn, patchFrame, patchParams, patchSyms, patchText, patchWires, renameSym, setValue, toast, useApp } from '../store/app';
+import { Field, Modal, Segmented, Switch } from './bits';
 
 export function ExportDialog({ p, folio, onClose }: { p: Project; folio: number; onClose: () => void }) {
   const [busy, setBusy] = useState('');
@@ -69,6 +70,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
     ['Se déplacer', 'Un doigt dans le vide pour faire glisser le folio, deux doigts pour zoomer.'],
     ['Sélectionner plusieurs éléments', 'Appui long sur un élément puis touchez les autres, ou outil Zone.'],
     ['Simuler', 'Touchez les boutons, capteurs et disjoncteurs. Un poussoir reste actif tant que le doigt est posé.'],
+    ['Relier un circuit d’air ou d’huile au schéma électrique', 'Donnez le même repère à la bobine YV1 et à son distributeur, au capteur B1 et à son vérin, au moteur M1 et à sa pompe : ils fonctionnent ensemble pendant la simulation. Sans schéma électrique, touchez le distributeur pour l’actionner.'],
     ['Simuler une carte Arduino ou ESP32', 'Touchez une broche raccordée pour la mettre à 1, puis à 0. Reliée à un servomoteur ou à un driver pas à pas, elle envoie des impulsions. L’ordre des broches des modules change selon les fabricants : fiez-vous à leur nom.'],
   ];
   const keys: [string, string][] = [['Annuler, rétablir', 'Ctrl Z, Ctrl Y'], ['Copier, coller, dupliquer', 'Ctrl C, Ctrl V, Ctrl D'], ['Pivoter', 'R'], ['Fil, sélection', 'W, V'], ['Supprimer', 'Suppr'], ['Simuler', 'Espace']];
@@ -81,23 +83,27 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Exemple de valeur, selon l'appareil. */
+const example = (d?: SymbolDef) => (d?.defaults?.bar ? `Ex. ${String(d.defaults.bar).replace('.', ',')} bar` : d?.sim?.fluid?.cyl ? 'Ex. Ø 32, course 100' : d && isFluid(d) ? 'Ex. G 1/4' : d?.sim?.ohm ? 'Ex. 4,7 kΩ' : 'Ex. 10 A courbe C');
+
 /** Saisie rapide du repère, en haut de l'écran pour rester visible au-dessus du clavier. */
 export function RenameCard() {
   const id = useApp((s) => s.rename), p = useApp((s) => s.project)!, folio = p.folios[useApp((s) => s.folio)];
   const s = folio.syms.find((x) => x.id === id), t = folio.texts.find((x) => x.id === id), r = folio.frames.find((x) => x.id === id);
   if (!id || (!s && !t && !r)) return null;
   const def = s && getDef(p, s.def), targets = def?.family === 'slave' && !def.sim?.coil ? linkTargets(p, def) : [];
-  return <RenameForm key={id} id={id} tag={s?.tag ?? t?.s ?? r!.label} label={s?.label ?? ''} value={s?.value ?? ''} kind={s ? 'sym' : t ? 'text' : 'frame'} name={def?.name ?? (t ? 'Texte' : 'Cadre')} targets={targets} />;
+  return <RenameForm key={id} id={id} tag={s?.tag ?? t?.s ?? r!.label} label={s?.label ?? ''} value={s?.value ?? ''} kind={s ? 'sym' : t ? 'text' : 'frame'} name={def?.name ?? (t ? 'Texte' : 'Cadre')} targets={targets} eg={example(def)} organs={def?.marks ?? []} marks={(def?.marks ?? []).map((_, i) => s?.params?.marks?.[i] ?? '')} />;
 }
-function RenameForm({ id, tag, label, value, kind, name, targets }: { id: string; tag: string; label: string; value: string; kind: 'sym' | 'text' | 'frame'; name: string; targets: string[] }) {
-  const [v, setV] = useState({ tag, label, value });
+function RenameForm({ id, tag, label, value, kind, name, targets, eg, organs, marks }: { id: string; tag: string; label: string; value: string; kind: 'sym' | 'text' | 'frame'; name: string; targets: string[]; eg: string; organs: Mark[]; marks: string[] }) {
+  const [v, setV] = useState({ tag, label, value, marks });
   const close = () => useApp.setState({ rename: null });
   const ok = (t = v.tag) => {
     if (kind === 'text') { if (t.trim()) patchText(id, { s: t }); }
     else if (kind === 'frame') patchFrame(id, { label: t });
     else {
-      if (v.label !== label || v.value !== value) patchSyms([id], { label: v.label.trim() || undefined, value: v.value.trim() || undefined });
+      if (v.label !== label || v.value !== value) setValue(id, v.value, { label: v.label.trim() || undefined });
       renameSym(id, t);
+      v.marks.forEach((m, i) => { if (m.trim() !== marks[i]) renameSym(id, m, i); });
     }
     close();
   };
@@ -108,8 +114,10 @@ function RenameForm({ id, tag, label, value, kind, name, targets }: { id: string
         <label className="field main"><span>{kind === 'sym' ? 'Repère' : 'Texte'}</span><span className="in"><input id="rn-tag" value={v.tag} autoFocus autoComplete="off" autoCapitalize={kind === 'sym' ? 'characters' : 'sentences'} spellCheck={false} onFocus={(e) => e.target.select()} onChange={(e) => setV({ ...v, tag: e.target.value })} /></span></label>
         {kind === 'sym' && <>
           <label className="field"><span>Désignation</span><span className="in"><input id="rn-label" value={v.label} placeholder="Ex. Marche convoyeur" autoComplete="off" onChange={(e) => setV({ ...v, label: e.target.value })} /></span></label>
-          <label className="field"><span>Calibre ou valeur</span><span className="in"><input id="rn-value" value={v.value} placeholder="Ex. 10 A courbe C" autoComplete="off" onChange={(e) => setV({ ...v, value: e.target.value })} /></span></label>
+          <label className="field"><span>Calibre ou valeur</span><span className="in"><input id="rn-value" value={v.value} placeholder={eg} autoComplete="off" onChange={(e) => setV({ ...v, value: e.target.value })} /></span></label>
         </>}
+        {organs.length > 0 && <i className="brk" />}
+        {organs.map((o, i) => <label key={i} className="field organ"><span>{o.name}</span><span className="in"><input id={`rn-m${i}`} value={v.marks[i]} autoComplete="off" autoCapitalize="characters" spellCheck={false} onFocus={(e) => e.target.select()} onChange={(e) => setV({ ...v, marks: v.marks.map((m, j) => (j === i ? e.target.value : m)) })} /></span></label>)}
         <button className="primary" type="submit" data-testid="rename-ok">Valider</button>
       </div>
       {targets.length > 0 && <div className="r-links"><span>Rattacher à</span>{targets.map((x) => <button type="button" key={x} className={x === v.tag ? 'chip on' : 'chip'} onClick={() => ok(x)}>{x}</button>)}</div>}
@@ -124,17 +132,30 @@ export function Inspector() {
   const close = () => useApp.setState({ inspector: false });
   if (!s && !w) return null;
   const def = s && getDef(p, s.def), par = def?.params ?? [];
+  const pipe = !!w && pipesOf((id) => getDef(p, id), folio).has(w.id);
   const num = (v: string) => { const n = Number(v.replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : undefined; };
   return (
     <aside className="inspector" aria-label="Propriétés">
-      <header><h2>{def?.name ?? 'Fil'}</h2><button className="ico" onClick={close} aria-label="Fermer"><X size={20} /></button></header>
+      <header><h2>{def?.name ?? (pipe ? 'Conduite' : 'Fil')}</h2><button className="ico" onClick={close} aria-label="Fermer"><X size={20} /></button></header>
       <div className="body">
         {s && def && (
           <>
             <Field id="i-tag" label="Repère" value={s.tag} onSave={(v) => renameSym(s.id, v)} />
             <Field id="i-label" label="Désignation" value={s.label ?? ''} placeholder="Ex. Marche convoyeur" onSave={(v) => patchSyms([s.id], { label: v.trim() || undefined })} />
-            <Field id="i-value" label="Calibre ou valeur" value={s.value ?? ''} placeholder="Ex. 10 A courbe C" onSave={(v) => patchSyms([s.id], { value: v.trim() || undefined })} />
-            <Field id="i-ref" label="Référence fabricant" value={s.ref ?? ''} placeholder="Ex. LC1D09B7" onSave={(v) => patchSyms([s.id], { ref: v.trim() || undefined })} />
+            <Field id="i-value" label="Calibre ou valeur" value={s.value ?? ''} placeholder={example(def)} onSave={(v) => setValue(s.id, v)} />
+            <Field id="i-ref" label="Référence fabricant" value={s.ref ?? ''} placeholder={isFluid(def) ? 'Référence du catalogue' : 'Ex. LC1D09B7'} onSave={(v) => patchSyms([s.id], { ref: v.trim() || undefined })} />
+            {def.marks && <h3>Repères des organes</h3>}
+            {def.marks?.map((m, i) => {
+              const now = s.params?.marks?.[i] ?? '', free = partners(p, m.pre).filter((x) => x !== now).slice(0, 6);
+              return (
+                <div key={i} className="mark">
+                  <Field id={`i-m${i}`} label={m.name} value={now} onSave={(v) => renameSym(s.id, v, i)} />
+                  {free.length > 0 && <div className="chips">{free.map((x) => <button key={x} className="chip" onClick={() => renameSym(s.id, x, i)}>{x}</button>)}</div>}
+                </div>
+              );
+            })}
+            {linkHint(def) && <p className="note">{linkHint(def)}</p>}
+            {par.includes('bar') && <Field id="i-bar" suffix="bar" label={def.sim?.fluid?.src ? 'Pression fournie' : def.sim?.fluid?.read?.sw ? 'Seuil du contact' : 'Pression réglée'} value={String(s.params?.bar ?? def.defaults!.bar).replace('.', ',')} onSave={(v) => { const set = settingOf(def, v); if (set) patchParams(s.id, set); else toast('Pression à saisir en bar, par exemple 6 ou 4,5'); }} />}
             {par.includes('delay') && <Field id="i-delay" type="number" suffix="s" label={def.sim?.drive ? 'Durée de la rampe' : 'Temporisation'} value={String(s.params?.delay ?? def.defaults?.delay ?? 5)} onSave={(v) => patchParams(s.id, { delay: num(v) })} />}
             {par.includes('usec') && <Field id="i-usec" type="number" suffix="V" label="Tension de sortie" value={String(s.params?.usec ?? def.defaults?.usec ?? 24)} onSave={(v) => patchParams(s.id, { usec: num(v) })} />}
             {par.includes('un') && (
@@ -152,7 +173,7 @@ export function Inspector() {
             )}
             {def.terms.length > 0 && (
               <>
-                <h3>Repères de bornes</h3>
+                <h3>{isFluid(def) ? 'Repères des orifices' : 'Repères de bornes'}</h3>
                 <div className="terms">{termPositions(def, s).map((t) => <Field key={t.i} id={`i-t${t.i}`} value={t.n} onSave={(v) => patchSyms([s.id], { terms: { ...s.terms, [t.i]: v } })} />)}</div>
               </>
             )}
@@ -160,11 +181,12 @@ export function Inspector() {
         )}
         {w && (
           <>
-            <Field id="i-num" label="Numéro du fil" value={w.num ?? ''} placeholder="Automatique" onSave={(v) => { patchWires([w.id], { num: v.trim() || undefined }, true); if (v && !p.opts.nums) toast('Activez « Numéroter les fils » pour l’afficher'); }} />
-            <Field id="i-sec" label="Section" value={w.section ?? ''} placeholder="Ex. 1,5 mm²" onSave={(v) => patchWires([w.id], { section: v.trim() || undefined })} />
-            <h3>Section courante</h3>
-            <Segmented label="Section" value={w.section ?? ''} onChange={(v) => patchWires([w.id], { section: v }, true)} options={['0,75', '1', '1,5', '2,5', '4', '6'].map((x) => ({ v: `${x} mm²`, l: x }))} />
-            <p className="note">Le numéro et la section choisie s'appliquent à tout le potentiel.</p>
+            {pipe && <Switch on={!!w.dash} onChange={(v) => patchWires([w.id], { dash: v || undefined })} label="Pilotage ou drain" hint="Trait interrompu" />}
+            <Field id="i-num" label={pipe ? 'Numéro de la conduite' : 'Numéro du fil'} value={w.num ?? ''} placeholder={pipe ? 'Aucun' : 'Automatique'} onSave={(v) => { patchWires([w.id], { num: v.trim() || undefined }, true); if (v && !p.opts.nums) toast('Activez « Numéroter les fils » pour l’afficher'); }} />
+            <Field id="i-sec" label={pipe ? 'Tuyau' : 'Section'} value={w.section ?? ''} placeholder={pipe ? 'Ex. Ø 8 mm' : 'Ex. 1,5 mm²'} onSave={(v) => patchWires([w.id], { section: v.trim() || undefined })} />
+            <h3>{pipe ? 'Diamètre extérieur courant (mm)' : 'Section courante'}</h3>
+            <Segmented label={pipe ? 'Diamètre' : 'Section'} value={w.section ?? ''} onChange={(v) => patchWires([w.id], { section: v }, true)} options={pipe ? ['4', '6', '8', '10', '12', '16'].map((x) => ({ v: `Ø ${x} mm`, l: x })) : ['0,75', '1', '1,5', '2,5', '4', '6'].map((x) => ({ v: `${x} mm²`, l: x }))} />
+            <p className="note">{pipe ? "Le numéro et le diamètre choisi s'appliquent à toute la conduite." : "Le numéro et la section choisie s'appliquent à tout le potentiel."}</p>
           </>
         )}
       </div>

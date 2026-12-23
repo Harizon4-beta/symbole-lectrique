@@ -1,6 +1,6 @@
 import { STEP, type Folio, type Project, type Pt, type SymbolDef, type SymInst, type Wire } from './types';
 import { boxOf, hitBoxes, textBox, uid, type Box } from './geom';
-import { allSyms, auxTerms, crossRefs, isPoles, nextTag } from './devices';
+import { allSyms, auxTerms, awaitedTag, crossRefs, isPoles, nextTag } from './devices';
 import { normTag } from './netlist';
 import { sheetOf } from './sheet';
 import { blockOf, contentBoxes, drawn, partnerOf, SUPPLY, type Block } from '../symbols/blocks';
@@ -89,7 +89,11 @@ function put(p0: Project, id: string, order: number[], known: Map<string, string
   const d = drawn(id), spot = land(p0, d.box, order, blockTitle(d.block), want)!, { folio, at } = spot;
   let { p } = spot;
   const tags = new Map(known), own = [...new Set(d.f.syms.filter((s) => s.tag && getDef(p, s.def).family !== 'potential').map((s) => s.tag))].sort(num.compare);
-  for (const t of own) if (!tags.has(t)) tags.set(t, nextTag(p, t.replace(/\d+$/, ''), [...tags.values()]));
+  for (const t of own) if (!tags.has(t)) {
+    // Le moteur d'un départ peut être celui qu'attend une pompe.
+    const def = getDef(p, d.f.syms.find((s) => s.tag === t)!.def), wait = def.sim?.role?.startsWith('motor') ? awaitedTag(p, def) : undefined;
+    tags.set(t, wait ?? nextTag(p, t.replace(/\d+$/, ''), [...tags.values()]));
+  }
   const grp = uid(), f = p.folios[folio];
   const syms = d.f.syms.map((s): SymInst => ({ ...s, id: uid(), x: s.x + at.x, y: s.y + at.y, tag: tags.get(s.tag) ?? s.tag, grp, ...(s.tag ? { role: `${id}:${s.tag}` } : {}) }));
   const wires = d.f.wires.map((w): Wire => ({ ...w, id: uid(), grp, pts: w.pts.map((q) => ({ x: q.x + at.x, y: q.y + at.y })) }));

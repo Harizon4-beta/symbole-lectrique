@@ -22,15 +22,20 @@ function control(b: Builder, y1: number, y2: number, yq: number) {
   b.w('rouge', [t1, 2], [f2, 0]).w('rouge', [f2, 1], [a, 0]).w('bleu', [t1, 3], [c, 0]);
 }
 
-function direct(): Project {
-  const b = new Builder('Démarrage direct moteur');
+/** Folio de puissance d'un moteur à un sens de marche. */
+function onePower(b: Builder, label: string, value: string, f: string) {
   b.folio('Puissance');
   const { src, q1 } = supplyPart(b, 60);
   const km = b.s('km-3p', 200, 290, 'KM1');
-  const f1 = b.s('f-th3', 200, 410, 'F1', { value: '4 à 6 A' });
-  const m = b.s('m-3', 200, 560, 'M1', { label: 'Convoyeur', value: '2,2 kW' });
+  const f1 = b.s('f-th3', 200, 410, 'F1', { value: f });
+  const m = b.s('m-3', 200, 560, 'M1', { label, value });
   b.poles(N3, q1, 3, km, 0).poles(N3, km, 3, f1, 0).poles(N3, f1, 3, m, 0).w('vertjaune', [src, 3], [m, 3]);
   control(b, 240, 220, 270);
+}
+
+function direct(): Project {
+  const b = new Builder('Démarrage direct moteur');
+  onePower(b, 'Convoyeur', '2,2 kW', '4 à 6 A');
 
   b.folio('Commande');
   const p = b.s('link', 130, 80, '24V~', { rot: 90 }), n = b.s('link', 130, 690, '0V~', { rot: 90 });
@@ -215,11 +220,69 @@ function esp32(): Project {
   return b.p;
 }
 
+/** Vérin en cycle aller-retour : le circuit d'air et sa commande par relais, sur le même folio pour les voir vivre ensemble. */
+function pneumatic(): Project {
+  const b = new Builder('Vérin pneumatique');
+  b.folio('Vérin et commande');
+  const a1 = b.s('fl-cyl2s', 300, 90, 'A1', { label: 'Poussoir', value: 'Ø 32, course 100', params: { marks: ['B1', 'B2'] }, lx: -120, ly: 58 });
+  const z2 = b.s('fl-rdu', 280, 210, 'Z2', { flip: true }), z3 = b.s('fl-rdu', 400, 210, 'Z3');
+  b.w('bleu', [a1, 0], [z2, 1], [300, 180], [280, 180]).w('bleu', [a1, 1], [z3, 1], [380, 180], [400, 180]);
+  const v1 = b.s('pn-52-ev', 320, 400, 'V1', { params: { marks: ['YV1'] } });
+  b.w('bleu', [z2, 0], [v1, 0], [280, 370], [320, 370]).w('bleu', [z3, 0], [v1, 1], [400, 370], [360, 370]);
+  const s1 = b.s('pn-sil', 300, 520, 'Z4'), s2 = b.s('pn-sil', 380, 520, 'Z5');
+  b.w('bleu', [v1, 2], [s1, 0], [320, 500], [300, 500]).w('bleu', [v1, 4], [s2, 0], [360, 500], [380, 500]);
+  const z1 = b.s('pn-frls', 160, 640, 'Z1', { params: { bar: 6 } }), src = b.s('pn-src', 100, 660, 'AIR');
+  b.w('bleu', [src, 0], [z1, 0], [100, 640]).w('bleu', [z1, 1], [v1, 3], [340, 640]);
+
+  const p = b.s('pot-24', 620, 80, '+24V', { rot: 270 }), n = b.s('pot-0', 620, 700, '0V', { rot: 270 });
+  b.w('rouge', [p, 0], pt(1100, 80)).w('bleu', [n, 0], pt(1100, 700));
+  const stop = b.s('bp-nc', 740, 100, 'S2', { label: 'Arrêt' }), go = b.s('bp-no', 740, 200, 'S1', { label: 'Départ cycle' }), in_ = b.s('b-mag-no', 740, 290, 'B1', { label: 'Tige rentrée' });
+  const end = b.s('k-nc', 740, 400, 'KA2'), ka1 = b.s('ka-coil', 740, 570, 'KA1', { label: 'Cycle' }), hold = b.s('k-no', 850, 240, 'KA1', { terms: { 0: '13', 1: '14' } });
+  b.w('rouge', pt(740, 80), [stop, 0]).w('rouge', [stop, 1], [go, 0]).w('rouge', [go, 1], [in_, 0]).w('rouge', [in_, 1], [end, 0]).w('rouge', [end, 1], [ka1, 0]).w('bleu', [ka1, 1], pt(740, 700));
+  b.w('rouge', pt(740, 180), [hold, 0], [850, 180]).w('rouge', [hold, 1], pt(740, 370), [850, 370]);
+  const out = b.s('b-mag-no', 960, 400, 'B2', { label: 'Tige sortie' }), ka2 = b.s('ka-coil', 960, 570, 'KA2', { label: 'Retour' });
+  b.w('rouge', pt(960, 80), [out, 0]).w('rouge', [out, 1], [ka2, 0]).w('bleu', [ka2, 1], pt(960, 700));
+  const k = b.s('k-no', 1100, 400, 'KA1', { terms: { 0: '23', 1: '24' } }), yv = b.s('y-dist', 1100, 570, 'YV1', { label: 'Sortie' });
+  b.w('rouge', pt(1100, 80), [k, 0]).w('rouge', [k, 1], [yv, 0]).w('bleu', [yv, 1], pt(1100, 700));
+  return b.p;
+}
+
+/** Groupe hydraulique, distributeur 4/3 et vérin maintenu en position ; le moteur de la pompe est au second folio. */
+function hydraulic(): Project {
+  const b = new Builder('Groupe hydraulique');
+  b.folio('Hydraulique et commande');
+  const a1 = b.s('fl-cyl2', 300, 70, 'A1', { label: 'Bridage', value: 'Ø 50/28, course 100', lx: -120, ly: 50 }), v3 = b.s('fl-pock2', 320, 180, 'V3'), v2 = b.s('hy-43h-ev', 330, 340, 'V2', { params: { marks: ['YV1', 'YV2'] } });
+  b.w('noir', [a1, 0], [v3, 2], [300, 160], [320, 160]).w('noir', [a1, 1], [v3, 3], [380, 160], [360, 160]);
+  b.w('noir', [v3, 0], [v2, 0], [320, 310], [330, 310]).w('noir', [v3, 1], [v2, 1], [360, 310], [350, 310]);
+  // Pression : pompe, limiteur, manomètre ; retour au réservoir par le filtre
+  const p1 = b.s('hy-pumpm', 220, 540, 'P1', { value: '6 l/min', params: { marks: ['M1'] } }), v1 = b.s('hy-relief', 430, 520, 'V1', { params: { bar: 100 } }), g = b.s('fl-gauge', 100, 410, 'G1');
+  b.w('noir', [p1, 0], [v2, 2], [220, 500], [330, 500]).w('noir', pt(330, 500), [v1, 0], [430, 500]).w('noir', [g, 0], pt(220, 500), [100, 500]);
+  const z1 = b.s('hy-filter', 540, 600, 'Z1', { rot: 180 });
+  b.w('noir', [v2, 3], [z1, 0], [350, 450], [540, 450]);
+  const tank = (x: number, y: number) => b.s('hy-tank', x, y, '');
+  b.w('noir', [p1, 1], [tank(220, 670), 0]).w('noir', [v1, 1], [tank(430, 670), 0]).w('noir', [z1, 1], [tank(540, 670), 0]);
+
+  const p = b.s('link', 640, 70, '24V~', { rot: 90 }), n = b.s('link', 640, 710, '0V~', { rot: 90 });
+  b.w('rouge', [p, 0], pt(1000, 70)).w('bleu', [n, 0], pt(1080, 710));
+  const fc = b.s('f-th-nc', 760, 90, 'F1'), s1 = b.s('bp-nc', 760, 180, 'S1', { label: 'Arrêt' }), s2 = b.s('bp-no', 760, 300, 'S2', { label: 'Marche' }), k = b.s('k-no', 860, 300, 'KM1', { terms: { 0: '13', 1: '14' } }), c = b.s('km-coil', 760, 580, 'KM1', { label: 'Pompe' });
+  b.w('rouge', pt(760, 70), [fc, 0]).w('rouge', [fc, 1], [s1, 0]).w('rouge', [s1, 1], [s2, 0]).w('rouge', [s2, 1], [c, 0]).w('bleu', [c, 1], pt(760, 710));
+  b.w('rouge', pt(760, 270), [k, 0], [860, 270]).w('rouge', [k, 1], pt(760, 390), [860, 390]);
+  // Pas de mouvement sans pompe ; le commutateur interdit de commander les deux bobines à la fois.
+  const k2 = b.s('k-no', 1000, 180, 'KM1', { terms: { 0: '23', 1: '24' } }), s3 = b.s('sa-3', 1000, 400, 'S3', { label: 'Vérin' }), y1 = b.s('y-dist', 960, 580, 'YV1', { label: 'Sortie' }), y2 = b.s('y-dist', 1080, 580, 'YV2', { label: 'Rentrée' });
+  b.w('rouge', pt(1000, 70), [k2, 0]).w('rouge', [k2, 1], [s3, 0]).w('rouge', pt(1000, 370), [s3, 2], [1040, 370]);
+  b.w('rouge', [s3, 1], [y1, 0], [1000, 520], [960, 520]).w('rouge', [s3, 3], [y2, 0], [1040, 520], [1080, 520]).w('bleu', [y1, 1], pt(960, 710)).w('bleu', [y2, 1], pt(1080, 710));
+
+  onePower(b, 'Pompe hydraulique', '1,5 kW', '2,5 à 4 A');
+  return b.p;
+}
+
 export const TEMPLATES: Template[] = [
   { id: 'direct', name: 'Démarrage direct', desc: 'Moteur triphasé, un sens de marche', tag: 'Industriel', folio: 1, make: direct },
   { id: 'reverse', name: 'Inversion de sens', desc: 'Deux contacteurs verrouillés', tag: 'Industriel', make: reverse },
   { id: 'star', name: 'Étoile-triangle', desc: 'Démarrage temporisé, moteur 6 bornes', tag: 'Industriel', make: starDelta },
   { id: 'plc', name: 'Automate 24 V DC', desc: 'Entrées et sorties TOR', tag: 'Industriel', make: plc },
+  { id: 'pneumatic', name: 'Vérin pneumatique', desc: 'Distributeur, capteurs, cycle par relais', tag: 'Pneumatique', make: pneumatic },
+  { id: 'hydraulic', name: 'Groupe hydraulique', desc: 'Pompe, distributeur 4/3, vérin', tag: 'Hydraulique', make: hydraulic },
   { id: 'arduino', name: 'Arduino et relais', desc: 'Carte UNO, écran, capteur, lampe 230 V', tag: 'Électronique', make: arduino },
   { id: 'esp32', name: 'ESP32 et moteurs', desc: 'Driver, capteur, batterie 12 V', tag: 'Électronique', make: esp32 },
   { id: 'twoway', name: 'Va-et-vient', desc: 'Éclairage commandé de deux points', tag: 'Tertiaire', make: twoWay },

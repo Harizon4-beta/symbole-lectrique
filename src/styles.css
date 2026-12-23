@@ -102,8 +102,9 @@ input[type=search]::-webkit-search-cancel-button{display:none}
 .cats .thumb{position:absolute;right:4px;bottom:2px}
 .cats button:active,.tile:active{transform:scale(.97)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(94px,1fr));gap:8px}
+.tiles.wide{grid-template-columns:repeat(auto-fill,minmax(116px,1fr))}.tiles.wide .thumb{max-width:100%}
 .jump{display:flex;gap:8px;overflow-x:auto;position:sticky;top:-4px;z-index:2;margin:0 -16px;padding:4px 16px 8px;background:var(--panel);scrollbar-width:none;overscroll-behavior-x:contain}.jump::-webkit-scrollbar{display:none}
-.jump .chip{flex:none;white-space:nowrap;font-size:14px}.jump~section{scroll-margin-top:36px}.jump+section h3{margin-top:6px}
+.jump .chip{flex:none;white-space:nowrap;font-size:14px}.jump~section{scroll-margin-top:60px}.jump+section h3{margin-top:6px}
 .tile-w{position:relative;display:grid}
 .tile{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%;padding:10px 6px 9px;border-radius:12px;background:var(--tile);touch-action:pan-y;-webkit-touch-callout:none}
 .tile:hover{background:var(--tile-2)}
@@ -180,6 +181,8 @@ input[type=search]::-webkit-search-cancel-button{display:none}
 .rename header{display:flex;align-items:center;justify-content:space-between}.rename header .ico{margin-right:-8px}
 .r-row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}.r-row .field{flex:1 1 170px;margin:0}.r-row .main{flex:1 1 110px}
 .r-row .main input{font-weight:800;font-size:18px}.r-row .primary{height:47px}
+.r-row .organ{flex:1 1 130px}.r-row .brk{flex:0 0 100%;height:0}.inspector .switch{margin-bottom:10px}
+.mark{margin-bottom:12px}.mark .field{margin-bottom:6px}.mark .chip{min-height:36px;font-size:14px}
 .r-links{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px;font-size:14px;font-weight:600}
 .inspector{position:absolute;top:10px;right:10px;max-height:calc(100% - 20px);width:min(320px,calc(100% - 20px));border-radius:16px;background:var(--panel);box-shadow:var(--shadow);z-index:15;display:flex;flex-direction:column}
 .inspector header{display:flex;align-items:center;justify-content:space-between;padding:10px 8px 6px 16px}.inspector h2{font-size:18px}

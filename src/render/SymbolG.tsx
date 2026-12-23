@@ -125,7 +125,7 @@ export const SymbolView = memo(function SymbolView({ def, s, on = 0, lit = 0, mo
   // Les renvois se placent à droite d'une bobine, sinon sous le repère.
   const b = refs?.length && def.sim?.coil ? symBox(def, s) : null;
   return (
-    <g>
+    <g data-tag={s.tag || undefined}>
       <SymbolShape def={def} at={s} on={on} lit={lit} move={move} lamp={s.params?.lamp} names={s.terms} />
       {marksOf(def, s).map((m, i) => <Letters key={`m${i}`} at={s} p={m} move={move} />)}
       <Label l={labelOf(def, s, coilRef, b ? undefined : refs)} />
@@ -144,13 +144,12 @@ export const SymbolView = memo(function SymbolView({ def, s, on = 0, lit = 0, mo
 const faces = new Map<string, SymbolDef>();
 /** Le symbole réduit à son dessin de vignette. */
 const faceOf = (d: SymbolDef) => { let f = faces.get(d.id); if (!f) { f = { ...d, prims: d.thumb!, terms: [] }; faces.set(d.id, f); } return f; };
-/** Vignette d'un symbole, cadrée automatiquement. */
-export const SymbolThumb = memo(function SymbolThumb({ def, size = 56, on = 0, max = 1.5 }: { def: SymbolDef; size?: number; on?: number; max?: number }) {
+/** Vignette d'un symbole, cadrée automatiquement ; carrée, ou de hauteur `h`. */
+export const SymbolThumb = memo(function SymbolThumb({ def, size = 56, h = size, on = 0, max = 1.5 }: { def: SymbolDef; size?: number; h?: number; on?: number; max?: number }) {
   const at = { x: 0, y: 0, rot: 0 as Rot }, look = def.thumb ? faceOf(def) : def;
-  const b = symBox(look, at), pad = 5;
-  const dim = Math.max(b.w, b.h) + pad * 2, view = Math.max(dim, size / max);
+  const b = symBox(look, at), pad = 5, k = Math.min(size / (b.w + pad * 2), h / (b.h + pad * 2), max), vw = size / k, vh = h / k;
   return (
-    <svg className="thumb" width={size} height={size} viewBox={`${b.x + b.w / 2 - view / 2} ${b.y + b.h / 2 - view / 2} ${view} ${view}`} aria-hidden="true">
+    <svg className="thumb" width={size} height={h} viewBox={`${b.x + b.w / 2 - vw / 2} ${b.y + b.h / 2 - vh / 2} ${vw} ${vh}`} aria-hidden="true">
       <SymbolShape def={look} at={at} on={on} lit={def.sim?.role === 'lamp' || def.sim?.role === 'led' ? 1 : 0} ink="var(--sym-ink, #15171c)" />
     </svg>
   );

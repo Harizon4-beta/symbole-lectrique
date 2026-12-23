@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { bench } from './bench';
-import type { SymInst } from '../src/model/types';
+import type { Fluid, SymInst } from '../src/model/types';
+import { termPositions } from '../src/model/geom';
+import { Engine } from '../src/sim/engine';
+import { LIBRARY, LIB_BY_ID } from '../src/symbols/library';
+import { TEMPLATES } from '../src/templates';
 
 type Bench = ReturnType<typeof bench>;
 const marks = (...m: string[]): Partial<SymInst> => ({ params: { marks: m } });
@@ -305,5 +309,120 @@ describe('électropneumatique', () => {
     expect(m.f).toBe(f);
     m.e.reset(); run(m, 0.2);
     expect([at(m, 'A1'), at(m, 'V1')]).toEqual([0, 0]);
+  });
+});
+
+describe('symboles', () => {
+  const fluid = LIBRARY.filter((d) => d.cat === 'fluid'), valves = fluid.filter((d) => d.sim!.fluid!.valve);
+  /** Orifices reliés à chaque position : repos, commande de gauche, commande de droite. */
+  const ways = (id: string) => {
+    const d = LIB_BY_ID[id], f = d.sim!.fluid as Fluid, n = (i: number) => d.terms[i].n;
+    return [0, 1, 2].slice(0, f.valve!.three ? 3 : 2).map((k) => f.paths!.filter((p) => (p.pos ?? k) === k).map((p) => [n(p.a), n(p.b)].sort().join('-')).sort().join(' '));
+  };
+
+  it('distributeurs : passages de la norme à chaque position', () => {
+    // Écrit à part de la bibliothèque. Air (ISO 11727) : la commande 12 relie 1 à 2, la commande 14 relie 1 à 4, 10 ferme 1.
+    const nf3 = ['2-3', '1-2'], no3 = ['1-2', '2-3'], w4 = ['1-2 3-4', '1-4 2-3'], w5 = ['1-2 4-5', '1-4 2-3'], h4 = ['A-T B-P', 'A-P B-T'];
+    const five = (centre: string) => [centre, '1-4 2-3', '1-2 4-5'], four = (centre: string) => [centre, 'A-P B-T', 'A-T B-P'];
+    const table: Record<string, string[]> = {
+      'pn-22-ev': ['', '1-2'], 'pn-22-evno': ['1-2', ''], 'pn-soft': ['1-2', '1-2'],
+      'pn-32-ev': nf3, 'pn-32-2ev': nf3, 'pn-32-pil': nf3, 'pn-32-2p': nf3, 'pn-32-gal': nf3, 'pn-32-bp': nf3, 'pn-32-lev': nf3, 'pn-32-ped': nf3, 'pn-lock': nf3, 'pn-tempo': nf3,
+      'pn-32-evno': no3, 'pn-32-pilno': no3, 'pn-32-galno': no3, 'pn-32-bpno': no3,
+      'pn-42-ev': w4, 'pn-52-ev': w5, 'pn-52-2ev': w5, 'pn-52-pil': w5, 'pn-52-2p': w5, 'pn-52-bp': w5, 'pn-52-lev': w5, 'pn-52-ped': w5,
+      'pn-53f-ev': five(''), 'pn-53f-2p': five(''), 'pn-53f-lev': five(''), 'pn-53e-ev': five('2-3 4-5'), 'pn-53p-ev': five('1-2 1-4'),
+      'hy-22-ev': ['', 'A-P'], 'hy-22-evno': ['A-P', ''], 'hy-32-ev': ['A-T', 'A-P'], 'hy-42-ev': h4, 'hy-42-2ev': h4, 'hy-42-lev': h4,
+      'hy-43e-ev': four(''), 'hy-43e-pil': four(''), 'hy-43-prop': four(''), 'hy-43e-lev': four(''), 'hy-43e-2p': four(''),
+      'hy-43h-ev': four('A-B A-P B-T'), 'hy-43g-ev': four('P-T'), 'hy-43g-lev': four('P-T'), 'hy-43j-ev': four('A-T B-T'),
+    };
+    expect(valves.map((d) => d.id).sort()).toEqual(Object.keys(table).sort());
+    for (const [id, want] of Object.entries(table)) expect(ways(id), id).toEqual(want);
+  });
+
+  it('distributeurs : une case dessinée par position, une seule commande de chaque côté, le nom des pilotages', () => {
+    for (const d of valves) {
+      const f = d.sim!.fluid as Fluid, v = f.valve!, n = v.three ? 3 : 2;
+      // Les cases ont toutes la même taille et se touchent.
+      const boxes = d.prims.flatMap((p) => (p.k === 'r' && p.h === 40 && p.y === 20 ? [p] : [])).sort((a, b) => a.x - b.x);
+      expect(boxes.length, d.id).toBe(n);
+      for (let i = 1; i < n; i++) expect(boxes[i].x, d.id).toBe(boxes[i - 1].x + boxes[i - 1].w2);
+      // Au repos, les orifices sont en face de la case de repos : à droite, ou au centre.
+      for (const t of d.terms) if (t.fl === 'main') expect(t.x > boxes[1].x && t.x < boxes[1].x + boxes[1].w2, `${d.id} ${t.n}`).toBe(true);
+      const solenoids = [v.l, v.r].filter((x) => x?.sol !== undefined).length, pilots = [v.l, v.r].flatMap((x) => (x?.pilot !== undefined ? [d.terms[x.pilot]] : []));
+      expect(d.marks?.length ?? 0, d.id).toBe(solenoids);
+      expect(d.marks?.every((m) => m.pre === 'YV' && /^Bobine (1[024]|[ab])$/.test(m.name)) ?? true, d.id).toBe(true);
+      expect(pilots.every((t) => t.fl === 'pilot' && /^(1[024]|X|Y)$/.test(t.n)), d.id).toBe(true);
+      expect(d.terms.filter((t) => t.fl === 'pilot').length, d.id).toBe(pilots.length);
+      // 5/2 et 5/3 : 14 à gauche. 3/2 : 12 ouvre une vanne fermée au repos, 10 ferme une vanne ouverte.
+      const left = d.marks?.[0]?.name.slice(7) ?? (v.l?.pilot !== undefined ? d.terms[v.l.pilot].n : undefined);
+      if (left && f.kind === 'air') expect(left, d.id).toBe(/^pn-[45]/.test(d.id) ? '14' : ways(d.id)[0].includes('1-2') && d.id !== 'pn-soft' ? '10' : '12');
+    }
+  });
+
+  it('chaque organe repéré existe, chaque orifice cité aussi, et tout symbole fluide a sa simulation', () => {
+    for (const d of fluid) {
+      const f = d.sim?.fluid, n = d.terms.length, m = d.marks?.length ?? 0;
+      expect(f, d.id).toBeTruthy();
+      if (!f) continue;
+      expect(d.terms.every((t) => !!t.fl), d.id).toBe(true);
+      const ports = [...(f.paths ?? []).flatMap((p) => [p.a, p.b, ...(p.pilot === undefined ? [] : [p.pilot])]), ...(f.sink ?? []), ...(f.vent ?? []), ...(f.auto?.t ?? []),
+        ...(f.src ? [f.src.t, f.src.in ?? 0, f.src.from ?? 0] : []), ...(f.set ? [f.set.a, Math.max(0, f.set.b), Math.max(0, f.set.spill ?? 0)] : []), ...(f.cyl ? [f.cyl.a ?? 0, f.cyl.b ?? 0] : []),
+        ...(f.motor ? [f.motor.a, f.motor.b] : []), f.store ?? 0, ...(f.read ? [f.read.t, f.read.d ?? 0] : []), f.valve?.l?.pilot ?? 0, f.valve?.r?.pilot ?? 0];
+      if (n) expect(ports.every((i) => Number.isInteger(i) && i >= 0 && i < n), d.id).toBe(true);
+      const used = [f.src?.mot, f.set?.sol, f.valve?.l?.sol, f.valve?.r?.sol, ...(f.cyl?.ends ?? [])].filter((i) => i !== undefined).sort();
+      if (d.id !== 'hy-coolf') expect(used, d.id).toEqual(Array.from({ length: m }, (_, i) => i));
+      // Un réglage de pression a une valeur de départ, et son symbole la porte.
+      expect(!!d.params?.includes('bar'), d.id).toBe(d.defaults?.bar !== undefined);
+      if (f.set || (f.src && !f.src.vac) || f.read?.sw) expect(d.defaults?.bar, d.id).toBeTruthy();
+      if (!['none', 'potential'].includes(d.family)) expect(d.prefix, d.id).toMatch(/^[ABGMPSVZ]$/);
+    }
+  });
+});
+
+describe('modèles', () => {
+  const start = (id: string) => {
+    const p = TEMPLATES.find((t) => t.id === id)!.make(), e = new Engine(p), all = p.folios.flatMap((f) => f.syms);
+    const get = (tag: string, def?: string) => all.find((s) => s.tag === tag && (!def || s.def === def))!.id;
+    const press = (tag: string, def?: string) => { e.press(get(tag, def)); };
+    const wait = (s: number) => { for (let i = 0; i < s * 20; i++) e.step(e.now + 50); };
+    return { e, get, press, free: (tag: string, def?: string) => e.release(get(tag, def)), wait, rod: () => e.frame.moves.get(get('A1')) ?? 0 };
+  };
+
+  it('vérin pneumatique : un appui, un aller-retour', () => {
+    const m = start('pneumatic');
+    m.wait(1);
+    expect([m.rod(), m.e.frame.on.get(m.get('B1', 'b-mag-no'))]).toEqual([0, 1]);
+    m.press('S1'); m.wait(0.2); m.free('S1');
+    let top = 0, t = 0;
+    for (; t < 30 && (t < 1 || m.rod() > 0); t += 0.05) { m.wait(0.05); top = Math.max(top, m.rod()); }
+    expect(top).toBeGreaterThan(0.97);
+    expect(t).toBeLessThan(20);
+    m.wait(3);
+    expect([m.rod(), m.e.frame.lit.get(m.get('YV1', 'y-dist')) ?? 0]).toEqual([0, 0]);
+    // L'arrêt, en cours de sortie, ramène la tige.
+    m.press('S1'); m.wait(0.3); m.free('S1'); m.wait(0.3);
+    expect(m.rod()).toBeGreaterThan(0.05);
+    m.press('S2'); m.wait(0.2); m.free('S2'); m.wait(8);
+    expect(m.rod()).toBe(0);
+    expect(m.e.frame.warnings).toEqual([]);
+  });
+
+  it('groupe hydraulique : rien sans la pompe, puis sortie, maintien et rentrée', () => {
+    const m = start('hydraulic');
+    // Commutateur sur 1, pompe arrêtée : ni pression ni mouvement.
+    m.press('S3'); m.wait(2);
+    expect(m.rod()).toBe(0);
+    m.press('S2'); m.wait(0.2); m.free('S2'); m.wait(20);
+    // Le moteur du folio de puissance, et la pompe qu'il entraîne.
+    expect([...m.e.frame.motors.keys()].sort()).toEqual([m.get('M1'), m.get('P1')].sort());
+    expect(m.rod()).toBe(1);
+    m.press('S1'); m.wait(0.2); m.free('S1'); m.wait(5);
+    expect(m.e.frame.motors.size).toBe(0);
+    // Le double clapet piloté tient la tige, pompe arrêtée.
+    expect(m.rod()).toBe(1);
+    expect(m.e.frame.warnings).toEqual([]);
+  });
+
+  it('toutes les bornes des modèles sont sur la grille', () => {
+    for (const t of TEMPLATES) for (const f of t.make().folios) for (const s of f.syms) for (const q of termPositions(LIB_BY_ID[s.def], s)) expect([q.x % 10, q.y % 10], `${t.id} ${s.tag}`).toEqual([0, 0]);
   });
 });

@@ -11,7 +11,7 @@ export function wireNumbers(p: Project, net: Netlist = buildNetlist(p)): Map<str
       const r = net.uf.find(net.wires.get(w.id)!), len = numberSpot(w).len, b = best.get(r);
       if (!b || len > b.len) best.set(r, { id: w.id, len });
     }
-    for (const [r, b] of best) out.set(b.id, names.get(r) ?? '');
+    for (const [r, b] of best) if (names.get(r)) out.set(b.id, names.get(r)!);
   }
   return out;
 }

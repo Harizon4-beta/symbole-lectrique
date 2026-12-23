@@ -4,7 +4,7 @@ import { boxOf, hitBoxes, snap, symBox, termPositions, textBox, uid, unionBox, t
 import { healWires, insertInWires, wireValid } from '../model/routing';
 import { orientSelection } from '../model/autoroute';
 import { buildNetlist, normTag } from '../model/netlist';
-import { allSyms, auxTerms, crossRefs, isMaster, isPoles, nextTag, tagFor } from '../model/devices';
+import { allSyms, auxTerms, crossRefs, isFluid, isMaster, isPoles, marksFor, nextTag, organs, renameScope, sameDevice, settingOf, tagFor } from '../model/devices';
 import { blockTitle, land, lockSpot, planBlock, spare } from '../model/insert';
 import { sheetOf } from '../model/sheet';
 import { emptyFolio } from '../templates/builder';
@@ -199,7 +199,7 @@ export function placeSymbol(def: SymbolDef, at: Pt | null) {
     // Enchaînement : le nouveau symbole se place sous la sélection et s'y raccorde.
     const s = selSyms(f);
     from = st.chain && s.length === 1 && def.terms.some((t) => t.dir === 'N') ? s[0] : undefined;
-    const down = from ? freeTerms(p, f, from, 'S') : [];
+    const down = from ? sortPorts(def, freeTerms(p, f, from, 'S')) : [];
     const tops = def.terms.filter((t) => t.dir === 'N').sort((a, b) => a.x - b.x);
     if (from && down.length && tops.length) {
       pos = { x: down[0].x - tops[0].x, y: Math.max(...down.map((d) => d.y)) + 40 - tops[0].y };
@@ -221,17 +221,30 @@ export function placeSymbol(def: SymbolDef, at: Pt | null) {
   const prefer = selSyms(f)[0]?.tag;
   let s: SymInst = { id: uid(), def: def.id, ...pos, ...base, tag: tagFor(p, def, prefer) };
   s = auxTerms(p, s, def);
+  const { marks, linked } = marksFor(p, def);
+  if (marks.length) s.params = { marks };
   const terms = termPositions(def, s);
   if (from) {
     const down = freeTerms(p, f, from, 'S'), tops = terms.filter((t) => t.dir === 'N').sort((x, y) => x.x - y.x);
     wires = [...wires];
     for (const d of down) {
       const t = tops.find((x) => x.x === d.x && x.y > d.y);
-      if (t) wires.push({ id: uid(), color: isPe(d) || isPe(t) ? 'vertjaune' : st.wireColor, pts: [{ x: d.x, y: d.y }, { x: t.x, y: t.y }] });
+      const pilot = getDef(p, from.def).terms[d.i].fl === 'pilot' || (t && def.terms[t.i].fl === 'pilot');
+      if (t) wires.push({ id: uid(), color: isPe(d) || isPe(t) ? 'vertjaune' : st.wireColor, pts: [{ x: d.x, y: d.y }, { x: t.x, y: t.y }], ...(pilot ? { dash: true } : {}) });
     }
   } else wires = insertInWires(wires, terms, uid);
   commit(withFolio(p, st.folio, { ...f, syms: [...f.syms, s], wires }), [s.id]);
   set({ tool: 'select', rename: null });
+  // Un repère commun relie les deux schémas : on le dit, car l'autre moitié est souvent sur un autre folio.
+  const to = organs(get().project!).find((o) => o.mates.some((m) => m.s.id === s.id));
+  if (linked.length) toast(`${linked.join(', ')} : ${linked.length > 1 ? 'repères repris' : 'repère repris'} du schéma électrique.`);
+  else if (to) toast(`${s.tag} : relié à ${to.d.s.tag || to.d.def.name}, au folio ${to.d.folio + 1}.`);
+}
+/** Sous un distributeur, une source va d'abord à l'alimentation, un silencieux ou un réservoir à l'échappement. */
+function sortPorts(def: SymbolDef, down: TermPos[]): TermPos[] {
+  const fl = def.sim?.fluid, want = fl && (fl.sink && !fl.src ? /^(T|3|5|R|S)$/ : /^(1|P)$/);
+  const first = want && down.find((t) => want.test(t.n));
+  return first ? [first, ...down.filter((t) => t !== first)] : down;
 }
 const isPe = (t: TermPos) => normTag(t.n) === 'PE';
 
@@ -305,11 +318,20 @@ export function paste(c: Clip | null = clip) {
   for (const own of [isMaster, isPoles]) for (const x of c.syms) {
     const def = getDef(p, x.def), k = normTag(x.tag);
     if (!k || !own(def) || tags.has(k)) continue;
-    const exists = allSyms(p).some((q) => normTag(q.s.tag) === k && (own === isMaster || isPoles(q.def)));
+    const exists = allSyms(p).some((q) => normTag(q.s.tag) === k && (own === isMaster || isPoles(q.def)) && !sameDevice(q.def, def));
     tags.set(k, exists ? nextTag(p, k.replace(/\d+$/, '') || def.prefix, [...tags.values()]) : x.tag);
   }
+  // Bobines, capteurs et moteurs portés par les symboles copiés : un nouveau repère, sauf si plus rien ne porte l'ancien.
+  const worn = new Set(organs(p).filter((o) => o.i >= 0).map((o) => normTag(o.tag)));
+  for (const x of c.syms) (x.params?.marks ?? []).forEach((t, i) => {
+    const k = normTag(t);
+    if (k && !tags.has(k)) tags.set(k, worn.has(k) ? nextTag(p, k.replace(/\d+$/, '') || getDef(p, x.def).marks?.[i]?.pre || 'X', [...tags.values()]) : t);
+  });
   const mv = <T extends { x: number; y: number }>(o: T) => ({ ...o, id: nid(), x: o.x + at.x, y: o.y + at.y });
-  const syms = c.syms.map((x) => ({ ...mv(x), tag: tags.get(normTag(x.tag)) ?? x.tag, grp: grp(x.grp) }));
+  const syms = c.syms.map((x) => ({
+    ...mv(x), tag: tags.get(normTag(x.tag)) ?? x.tag, grp: grp(x.grp),
+    ...(x.params?.marks ? { params: { ...x.params, marks: x.params.marks.map((t) => tags.get(normTag(t)) ?? t) } } : {}),
+  }));
   const wires = c.wires.map((w) => ({ ...w, id: nid(), grp: grp(w.grp), pts: w.pts.map((q) => ({ x: q.x + at.x, y: q.y + at.y })) }));
   commit(withFolio(p, folio, { ...f, syms: [...f.syms, ...syms], wires: [...f.wires, ...wires], texts: [...f.texts, ...c.texts.map(mv)], frames: [...f.frames, ...c.frames.map(mv)] }), ids);
   if (folio !== s.folio) { focusOn(folio, ids); toast(`Copie posée sur le folio ${folio + 1}, faute de place ici.`, true); }
@@ -332,20 +354,34 @@ export const patchParams = (id: string, patch: SymParams) => {
   const s = allSyms(get().project!).find((x) => x.s.id === id)!.s;
   patchSyms([id], { params: { ...s.params, ...patch } });
 };
-/** Renommer un appareil renomme aussi ses contacts ; renommer un contact le rattache ailleurs. */
-export function renameSym(id: string, tag: string) {
+/** Enregistre le calibre ou la valeur. « 8 bar » ou « 3 s » changent aussi le réglage qui sert à la simulation. */
+export function setValue(id: string, value: string, more: Partial<SymInst> = {}) {
+  const p = get().project!, me = allSyms(p).find((x) => x.s.id === id)!, set = settingOf(me.def, value);
+  patchSyms([id], { ...more, value: set ? undefined : value.trim() || undefined, ...(set ? { params: { ...me.s.params, ...set } } : {}) });
+}
+/** Renommer un appareil renomme aussi ses contacts, et la bobine, le capteur ou le moteur de même repère sur l'autre schéma ; renommer un contact le rattache ailleurs. `i` : rang de l'organe dans `marks`. */
+export function renameSym(id: string, tag: string, i = -1) {
   const p = get().project!, all = allSyms(p), me = all.find((x) => x.s.id === id);
   tag = tag.trim();
-  if (!me || tag === me.s.tag) return;
-  const old = normTag(me.s.tag), group = old && isMaster(me.def) ? all.filter((x) => normTag(x.s.tag) === old && (x.def.family === 'slave' || x.s.id === id)) : [me];
-  const clash = isMaster(me.def) && tag && all.some((x) => x.s.id !== id && isMaster(x.def) && normTag(x.s.tag) === normTag(tag));
-  if (group.length > 1) {
-    patchSyms(group.map((x) => x.s.id), { tag });
-    toast(`${tag} : appareil et ${group.length - 1} contact${group.length > 2 ? 's' : ''} renommés`, true);
-  } else {
-    const s = auxTerms(p, { ...me.s, tag }, me.def);
-    patchSyms([id], { tag, terms: me.def.family === 'slave' ? s.terms : me.s.terms });
-  }
+  if (!me || tag === (i < 0 ? me.s.tag : me.s.params?.marks?.[i] ?? '')) return;
+  const scope = tag ? renameScope(p, id, i, tag) : i < 0 ? { syms: [id], marks: [] } : { syms: [], marks: [[id, i] as [string, number]] }, k = new Set(scope.syms);
+  const clash = i < 0 && isMaster(me.def) && tag && all.some((x) => !k.has(x.s.id) && isMaster(x.def) && normTag(x.s.tag) === normTag(tag) && !sameDevice(x.def, me.def));
+  // Un contact rattaché à un autre appareil y prend le rang suivant.
+  const terms = i < 0 && me.def.family === 'slave' ? auxTerms(p, { ...me.s, tag }, me.def).terms : undefined;
+  commit({
+    ...p, folios: p.folios.map((f) => ({
+      ...f, syms: f.syms.map((s) => {
+        const mine = scope.marks.filter(([m]) => m === s.id);
+        if (!k.has(s.id) && !mine.length) return s;
+        const names = Array.from({ length: getDef(p, s.def).marks?.length ?? 0 }, (_, j) => (mine.some(([, n]) => n === j) ? tag : s.params?.marks?.[j] ?? ''));
+        return { ...s, ...(k.has(s.id) ? { tag } : {}), ...(terms && s.id === id ? { terms } : {}), ...(mine.length ? { params: { ...s.params, marks: names } } : {}) };
+      }),
+    })),
+  });
+  const also = all.filter((x) => x.s.id !== id && (k.has(x.s.id) || scope.marks.some(([m]) => m === x.s.id))), slaves = also.filter((x) => x.def.family === 'slave').length;
+  const twin = also.find((x) => x.def.family !== 'slave');
+  if (twin) toast(`${tag} : renommé aussi ${twin.def.marks ? `sur ${twin.s.tag || twin.def.name}` : isFluid(twin.def) ? `sur « ${twin.def.name} »` : 'au schéma électrique'}`, true);
+  else if (slaves) toast(`${tag} : appareil et ${slaves} contact${slaves > 1 ? 's' : ''} renommés`, true);
   if (clash) toast(`Attention : ${tag} existe déjà dans le projet`, true);
 }
 export function patchWires(ids: string[], patch: Partial<Wire>, wholeNet = false) {
