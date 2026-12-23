@@ -80,7 +80,13 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
     ['Sélectionner plusieurs éléments', 'Appui long sur un élément puis touchez les autres, ou outil Zone.'],
     ['Simuler', 'Touchez les boutons, capteurs et disjoncteurs. Un poussoir reste actif tant que le doigt est posé.'],
     ['Relier un circuit d’air ou d’huile au schéma électrique', 'Donnez le même repère à la bobine YV1 et à son distributeur, au capteur B1 et à son vérin, au moteur M1 et à sa pompe : ils fonctionnent ensemble pendant la simulation. Sans schéma électrique, touchez le distributeur pour l’actionner.'],
-    ['Simuler une carte Arduino ou ESP32', 'Touchez une broche raccordée pour la mettre à 1, puis à 0. Reliée à un servomoteur ou à un driver pas à pas, elle envoie des impulsions. L’ordre des broches des modules change selon les fabricants : fiez-vous à leur nom.'],
+    ['Simuler une carte Arduino ou ESP32', 'Écrivez son croquis : écrans, capteurs, moteurs et clavier réagissent sur le folio. Sans programme, touchez une broche raccordée pour la mettre à 1, puis à 0. L’ordre des broches des modules change selon les fabricants : fiez-vous à leur nom.'],
+    ['Programmer un automate ou une carte', 'Panneau « Programme » : choisissez l’appareil, puis Ladder, GRAFCET ou code Arduino. Le bouton aux deux volets montre le programme à côté du schéma, et la simulation les fait vivre ensemble.'],
+    ['Ladder et GRAFCET', 'Touchez un « + » pour ajouter un contact, une bobine, une étape ou une transition ; touchez un élément pour le régler. Les variables portent les repères du schéma.'],
+    ['Croquis Arduino', 'Il part du câblage de la carte. « Insérer » ajoute écrans, capteurs et moteurs avec leurs broches ; les mots proposés au-dessus du clavier évitent les fautes de frappe. En simulation, le moniteur série et les variables s’affichent à côté du code.'],
+    ['Passer le programme dans TIA Portal', 'Exportez les variables et la source SCL. Dans TIA Portal, importez d’abord la table de variables, ajoutez la source dans « Fichiers sources externes », puis « Générer des blocs à partir de la source ».'],
+    ['Charger une carte', 'Exportez le croquis (.ino), ouvrez-le dans l’IDE Arduino et installez les bibliothèques citées en haut du fichier.'],
+    ['Barrière immatérielle et module Preventa', 'L’émetteur et le récepteur portent le même repère. En simulation, touchez l’un des deux pour couper le faisceau. La simulation ne valide pas une fonction de sécurité : suivez la notice du fabricant.'],
   ];
   const keys: [string, string][] = [['Annuler, rétablir', 'Ctrl Z, Ctrl Y'], ['Copier, coller, dupliquer', 'Ctrl C, Ctrl V, Ctrl D'], ['Pivoter', 'R'], ['Fil, sélection', 'W, V'], ['Supprimer', 'Suppr'], ['Simuler', 'Espace']];
   return (

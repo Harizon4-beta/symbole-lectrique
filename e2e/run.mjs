@@ -822,6 +822,16 @@ await scenario(u, 'un croquis écrit au doigt : retraits, mots proposés, touche
   await page.tap('[aria-label="Rétablir"]'); assert.match(await texte(), /\/\/ \{a\};/);
 });
 
+await scenario(u, 'le clavier de la tablette compose ses mots : un mot choisi ou une touche du bas ne les répète pas', async () => {
+  const c = await u.ctx.newCDPSession(page), compose = async (w) => { for (let i = 1; i <= w.length; i++) { await c.send('Input.imeSetComposition', { text: w.slice(0, i), selectionStart: i, selectionEnd: i }); await page.waitForTimeout(15); } }, ecrit = (text) => c.send('Input.insertText', { text });
+  await page.tap('[data-testid=code]'); await page.keyboard.press('Control+a'); await page.keyboard.type('void loop() {'); await page.keyboard.press('Enter');
+  await compose('digitalW'); await page.tap('[data-word=digitalWrite]'); await compose('13'); await ecrit('13'); await ecrit(', '); await page.tap('[data-word=LOW]');
+  await page.keyboard.press('Enter'); await compose('delay'); await page.keyboard.press('Enter');
+  await compose('if'); await ecrit('if'); await ecrit(' ('); await compose('a'); await page.tap('[data-key=")"]'); await page.tap('[data-key="{"]'); await page.keyboard.press('Enter');
+  await ecrit('“'); await compose('Été'); await ecrit('Été'); await ecrit('”');
+  assert.equal(await texte(), 'void loop() {\n  digitalWrite(13, LOW);\n  delay\n  if (a){\n    "Été"\n  }\n}');
+});
+
 await scenario(u, 'insérer un morceau de code, ouvrir un fichier .ino et l’exporter', async () => {
   await apres('void loop() {'); await page.tap('[data-testid=code-insert]'); await page.fill('.vlist input', 'servo'); await u.shot('81-inserer'); await page.tap('[data-recipe=servo]');
   assert.match(await texte(), /#include <Servo\.h>[^]*servo\.attach\(/); assert.match(await page.textContent('.toast'), /ajouté au croquis/);
@@ -863,6 +873,10 @@ await scenario(u, 'digicode simulé : touches du clavier, écran LCD, moniteur s
   await page.tap('[data-mon=vars]'); assert.match(await page.textContent('.mon'), /code\s*"été"/);
   assert.match(await page.textContent('.mon-n'), /Ligne \d+ : La broche 12/);
   await page.tap('[data-testid=code-restart]'); await page.tap('[data-mon=usb]'); await page.waitForTimeout(300); assert.equal((await page.textContent('[data-testid=serial]')).trim(), '', 'relancé, le croquis repart de zéro');
+  // Debout et côte à côte : chacun sa moitié, même avec un long croquis.
+  await page.setViewportSize({ width: 820, height: 1180 }); await page.tap('[data-testid=split]'); await page.waitForTimeout(200); await u.shot('85-moitie');
+  const [haut, bas] = await page.evaluate(() => ['.stage .half', '.stage .prog'].map((q) => document.querySelector(q).getBoundingClientRect().height));
+  assert.ok(haut > 400 && bas > 400 && haut + bas < 1100, `${haut} et ${bas}`); assert.ok((await page.locator('[data-testid=serial-in]').boundingBox()).y < 1100);
   await page.tap('[data-testid=sim]'); await page.waitForSelector('[data-testid=code]'); await accueil();
 });
 await u.ctx.close();

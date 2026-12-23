@@ -226,7 +226,7 @@ input[type=search]::-webkit-search-cancel-button{display:none}
 
 /* Programmes : Ladder, GRAFCET, code */
 .stage.split{display:flex}.half{position:absolute;inset:0}
-.split .half{position:relative;inset:auto;flex:1 1 0;overflow:hidden}.split .prog{position:relative;inset:auto;flex:1.15 1 0;border-left:1px solid var(--line)}
+.split .half{position:relative;inset:auto;flex:1 1 0;overflow:hidden}.split .prog{position:relative;inset:auto;flex:1.15 1 0;min-width:0;min-height:0;border-left:1px solid var(--line)}
 .prog{position:absolute;inset:0;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) auto;background:var(--bg);z-index:4}
 .prog-h{grid-column:1/-1;display:flex;align-items:center;gap:4px;height:54px;padding:0 8px 0 12px;background:var(--panel);border-bottom:1px solid var(--line);z-index:15}
 .prog-h .tag{display:flex;align-items:center;gap:7px;height:40px;padding:0 12px;border-radius:9px;color:var(--accent-ink);background:var(--accent-soft);flex:none}

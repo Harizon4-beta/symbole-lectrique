@@ -56,7 +56,7 @@ const KEYS = ['(', ')', ';', '{', '}', '=', '"', ',', '.', '<', '>', '!', '&&', 
 export function CodeEditor({ ctx, part, zoom, body }: { ctx: Ctx; part: CodePart; zoom: number; body: RefObject<HTMLDivElement | null> }) {
   const { prog } = ctx, esp = MODELS[modelOf(ctx.dev)].esp, aim = useApp((s) => s.aim), sheet = useApp((s) => !!s.tune);
   const box = useRef<HTMLTextAreaElement>(null), [text, setText] = useState(part.text), [at, setAt] = useState(-1), [lit, setLit] = useState<Set<number>>();
-  /** `now` : texte à l'écran ; `sent` : texte du projet ; `own` : une frappe que l'éditeur produit lui-même ; `mix` : un mot est en cours de composition au clavier de la tablette. */
+  /** `now` : texte à l'écran ; `sent` : texte du projet ; `own` : une action que l'éditeur fait lui-même ; `mix` : le clavier de la tablette compose un mot. */
   const now = useRef(part.text), sent = useRef(part.text), own = useRef(false), mix = useRef(false), timer = useRef<ReturnType<typeof setTimeout>>(undefined), goal = useRef(-1);
   const f = useStable({
     save: () => { clearTimeout(timer.current); hold(null); if (now.current !== sent.current) { sent.current = now.current; patchCode(prog.id, part.id, now.current); } },
@@ -67,10 +67,12 @@ export function CodeEditor({ ctx, part, zoom, body }: { ctx: Ctx; part: CodePart
       now.current = t.value; setText(t.value); setLit(undefined); f.track();
       clearTimeout(timer.current); timer.current = setTimeout(f.save, 700); hold(f.save);
     },
+    /** Termine le mot que compose le clavier de la tablette : il le réécrirait par-dessus ce qui suit. */
+    seal: () => { const t = box.current!, a = t.selectionStart, b = t.selectionEnd; if (!mix.current) return; own.current = true; t.blur(); t.focus({ preventScroll: true }); t.setSelectionRange(a, b); own.current = mix.current = false; },
     /** Écrit comme au clavier : la zone de saisie garde son curseur, et son historique. */
     put: (p: Put) => {
       const t = box.current!;
-      f.focus();
+      f.focus(); f.seal();
       t.setSelectionRange(p.a, p.b);
       own.current = true;
       let ok = false;
@@ -84,7 +86,7 @@ export function CodeEditor({ ctx, part, zoom, body }: { ctx: Ctx; part: CodePart
     focus: () => { const t = box.current!; if (document.activeElement === t) return; t.focus({ preventScroll: true }); const i = Math.min(carets.get(part.id) ?? bodyEnd(t.value), t.value.length); t.setSelectionRange(i, i); },
     /** Déplace le curseur : le doigt manque de précision. */
     move: (dx: number, dy: number) => {
-      f.focus();
+      f.focus(); f.seal();
       const t = box.current!, v = t.value, i = dx < 0 ? t.selectionStart : t.selectionEnd;
       let j = Math.max(0, Math.min(v.length, i + dx));
       if (dy) {
@@ -114,7 +116,8 @@ export function CodeEditor({ ctx, part, zoom, body }: { ctx: Ctx; part: CodePart
   useEffect(() => {
     const t = box.current!;
     const before = (e: InputEvent) => {
-      if (own.current || mix.current || !e.cancelable) return;
+      // Un mot en cours de composition au clavier de la tablette arrive par des événements que l'on ne peut pas refuser.
+      if (own.current || !e.cancelable) return;
       const v = t.value, a = t.selectionStart, b = t.selectionEnd, s = e.data ?? '';
       const p = /^insert(LineBreak|Paragraph)$/.test(e.inputType) || (e.inputType === 'insertText' && s === '\n') ? enter(v, a, b) : e.inputType !== 'insertText' ? undefined : s === '}' ? close(v, a, b) : typed(v, a, s) !== s ? { a, b, s: typed(v, a, s), back: 0 } : undefined;
       if (p) { e.preventDefault(); f.put(p); }
@@ -169,8 +172,8 @@ export function CodeEditor({ ctx, part, zoom, body }: { ctx: Ctx; part: CodePart
       <div className="prog-s code" ref={body}>
         <Paper text={text} zoom={zoom} marks={marks} fresh={lit}>
           <textarea ref={box} defaultValue={part.text} data-testid="code" aria-label={`Code de ${prog.dev}`} wrap="off" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-            onInput={() => { if (!own.current) f.changed(); }} onKeyDown={key} onFocus={() => { f.track(); set({ tune: null }); }} onBlur={() => { f.save(); setAt(-1); }} onClick={() => { goal.current = -1; f.track(); }}
-            onCompositionStart={() => { mix.current = true; }} onCompositionEnd={() => { mix.current = false; }}
+            onInput={() => { if (!own.current) f.changed(); }} onKeyDown={key} onFocus={() => { if (own.current) return; f.track(); set({ tune: null }); }} onBlur={() => { if (own.current) return; f.save(); setAt(-1); }}
+            onCompositionStart={() => { mix.current = true; }} onCompositionEnd={() => { mix.current = false; }} onClick={() => { goal.current = -1; f.track(); }}
             onPaste={(e) => { const s = e.clipboardData.getData('text/plain'), c = tidy(straight(s)); if (!s || c === s) return; e.preventDefault(); f.put({ a: e.currentTarget.selectionStart, b: e.currentTarget.selectionEnd, s: c, back: 0 }); }} />
         </Paper>
         {!text.trim() && <p className="ed-empty">Ce croquis est vide. « Insérer » propose des morceaux de code prêts à l’emploi.</p>}
