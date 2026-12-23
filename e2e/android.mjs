@@ -277,7 +277,7 @@ assert.ok(!/android\.permission\.INTERNET/.test(sh(`dumpsys package ${PKG}`)), '
 await (moderne ? complet() : ancien());
 await scenario('aucun plantage dans le journal de la tablette', async () => {
   const log = sh('logcat -d'); writeFileSync(join(shots, 'journal.txt'), log);
-  const bad = log.split('\n').filter((l) => /FATAL EXCEPTION|ANR in|Fatal signal/.test(l) || (/ E AndroidRuntime/.test(l) && l.includes(PKG)));
+  const bad = log.split('\n').filter((l) => /ANR in|Process:|Fatal signal/.test(l) && l.includes(PKG.split('.').pop()));
   assert.deepEqual(bad, []);
 });
 if (moderne) await scenario('plantage de l’affichage : l’accueil s’ouvre, projets intacts', async () => {

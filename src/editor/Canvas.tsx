@@ -34,6 +34,8 @@ type Gesture =
   | { t: 'resize'; id: number; frame: string; base: Folio }
   | null;
 
+const span = (a: Pt, b: Pt): Box => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) });
+
 export interface CanvasApi { zoom(f: number): void; fit(): void; toWorld(cx: number, cy: number): Pt | null; k(): number }
 
 export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | null } }) {
@@ -365,7 +367,7 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
         break;
       }
       case 'marquee': case 'frame':
-        setBox({ x: Math.min(c.at.x, w.x), y: Math.min(c.at.y, w.y), w: Math.abs(w.x - c.at.x), h: Math.abs(w.y - c.at.y) });
+        setBox(span(c.at, w));
         break;
       case 'wire':
         if (!c.moved && Math.hypot(p.x - c.sx, p.y - c.sy) < 8) return;
@@ -395,6 +397,8 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
     if (!c) return;
     if (c.t === 'pinch') { if (e.pointerId === c.a || e.pointerId === c.b) g.current = null; return; }
     if (c.id !== e.pointerId) return;
+    // Sur une tablette lente, le dernier déplacement signalé est en retard sur le doigt : c'est là où il se lève qui compte.
+    if (c.t === 'resize' ? draftRef.current : 'moved' in c && c.moved && c.t !== 'wire') onMove(e);
     g.current = null;
     setBusy(false);
     const d = draftRef.current;
@@ -421,9 +425,9 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
       case 'label': if (c.moved && d) { const s = d.syms.find((x) => x.id === c.sym)!; patchSyms([c.sym], { lx: s.lx, ly: s.ly }); } else useApp.setState({ rename: c.sym }); break;
       case 'resize': if (d) commitFolio(d); break;
       case 'marquee': {
-        const b = box;
+        const b = span(c.at, w);
         setBox(null);
-        if (!b || (b.w < 6 && b.h < 6)) { if (tool !== 'zone') { select([]); setMulti(false); } break; }
+        if (b.w < 6 && b.h < 6) { if (tool !== 'zone') { select([]); setMulti(false); } break; }
         const ids = [
           ...base.syms.filter((s) => hitBoxes(symBox(def(s.def), s), b)).map((s) => s.id),
           ...base.wires.filter((x) => x.pts.every((q) => inBox(q, b))).map((x) => x.id),
@@ -435,9 +439,9 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
         break;
       }
       case 'frame': {
-        const b = box;
+        const b = span(c.at, w);
         setBox(null);
-        if (b && b.w >= 40 && b.h >= 40) addFrame({ x: snap(b.x), y: snap(b.y), w: snap(b.w), h: snap(b.h) });
+        if (b.w >= 40 && b.h >= 40) addFrame({ x: snap(b.x), y: snap(b.y), w: snap(b.w), h: snap(b.h) });
         break;
       }
       case 'wire': {

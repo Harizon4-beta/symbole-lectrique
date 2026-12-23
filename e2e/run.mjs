@@ -136,6 +136,27 @@ await scenario(u, 'glisser un symbole depuis la bibliothèque', async () => {
   await page.fill('#sym-search', '');
 });
 
+await scenario(u, 'lâcher en plein mouvement : le composant va là où le doigt se lève', async () => {
+  const cdp = await u.ctx.newCDPSession(page);
+  const ev = (type, p, buttons) => cdp.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', buttons, clickCount: 1 });
+  // Le dernier déplacement signalé s'arrête en chemin, comme sur une tablette lente.
+  const lancer = async (a, b, c) => { await ev('mouseMoved', a, 0); await ev('mousePressed', a, 1); await ev('mouseMoved', { x: a.x + 12, y: a.y }, 1); await ev('mouseMoved', b, 1); await ev('mouseReleased', c, 0); await page.waitForTimeout(80); };
+  const last = async () => (await u.saved()).folios[0].syms.at(-1);
+  await page.fill('#sym-search', 'poussoir'); await page.waitForTimeout(200);
+  const t = await (await page.waitForSelector('[data-sym="bp-no"]')).boundingBox(), n = (await u.saved()).folios[0].syms.length;
+  const but = { x: 760, y: 560 };
+  await lancer({ x: t.x + 30, y: t.y + 30 }, { x: 620, y: 300 }, but);
+  assert.equal((await u.saved()).folios[0].syms.length, n + 1);
+  const s = await last(), box = await u.at(s.x, s.y + 30);
+  assert.ok(Math.hypot(box.x - but.x, box.y - but.y) < 45, `posé en ${s.x},${s.y}`);
+  await lancer(box, await u.at(s.x + 40, s.y + 30), await u.at(s.x + 100, s.y + 70));
+  const m = await last();
+  assert.deepEqual([m.id, m.x, m.y], [s.id, s.x + 100, s.y + 40]);
+  await page.tap('[aria-label=Annuler]'); await page.tap('[aria-label=Annuler]');
+  assert.equal((await u.saved()).folios[0].syms.length, n);
+  await page.fill('#sym-search', '');
+});
+
 await scenario(u, 'tracer un fil d’une borne à l’autre', async () => {
   const f = (await u.saved()).folios[0], lamp = f.syms.at(-1), coil = f.syms[2];
   await page.tap('[data-panel=wires]');
