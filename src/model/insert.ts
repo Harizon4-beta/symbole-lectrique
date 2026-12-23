@@ -111,7 +111,7 @@ export function planBlock(p: Project, id: string, folio: number, want?: Pt, near
   if (other && known.size && main.p.folios[main.folio].title === blockTitle(other)) main.p = { ...main.p, folios: main.p.folios.map((f, i) => (i === main.folio ? { ...f, title: (block.cat === 'ens' ? block : other).name } : f)) };
   const fed = allSyms(p).some(({ s, def }) => def.family === 'potential' && normTag(s.tag) === '24V~' && !(s.role?.startsWith('c-') && !s.role.startsWith(SUPPLY)));
   const linked = [...known].sort(([a], [b]) => Number(b[0] === 'Q') - Number(a[0] === 'Q') || num.compare(a, b)).map(([, t]) => t);
-  if (block.cat !== 'bcmd' || id === SUPPLY || fed) return { ...main, linked, supply: null };
+  if (block.cat !== 'bcmd' || block.dc || id === SUPPLY || fed) return { ...main, linked, supply: null };
   const extra = put(main.p, SUPPLY, [main.folio, ...main.p.folios.flatMap((_, i) => (i === main.folio ? [] : [i]))], new Map());
   return { ...main, p: extra.p, linked, supply: extra };
 }

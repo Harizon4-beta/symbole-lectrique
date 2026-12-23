@@ -7,6 +7,7 @@ import {
 import { ELECTRONICS } from './electronics';
 import { FLUID } from './fluid';
 import { S7, S7_CPU, S7_MOD, S7_PART } from './s7';
+import { SAFETY } from './safety';
 
 export interface Category { id: string; name: string; hint: string; color: string; icon: string }
 
@@ -16,6 +17,7 @@ export const CATEGORIES: Category[] = [
   { id: 'pre', name: 'Préactionneurs', hint: 'Contacteurs, relais', color: '#7d2ae8', icon: 'km-3p' },
   { id: 'cmd', name: 'Commande', hint: 'Boutons, commutateurs', color: '#0a8f5b', icon: 'bp-no' },
   { id: 'capt', name: 'Capteurs', hint: 'Détection, mesure', color: '#0b84c6', icon: 'b-ind-no' },
+  { id: 'secu', name: 'Sécurité machine', hint: 'Preventa, barrières', color: '#8a6100', icon: 'xps-uaf' },
   { id: 'act', name: 'Actionneurs', hint: 'Moteurs, vannes, vérins', color: '#3f4ad8', icon: 'm-3' },
   { id: 'sig', name: 'Signalisation', hint: 'Voyants, sonores', color: '#a87400', icon: 'h-lamp' },
   { id: 'tert', name: 'Tertiaire', hint: 'Éclairage, prises', color: '#d6336c', icon: 't-vv' },
@@ -559,11 +561,12 @@ plan('a-box', 'Boîte de dérivation', 'XB', [C(0, 0, 8), C(0, 0, 2.5, { fill: '
 plan('a-mot', 'Moteur', 'M', [C(0, 0, 14), T(0, 5, 'M', 14, { bold: true })], 'moteur');
 plan('a-vmc', 'VMC', 'M', [C(0, 0, 14), P('M0 0a6 6 0 0 1 0-12M0 0a6 6 0 0 1 0 12M0 0a6 6 0 0 0 12 0M0 0a6 6 0 0 0 -12 0', { w: 1.2 })], 'ventilation');
 
-export const LIBRARY: SymbolDef[] = [...defs, ...S7, ...ELECTRONICS, ...FLUID];
+export const LIBRARY: SymbolDef[] = [...defs, ...SAFETY, ...S7, ...ELECTRONICS, ...FLUID];
 export const LIB_BY_ID: Record<string, SymbolDef> = Object.fromEntries(LIBRARY.map((d) => [d.id, d]));
 
 /** Symboles d'une autre catégorie présentés aussi dans une rubrique : avant, puis après les siens. */
 const SHARED: Record<string, [string[], string[]?]> = {
+  "Arrêts d'urgence et protecteurs": [['au-2', 'au-nc']],
   'Boutons et commutateurs': [['bp-no', 'bp-nc', 'sa-2', 'sa-3', 'sa-key', 'au-nc']],
   'Potentiomètres et saisie': [['r-pot3', 'r-pot']],
   'Préactionneurs : relais': [[], ['k-ssr']],

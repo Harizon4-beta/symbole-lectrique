@@ -37,6 +37,12 @@ export class Builder {
     this.f.wires.push(w);
     return this;
   }
+  /** Déplace tout le folio en cours. */
+  shift(dx: number, dy: number) {
+    for (const s of this.f.syms) { s.x += dx; s.y += dy; }
+    for (const w of this.f.wires) w.pts = w.pts.map((q) => ({ x: q.x + dx, y: q.y + dy }));
+    return this;
+  }
   /** Relie n pôles consécutifs. */
   poles(color: WireColor | WireColor[], a: string, ia: number, b: string, ib: number, n = 3) {
     for (let i = 0; i < n; i++) this.w(Array.isArray(color) ? color[i] : color, [a, ia + i], [b, ib + i]);

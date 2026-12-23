@@ -26,8 +26,8 @@ export type Prim =
   | ({ k: 'p'; d: string; x?: number; y?: number } & PrimBase)
   | ({ k: 'c'; x: number; y: number; r: number } & PrimBase)
   | ({ k: 'r'; x: number; y: number; w2: number; h: number; rx?: number } & PrimBase)
-  /** `turn` : le texte suit l'orientation du symbole au lieu de rester horizontal ; `pin` : nom de cette borne, s'il a été modifié. */
-  | ({ k: 't'; x: number; y: number; s: string; size: number; bold?: boolean; anchor?: 'start' | 'middle' | 'end'; turn?: boolean; pin?: number } & PrimBase);
+  /** `turn` : le texte suit l'orientation du symbole au lieu de rester horizontal ; `pin` : nom de cette borne, s'il a été modifié, ou un seul de ses mots (`word`). */
+  | ({ k: 't'; x: number; y: number; s: string; size: number; bold?: boolean; anchor?: 'start' | 'middle' | 'end'; turn?: boolean; pin?: number; word?: number } & PrimBase);
 
 export interface Term {
   x: number; y: number; n: string; dir: Dir; hide?: boolean;
@@ -117,7 +117,23 @@ export interface Sim {
   drive?: { fwd: [number, number]; rev?: [number, number] };
   /** Verrouillage mécanique : les deux points du symbole posés sur les contacteurs liés. */
   lock?: [Pt, Pt];
+  safe?: Safe;
+  light?: Light;
 }
+
+/** Module de sécurité : ses contacts sont ceux de deux relais internes en série. */
+export interface Safe {
+  /** Voies surveillées : borne qui émet et borne qui reçoit. Sans voie, l'arrêt d'urgence coupe l'alimentation du module. */
+  ch: [out: number, back: number][];
+  /** 0 V auquel se comparent les sorties statiques (OSSD) raccordées aux voies. À défaut, le module n'accepte que des contacts. */
+  ref?: number;
+  /** La deuxième voie est au 0 V : un contact entre les deux voies coupe le module. */
+  neg?: boolean;
+  /** Boucles de départ ; `edge` : départ surveillé, au relâchement du bouton. */
+  go: { a: number; b: number; edge?: boolean }[];
+}
+/** Barrière immatérielle, dont l'émetteur et le récepteur portent le même repère. `set` : bornes de réglage, au 24 V ou au 0 V ; `edm` : borne de réarmement et de contrôle des contacteurs. */
+export interface Light { is: 'tx' | 'rx'; set?: [number, number]; edm?: number }
 
 /** Automate programmable ou module d'entrées-sorties. Les adresses TOR se lisent dans le nom des bornes : I0.0, Q0.3. */
 export interface Plc {
@@ -203,7 +219,7 @@ export interface SymbolDef {
   /** Repère imposé à la pose (L1, N, PE…). */
   tag?: string;
   /** Paramètres proposés dans la fiche. */
-  params?: ('delay' | 'un' | 'lamp' | 'usec' | 'trig' | 'usb' | 'bar' | 'adr' | 'ai' | 'aq')[];
+  params?: ('delay' | 'un' | 'lamp' | 'usec' | 'trig' | 'usb' | 'bar' | 'adr' | 'ai' | 'aq' | 'edge')[];
   defaults?: SymParams;
   tagSide?: 'left' | 'right' | 'top';
   /** Zone près de laquelle s'écrit le repère, quand ce n'est pas l'encombrement du symbole. */
@@ -212,6 +228,8 @@ export interface SymbolDef {
   linkTo?: string[];
   /** Organes repérés séparément, liés aux symboles électriques de même repère. */
   marks?: Mark[];
+  /** Conseils de raccordement, un par ligne, affichés dans la fiche. */
+  note?: string;
   /** Dessin simplifié pour la bibliothèque, quand le symbole est trop détaillé pour une vignette. */
   thumb?: Prim[];
   custom?: boolean;
@@ -245,6 +263,8 @@ export interface SymParams {
   marks?: string[];
   /** Module d'automate : premier octet de ses adresses, gamme de ses voies analogiques, et repère de l'unité centrale s'il y en a plusieurs. */
   adr?: number; ai?: Range; aq?: Range; cpu?: string;
+  /** Module de sécurité à sélecteur : départ surveillé. */
+  edge?: boolean;
 }
 
 export interface SymInst {

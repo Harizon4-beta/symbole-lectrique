@@ -182,6 +182,10 @@ export function Inspector() {
             })}
             {isProgrammable(def) && <button className="secondary" onClick={() => programOf(s.id)}><SquareTerminal size={19} />Programmer</button>}
             {linkHint(def) && <p className="note">{linkHint(def)}</p>}
+            {def.note && <div className="notes">{def.note.split('\n').map((l) => <p className="note" key={l}>{l}</p>)}</div>}
+            {par.includes('edge') && (
+              <div className="field"><span>Départ</span><Segmented label="Départ" value={(s.params?.edge ?? def.defaults?.edge) ? 'edge' : 'now'} onChange={(v) => patchParams(s.id, { edge: v === 'edge' || undefined })} options={[{ v: 'now', l: 'Immédiat' }, { v: 'edge', l: 'Au relâchement' }]} /></div>
+            )}
             {par.includes('bar') && <Field id="i-bar" suffix="bar" label={def.sim?.fluid?.src ? 'Pression fournie' : def.sim?.fluid?.read?.sw ? 'Seuil du contact' : def.sim?.fluid?.read ? 'Pleine échelle' : 'Pression réglée'} value={String(s.params?.bar ?? def.defaults!.bar).replace('.', ',')} onSave={(v) => { const set = settingOf(def, v); if (set) patchParams(s.id, set); else toast('Pression à saisir en bar, par exemple 6 ou 4,5'); }} />}
             {par.includes('adr') && <PlcFields p={p} s={s} def={def} />}
             {par.includes('delay') && <Field id="i-delay" type="number" suffix="s" label={def.sim?.drive ? 'Durée de la rampe' : 'Temporisation'} value={String(s.params?.delay ?? def.defaults?.delay ?? 5)} onSave={(v) => patchParams(s.id, { delay: num(v) })} />}

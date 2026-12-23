@@ -1,6 +1,7 @@
 import type { Project } from '../model/types';
 import { Builder, emptyProject, pt } from './builder';
 import { s7Grafcet, s7Ladder } from './programs';
+import { lightUnit, railsDC, safeCoils, safeFeed, stopUnit } from '../symbols/blocks';
 
 export interface Template { id: string; name: string; desc: string; tag: string; folio?: number; make: () => Project }
 
@@ -277,12 +278,40 @@ function hydraulic(): Project {
   return b.p;
 }
 
+/** Arrêt d'urgence et barrière immatérielle, chacun sur son module Preventa : leurs sorties en série tiennent deux contacteurs. */
+function safety(): Project {
+  const b = new Builder('Sécurité machine'), R = 'rouge' as const, B = 'bleu' as const;
+  b.folio('Puissance');
+  const src = b.s('src-3pnpe', 200, 50, ''), q1 = b.s('q-gv', 200, 160, 'Q1', { label: 'Presse', value: '4 à 6,3 A' }), m = b.s('m-3', 200, 570, 'M1', { label: 'Presse', value: '2,2 kW' });
+  const k1 = b.s('km-3p', 200, 310, 'KM1', { label: 'Sécurité 1' }), k2 = b.s('km-3p', 200, 430, 'KM2', { label: 'Sécurité 2' });
+  b.poles(N3, src, 0, q1, 0).poles(N3, q1, 3, k1, 0).poles(N3, k1, 3, k2, 0).poles(N3, k2, 3, m, 0).w('vertjaune', [src, 4], [m, 3], [360, 530], [320, 530]);
+  const q2 = b.s('q-mt1n', 640, 190, 'Q2', { label: 'Commande', value: '6 A courbe C' }), g1 = b.s('g-24', 640, 350, 'G1', { value: '2,5 A' });
+  b.w(N3, pt(200, 110), [q2, 0], [640, 110]).w(B, [src, 3], [q2, 1], [320, 130], [680, 130]).w(N3, [q2, 2], [g1, 0]).w(B, [q2, 3], [g1, 1]).w('vertjaune', pt(360, 320), [g1, 2], [720, 320]);
+  b.w(R, [g1, 3], [b.s('link', 640, 540, '+24V'), 0]).w(B, [g1, 4], [b.s('link', 680, 540, '0V'), 0]);
+
+  b.folio("Arrêt d'urgence");
+  railsDC(b, -110, 240, -90, 200, true);
+  const ks1 = stopUnit(b, 200);
+  safeFeed(b, ks1);
+  b.w(R, [ks1, 11], [b.s('link', 240, 420, 'AU1'), 0]).w(R, [ks1, 13], [b.s('link', 280, 420, 'AU2'), 0]).shift(420, 90);
+
+  b.folio('Barrière immatérielle');
+  railsDC(b, -230, 320, 600, 260, true);
+  const ks2 = lightUnit(b, 260, { ks: 'KS2', reset: 'S3', rank: 3 }), h1 = b.s('h-lamp', 600, 530, 'H1', { label: 'Barrière active', params: { lamp: 'vert' } });
+  // Sans l'arrêt d'urgence réarmé, rien n'arrive sur 13 et 23.
+  b.w(R, [b.s('link', 240, 220, 'AU1', { rot: 180 }), 0], [ks2, 10]).w(R, [b.s('link', 280, 220, 'AU2', { rot: 180 }), 0], [ks2, 12]);
+  safeCoils(b, ks2, 420);
+  b.w(R, pt(320, 0), [ks2, 14]).w(R, [ks2, 15], [h1, 0], [320, 440], [600, 440]).w(B, [h1, 1], pt(600, 610)).shift(380, 80);
+  return b.p;
+}
+
 export const TEMPLATES: Template[] = [
   { id: 'direct', name: 'Démarrage direct', desc: 'Moteur triphasé, un sens de marche', tag: 'Industriel', folio: 1, make: direct },
   { id: 'reverse', name: 'Inversion de sens', desc: 'Deux contacteurs verrouillés', tag: 'Industriel', make: reverse },
   { id: 'star', name: 'Étoile-triangle', desc: 'Démarrage temporisé, moteur 6 bornes', tag: 'Industriel', make: starDelta },
   { id: 's7-ladder', name: 'S7-1200 en Ladder', desc: 'Convoyeur, comptage, programme simulé', tag: 'Automate', folio: 1, make: s7Ladder },
   { id: 's7-grafcet', name: 'S7-1200 en GRAFCET', desc: 'Perçage à deux vérins, cycle simulé', tag: 'Automate', make: s7Grafcet },
+  { id: 'safety', name: 'Sécurité machine', desc: 'Arrêt d’urgence, barrière, modules Preventa', tag: 'Sécurité', folio: 1, make: safety },
   { id: 'plc', name: 'Automate 24 V DC', desc: 'Entrées et sorties TOR', tag: 'Industriel', make: plc },
   { id: 'pneumatic', name: 'Vérin pneumatique', desc: 'Distributeur, capteurs, cycle par relais', tag: 'Pneumatique', make: pneumatic },
   { id: 'hydraulic', name: 'Groupe hydraulique', desc: 'Pompe, distributeur 4/3, vérin', tag: 'Hydraulique', make: hydraulic },

@@ -1,6 +1,6 @@
 /**
  * Parcours complets dans un vrai navigateur, au doigt, sur un écran de tablette.
- *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,fluides,programme,android,modeles,ecrans pour choisir)
+ *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,fluides,programme,securite,android,modeles,ecrans pour choisir)
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -777,10 +777,65 @@ await scenario(u, 'simulation : un cycle GRAFCET complet avec les vérins', asyn
 await u.ctx.close();
 }
 
+async function securite() {
+const u = await open(), { page } = u;
+const actifs = async () => (await page.$$eval('.act', (e) => e.map((x) => x.textContent))).sort().join();
+await scenario(u, 'sécurité machine : réarmement, faisceau coupé, arrêt d’urgence', async () => {
+  await page.tap('[data-template=safety]'); await page.waitForSelector('.editor');
+  await page.tap('[data-testid=sim]'); await page.waitForTimeout(150);
+  const folio = async (n) => { await page.locator('.tabs [role=tab]').nth(n - 1).tap(); await page.waitForTimeout(150); };
+  const lire = () => page.$$eval('.canvas svg text', (e) => e.map((x) => x.textContent).filter((t) => /^(Sorties|Voies|À réarmer|Faisceau)/.test(t)).join());
+  assert.equal(await lire(), 'À réarmer');
+  await u.tap(620, 530);
+  assert.equal(await lire(), 'Sorties fermées');
+  await folio(3);
+  assert.equal(await actifs(), 'B1,KS1,KS2');
+  await u.tap(580, 580);
+  assert.equal(await actifs(), 'B1,H1,KM1,KM2,KS1,KS2,M1');
+  await u.shot('50-securite');
+  // Le doigt sur l'émetteur ou le récepteur coupe le faisceau ; le moteur ne repart qu'après réarmement.
+  await u.tap(520, 190);
+  assert.equal(await actifs(), 'B1,KS1,KS2');
+  assert.equal(await lire(), 'Faisceau coupé,Voies ouvertes');
+  await u.tap(300, 190);
+  assert.equal(await lire(), 'Faisceau libre,À réarmer');
+  await u.tap(580, 580);
+  assert.ok((await actifs()).includes('M1'));
+  await folio(2);
+  await u.tap(530, 200);
+  assert.ok(!(await actifs()).includes('M1'));
+  await page.tap('[data-testid=sim]'); await page.tap('.home-b'); await page.waitForSelector('.home');
+});
+await scenario(u, 'émetteur et récepteur vont par paire, le module règle son départ', async () => {
+  await page.tap('[data-testid=new-project]'); await page.waitForSelector('.editor');
+  await u.add('bi-e', 'secu'); await u.add('bi-r'); await u.add('xusl-r'); await u.add('xps-uaf');
+  assert.deepEqual((await u.saved()).folios[0].syms.map((s) => s.tag), ['B1', 'B1', 'B2', 'KS1']);
+  await page.tap('[data-testid=props]');
+  assert.match(await page.textContent('.inspector .notes'), /OSSD1 sur S12/);
+  await page.locator('.inspector [role=radio]', { hasText: 'Au relâchement' }).tap();
+  assert.equal((await u.saved()).folios[0].syms.at(-1).params.edge, true);
+  await page.tap('[data-testid=check]'); await page.waitForSelector('.modal');
+  assert.match(await page.textContent('.modal'), /B2 : le récepteur est dessiné sans son émetteur/);
+  await page.tap('.modal [aria-label=Fermer]');
+  await page.tap('.home-b'); await page.waitForSelector('.home');
+});
+await scenario(u, 'barrière et Preventa en un bloc, avec le départ à deux contacteurs', async () => {
+  await page.tap('[data-testid=new-project]'); await page.waitForSelector('.editor');
+  await u.add('blk:p-safe', 'ens'); await u.add('blk:c-light', 'bcmd');
+  const { folios } = await u.saved(), tags = folios.flatMap((f) => f.syms).map((s) => s.tag);
+  assert.equal(folios.length, 1);
+  assert.equal(tags.filter((t) => t === 'KM1').length, 3);
+  assert.ok(tags.includes('KS1') && !tags.includes('24V~'));
+  await page.tap('[data-testid=check]'); await page.waitForSelector('.ok-box'); await page.tap('.modal [aria-label=Fermer]');
+  await u.shot('51-bloc-barriere');
+});
+await u.ctx.close();
+}
+
 async function modeles() {
 const u = await open(), { page } = u;
 await scenario(u, 'tous les modèles s’ouvrent, se vérifient et se simulent', async () => {
-  for (const id of ['direct', 'reverse', 'star', 's7-ladder', 's7-grafcet', 'plc', 'pneumatic', 'hydraulic', 'arduino', 'esp32', 'twoway', 'building']) {
+  for (const id of ['direct', 'reverse', 'star', 's7-ladder', 's7-grafcet', 'safety', 'plc', 'pneumatic', 'hydraulic', 'arduino', 'esp32', 'twoway', 'building']) {
     await page.tap(`[data-template=${id}]`); await page.waitForSelector('.editor');
     await page.tap('[data-testid=check]'); await page.waitForSelector('.ok-box'); await page.tap('.modal [aria-label=Fermer]');
     await u.shot(`30-${id}`);
@@ -899,7 +954,7 @@ async function tuiles() {
 }
 
 const ecrans = [['portrait', { width: 820, height: 1180 }, {}], ['paysage sombre', { width: 1180, height: 820 }, { colorScheme: 'dark' }], ['telephone', { width: 400, height: 800 }, {}]];
-const groupes = { edition, dossier, ensembles, fluides, programme, android, modeles, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
+const groupes = { edition, dossier, ensembles, fluides, programme, securite, android, modeles, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
 const choix = process.env.ONLY?.split(',') ?? Object.keys(groupes);
 await Promise.all(choix.map((g) => groupes[g]()));
 

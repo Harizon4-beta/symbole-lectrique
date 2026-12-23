@@ -10,7 +10,11 @@ import { getDef } from './registry';
  * Blocs tout faits. Un même `kind` relie un ensemble de puissance (`p-…`) à sa commande (`c-…`) :
  * les repères communs aux deux (Q1, KM1…) désignent le même appareil et suivent ensemble à la pose.
  */
-export interface Block { id: string; cat: 'ens' | 'bcmd'; kind: string; name: string; hint: string; keys: string; make: (b: Builder) => void }
+export interface Block {
+  id: string; cat: 'ens' | 'bcmd'; kind: string; name: string; hint: string; keys: string; make: (b: Builder) => void;
+  /** Commande en 24 V continu, qui porte ses propres potentiels. */
+  dc?: boolean;
+}
 
 /** Pictogramme de catégorie. */
 const pict = (id: string, prims: Prim[]): SymbolDef => ({ id, name: '', cat: '', prefix: '', family: 'none', prims, terms: [] });
@@ -189,6 +193,70 @@ function cSoft(b: Builder) {
   b.w(B, [k, 1], [u, 0]).w(B, [k, 0], [u, 1], [740, 230], [780, 230]);
 }
 
+/* ───────────────────────── Sécurité ───────────────────────── */
+
+/** Deux contacteurs en série : si l'un reste collé, l'autre coupe. */
+function safePower(b: Builder) {
+  const { src, q } = feeder(b);
+  const k1 = b.s('km-3p', 0, 210, 'KM1', { label: 'Sécurité 1' }), k2 = b.s('km-3p', 0, 320, 'KM2', { label: 'Sécurité 2' }), m = b.s('m-3', 0, 440, 'M1');
+  b.poles(N3, q, 3, k1, 0).poles(N3, k1, 3, k2, 0).poles(N3, k2, 3, m, 0).w(PE, [src, 3], [m, 3]);
+}
+/** Appareils d'une fonction de sécurité : module, bouton de réarmement, rang des contacts de contrôle. */
+export interface Guarding { ks: string; reset: string; rank: number }
+const LOW = 160, UNIT: Guarding = { ks: 'KS1', reset: 'S2', rank: 2 };
+/** Barre +24 V en haut, barre 0 V à 190 sous le module. `y` : bornes du haut du module ; `named` : renvois vers une alimentation dessinée ailleurs. */
+export function railsDC(b: Builder, x0: number, x1: number, x2: number, y: number, named = false) {
+  const at = (def: string, h: number, tag: string) => b.s(named ? 'link' : def, x0, h, tag, { rot: named ? 90 : 270 }), h = y + LOW + 190, p = at('pot-24', 0, '+24V'), n = at('pot-0', h, '0V');
+  b.w(R, [p, 0], pt(x1, 0)).w(B, [n, 0], pt(x2, h));
+}
+/** Boucle de départ du XPSUAF, de Y1 à Y2 : contacts à ouverture des deux contacteurs, puis bouton de réarmement. */
+function restart(b: Builder, ks: string, y: number, { reset, rank }: Guarding) {
+  const v1 = nc(b, 80, y + 20, 'KM1', rank), v2 = nc(b, 80, y + 90, 'KM2', rank), s = b.s('bp-no', 200, y + 50, reset, { label: 'Réarmement' });
+  b.w(R, [ks, 7], [v1, 0]).w(R, [v1, 1], [v2, 0]).w(R, [v2, 1], [s, 1], [80, y + 160], [200, y + 160]).w(R, [s, 0], [ks, 8], [200, y + 30], [120, y + 30]);
+}
+/** Fusible en amont des sorties 13-14 et 23-24. */
+export function safeFeed(b: Builder, ks: string) {
+  const f = b.s('f-1', 240, 20, 'F1', { lx: 46 });
+  b.w(R, pt(240, 0), [f, 0]).w(R, [f, 1], [ks, 10]).w(R, pt(240, 100), [ks, 12], [280, 100]);
+}
+/** Bobines des deux contacteurs, sur les sorties 13-14 et 23-24. `y` : bornes du bas du module. */
+export function safeCoils(b: Builder, ks: string, y: number) {
+  const h = y + 190;
+  ([[11, 240, 280, 60], [13, 280, 420, 40]] as const).forEach(([i, x, at, d], n) => {
+    const k = b.s('km-coil', at, y + 110, `KM${n + 1}`, { label: `Sécurité ${n + 1}` });
+    b.w(R, [ks, i], [k, 0], [x, y + d], [at, y + d]).w(B, [k, 1], pt(at, h));
+  });
+}
+/** Arrêt d'urgence à deux voies sur un XPSUAF : S11-S12 passe par le premier contact, S21-S22 par le second. */
+export function stopUnit(b: Builder, y: number, g = UNIT) {
+  const low = y + LOW, ks = b.s('xps-uaf', 0, y, g.ks, { params: { edge: true } }), s1 = b.s('au-2', 80, y - 120, 'S1', { label: 'Arrêt d’urgence' });
+  b.w(R, pt(-90, 0), [ks, 0], [-90, y - 10], [0, y - 10]).w(B, [ks, 5], pt(-90, low + 190), [0, low + 20], [-90, low + 20]);
+  b.w(R, [ks, 1], [s1, 0], [40, y - 30], [-60, y - 30], [-60, y - 140], [80, y - 140]).w(R, [s1, 1], [ks, 2]).w(R, [ks, 3], [s1, 3]).w(R, [s1, 2], [ks, 4], [120, y - 140], [160, y - 140]);
+  restart(b, ks, low, g);
+  return ks;
+}
+/** Barrière immatérielle à deux sorties statiques sur un XPSUAF. */
+export function lightUnit(b: Builder, y: number, g = UNIT) {
+  const low = y + LOW, tx = b.s('bi-e', -140, y - 230, 'B1'), rx = b.s('bi-r', 80, y - 230, 'B1'), ks = b.s('xps-uaf', 0, y, g.ks, { params: { edge: true } });
+  b.w(R, pt(-140, 0), [tx, 0]).w(R, pt(80, 0), [rx, 0]).w(R, [rx, 1], [ks, 2]).w(R, [rx, 2], [ks, 4], [120, y - 20], [160, y - 20]);
+  for (const [s, i, x, def, c] of [[tx, 1, -140, 'link', B], [tx, 2, -100, 'pe', PE], [rx, 3, 160, 'pe', PE], [rx, 4, 200, 'link', B]] as const) b.w(c, [s, i], [b.s(def, x, y - 60, def === 'pe' ? '' : '0V'), 0]);
+  b.w(R, pt(-210, 0), [ks, 0], [-210, y - 10], [0, y - 10]).w(B, [ks, 5], pt(-60, low + 190), [0, low + 20], [-60, low + 20]).w(B, [ks, 6], pt(0, low + 20), [40, low + 20]);
+  restart(b, ks, low, g);
+  return ks;
+}
+function cStop(b: Builder) {
+  railsDC(b, -110, 240, 420, 200);
+  const ks = stopUnit(b, 200);
+  safeFeed(b, ks);
+  safeCoils(b, ks, 200 + LOW);
+}
+function cLight(b: Builder) {
+  railsDC(b, -230, 240, 420, 260);
+  const ks = lightUnit(b, 260, { ...UNIT, reset: 'S1' });
+  safeFeed(b, ks);
+  safeCoils(b, ks, 260 + LOW);
+}
+
 /** Transformateur protégé au primaire et au secondaire, qui alimente les barres 24 V~ et 0 V~. */
 function supply(b: Builder) {
   const l1 = b.s('pot-l1', 0, 0, 'L1'), l2 = b.s('pot-l2', 40, 0, 'L2'), q = b.s('q-mt2', 0, 50, 'Q1', { label: 'Commande' });
@@ -204,11 +272,14 @@ export const BLOCKS: Block[] = [
   { id: 'p-drive', cat: 'ens', kind: 'drive', name: 'Variateur de vitesse', hint: 'Avec contacteur de ligne', keys: 'fréquence altivar moteur', make: drive },
   { id: 'p-soft', cat: 'ens', kind: 'soft', name: 'Démarreur progressif', hint: 'Avec by-pass', keys: 'ralentisseur altistart moteur bypass', make: soft },
   { id: 'p-direct', cat: 'ens', kind: 'direct', name: 'Démarrage direct', hint: '1 sens de marche', keys: 'un moteur', make: direct },
+  { id: 'p-safe', cat: 'ens', kind: 'safe', name: 'Départ sécurisé', hint: '2 contacteurs en série', keys: 'sécurité machine arrêt urgence barrière preventa redondance moteur', make: safePower },
   { id: 'c-reverse', cat: 'bcmd', kind: 'reverse', name: 'Commande 2 sens de marche', hint: 'Verrouillage électrique', keys: 'deux inverseur inversion', make: cReverse },
   { id: 'c-star', cat: 'bcmd', kind: 'star', name: 'Commande étoile-triangle', hint: 'Passage temporisé', keys: 'démarrage y d', make: cStar },
   { id: 'c-drive', cat: 'bcmd', kind: 'drive', name: 'Commande variateur', hint: 'Avant, arrière et consigne de vitesse', keys: 'fréquence altivar bornier', make: cDrive },
   { id: 'c-soft', cat: 'bcmd', kind: 'soft', name: 'Commande démarreur progressif', hint: 'By-pass en fin de rampe', keys: 'ralentisseur altistart bypass bornier', make: cSoft },
   { id: 'c-direct', cat: 'bcmd', kind: 'direct', name: 'Commande démarrage direct', hint: 'Marche, arrêt, auto-maintien', keys: '1 sens', make: cDirect },
+  { id: 'c-safe', cat: 'bcmd', kind: 'safe', name: "Arrêt d'urgence et Preventa", hint: 'XPSUAF, 2 voies, réarmement', keys: 'sécurité machine module xps au contacteurs', make: cStop, dc: true },
+  { id: 'c-light', cat: 'bcmd', kind: 'safe', name: 'Barrière immatérielle et Preventa', hint: 'Émetteur, récepteur, XPSUAF', keys: 'sécurité machine module xps ossd rideau contacteurs', make: cLight, dc: true },
   { id: SUPPLY, cat: 'bcmd', kind: 'supply', name: 'Alimentation 24 V~', hint: 'Transformateur 400/24 V protégé', keys: 'transfo barres potentiel', make: supply },
 ];
 export const blockOf = (id: string) => BLOCKS.find((b) => b.id === id);

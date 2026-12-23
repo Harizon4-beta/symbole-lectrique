@@ -139,10 +139,19 @@ export function linkTargets(p: Project, def: SymbolDef): string[] {
   return tags;
 }
 
+/** Émetteurs ou récepteurs de barrière immatérielle, par repère. */
+const lights = (p: Project, is: 'tx' | 'rx') => allSyms(p).filter((d) => d.def.sim?.light?.is === is && d.s.tag);
+/** Repère d'un émetteur qui attend son récepteur, ou l'inverse. */
+function lonelyLight(p: Project, def: SymbolDef): string | undefined {
+  const other = lights(p, def.sim!.light!.is), done = new Set(other.map((d) => normTag(d.s.tag)));
+  return lights(p, def.sim!.light!.is === 'tx' ? 'rx' : 'tx').find((d) => !done.has(normTag(d.s.tag)))?.s.tag;
+}
+
 /** Repère proposé à la pose. Un contact est rattaché à l'appareil le plus récent qui lui convient. */
 export function tagFor(p: Project, def: SymbolDef, prefer?: string): string {
   if (def.family === 'none') return '';
   if (def.family === 'potential') return def.tag ?? nextPotential(p);
+  if (def.sim?.light) return lonelyLight(p, def) ?? nextTag(p, def.prefix);
   if (def.family === 'slave' && !def.sim?.coil) {
     const t = linkTargets(p, def);
     if (prefer && t.some((x) => normTag(x) === normTag(prefer))) return prefer;
@@ -200,16 +209,18 @@ export interface Refs { coil: Map<string, string>; contacts: Map<string, string[
 export function crossRefs(p: Project): Refs {
   const coil = new Map<string, string>(), contacts = new Map<string, string[]>();
   const by = new Map<string, Placed[]>();
-  for (const d of allSyms(p)) if (d.s.tag && (d.def.family === 'slave' || d.def.sim?.coil || d.def.sim?.plc?.part || ['thermal', 'breaker', 'drive'].includes(d.def.sim?.by ?? ''))) {
+  for (const d of allSyms(p)) if (d.s.tag && (d.def.family === 'slave' || d.def.sim?.coil || d.def.sim?.plc?.part || d.def.sim?.light || ['thermal', 'breaker', 'drive'].includes(d.def.sim?.by ?? ''))) {
     const k = normTag(d.s.tag);
     by.set(k, [...(by.get(k) ?? []), d]);
   }
   for (const g of by.values()) {
     const master = g.find((d) => isMaster(d.def));
     const slaves = g.filter((d) => d !== master && d.def.family === 'slave' && !d.def.sim?.coil);
-    if (!master || !slaves.length) continue;
+    // Un émetteur dessiné près de son récepteur se passe de renvoi.
+    if (!master || !slaves.length || (master.def.sim?.light && slaves.every((s) => s.folio === master.folio))) continue;
     for (const s of slaves) coil.set(s.s.id, `(${locate(p, master)})`);
     contacts.set(master.s.id, slaves.map((s) => {
+      if (s.def.sim?.light) return `Émetteur : ${locate(p, s)}`;
       const io = s.def.sim?.plc, ends = termPositions(s.def, s.s), t = (io ? [...(io.aq ?? []).map((q) => q.t), ...[...(io.di ?? []), ...(io.dq ?? []), ...(io.ai ?? [])].map(([q]) => q)].map((i) => ends[i]) : ends).map((x) => x.n.split('/')[0]);
       const n = t.length > 4 ? `${t[0]}…${t[t.length - 1]}` : t.length === 3 ? `${t[2]}-${t[0]}-${t[1]}` : t.join('-');
       return `${n} : ${locate(p, s)}`;
@@ -238,7 +249,7 @@ export function bom(p: Project): BomLine[] {
   const pick = (g: Placed[], f: 'value' | 'ref' | 'label') => g.map((d) => d.s[f]?.trim()).find(Boolean) ?? '';
   for (const g of dev.values()) {
     const m = g.find((d) => isMaster(d.def)) ?? g[0];
-    const name = m.def.id === 'km-coil' ? 'Contacteur' : m.def.id === 'ka-coil' ? 'Relais auxiliaire' : m.def.name;
+    const name = m.def.id === 'km-coil' ? 'Contacteur' : m.def.id === 'ka-coil' ? 'Relais auxiliaire' : m.def.sim?.light && g.length > 1 ? m.def.name.replace(/ : récepteur.*/, ' : émetteur et récepteur') : m.def.name;
     const value = pick(g, 'value') || (valueOf(m.def, m.s) ?? ''), ref = pick(g, 'ref') || (m.def.ref ?? ''), label = pick(g, 'label');
     const key = [m.def.id, value, ref].join('|');
     const l = lines.get(key) ?? { key, tags: [], name, value, ref, label: '', qty: 0, ids: [] };
@@ -326,6 +337,22 @@ function checkPlc(p: Project, net: Netlist): Issue[] {
   return out;
 }
 
+/** Sécurité : barrières incomplètes, sorties statiques reliées à un module qui ne les accepte pas. */
+function checkSafety(p: Project, net: Netlist): Issue[] {
+  const out: Issue[] = [], tx = new Set(lights(p, 'tx').map((d) => normTag(d.s.tag))), root = (x: NetSym, t: number) => net.uf.find(x.nodes[t]);
+  const rx = net.syms.filter((x) => x.def.sim?.light?.is === 'rx');
+  for (const x of rx) if (x.s.tag && !tx.has(normTag(x.s.tag))) out.push({ level: 'warn', msg: `${x.s.tag} : le récepteur est dessiné sans son émetteur.`, folio: x.folio, ids: [x.s.id] });
+  for (const x of net.syms) {
+    const { safe } = x.def.sim ?? {}, ins = new Set(safe?.ch.map(([, b]) => root(x, b)));
+    const from = safe && rx.find((y) => y.def.sim!.contacts!.some((c) => ins.has(root(y, c.a))));
+    if (!from) continue;
+    const at = { folio: x.folio, ids: [x.s.id] }, name = x.s.tag || x.def.name;
+    if (safe.ref === undefined) out.push({ level: 'error', msg: `${name} : ce module attend des contacts, pas les sorties statiques d'une barrière (${from.s.tag}). Prenez un XPSAFL ou un XPSUAF.`, ...at });
+    else if (safe.ref !== x.def.sim!.feed!.m && !net.links.get(`${x.s.id}:${safe.ref}`)) out.push({ level: 'error', msg: `${name} : reliez ${x.terms[safe.ref].n} au 0 V de la barrière ${from.s.tag}.`, ...at });
+  }
+  return out;
+}
+
 /** Contrôle du schéma : bornes libres, repères en double, contacts orphelins, fils en l'air. */
 export function check(p: Project, net: Netlist = buildNetlist(p)): Issue[] {
   const out: Issue[] = [];
@@ -340,7 +367,7 @@ export function check(p: Project, net: Netlist = buildNetlist(p)): Issue[] {
     // Un pressostat et son contact électrique portent le même repère : c'est un seul appareil.
     if (real.length > 1 && !(real.length === 2 && sameDevice(real[0].def, real[1].def))) out.push({ level: 'error', msg: `Le repère ${real[0].s.tag} est utilisé par ${real.length} appareils.`, folio: real[1].folio, ids: real.map((d) => d.s.id) });
   }
-  out.push(...checkOrgans(p, masters), ...checkFluids(net), ...checkPlc(p, net));
+  out.push(...checkOrgans(p, masters), ...checkFluids(net), ...checkPlc(p, net), ...checkSafety(p, net));
   for (const d of all) {
     if (d.def.family === 'main' && !d.s.tag && d.def.cat !== 'plan') out.push({ level: 'warn', msg: `${d.def.name} sans repère.`, folio: d.folio, ids: [d.s.id] });
     if (d.def.family === 'slave' && !d.def.sim?.coil && !masters.has(normTag(d.s.tag))) out.push({ level: 'error', msg: `${d.def.name} ${d.s.tag} : aucun appareil ${d.s.tag || 'maître'} dans le projet.`, folio: d.folio, ids: [d.s.id] });

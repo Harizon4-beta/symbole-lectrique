@@ -3,7 +3,7 @@ import type { Prim, PrimBase, SimContact, SymbolDef, Term, Dir } from '../model/
 export const P = (d: string, o: PrimBase & { x?: number; y?: number } = {}): Prim => ({ k: 'p', d, ...o });
 export const C = (x: number, y: number, r: number, o: PrimBase = {}): Prim => ({ k: 'c', x, y, r, ...o });
 export const R = (x: number, y: number, w2: number, h: number, o: PrimBase & { rx?: number } = {}): Prim => ({ k: 'r', x, y, w2, h, ...o });
-export const T = (x: number, y: number, s: string, size = 9, o: PrimBase & { bold?: boolean; anchor?: 'start' | 'middle' | 'end'; turn?: boolean; pin?: number } = {}): Prim =>
+export const T = (x: number, y: number, s: string, size = 9, o: PrimBase & { bold?: boolean; anchor?: 'start' | 'middle' | 'end'; turn?: boolean; pin?: number; word?: number } = {}): Prim =>
   ({ k: 't', x, y, s, size, ...o });
 export const D = (d: string): Prim => P(d, { dash: true, w: 1 });
 

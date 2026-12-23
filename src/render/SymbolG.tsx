@@ -59,7 +59,7 @@ export function SymbolShape({ def, at, on = 0, lit = 0, move = 0, lamp, names, i
   return (
     <>
       <g transform={tfAttr(at)}>{vis.map((p, i) => shape(p, i, ink, lampFill, move))}</g>
-      {vis.map((p, i) => p.k === 't' && p.s && <Letters key={`t${i}`} at={at} p={p.pin !== undefined && names?.[p.pin] ? { ...p, s: names[p.pin] } : p} move={move} ink={ink} />)}
+      {vis.map((p, i) => p.k === 't' && p.s && <Letters key={`t${i}`} at={at} p={p.pin !== undefined && names?.[p.pin] ? { ...p, s: p.word === undefined ? names[p.pin] : names[p.pin].split(' ')[p.word] ?? '' } : p} move={move} ink={ink} />)}
     </>
   );
 }

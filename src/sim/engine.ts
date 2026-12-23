@@ -4,6 +4,7 @@ import { buildNetlist, normTag, type Netlist, type NetSym, type UnionFind } from
 import { isS7, wiring } from '../plc/io';
 import { FluidSim, type FluidFrame } from './fluid';
 import { fromWord, FULL, ProgSim, toWord, type Drive, type Live } from './prog';
+import { advance, isOn, newGuard, type Guard } from './safety';
 
 type Cx = [number, number];
 const polar = (v: number, deg: number): Cx => [v * Math.cos((deg * Math.PI) / 180), v * Math.sin((deg * Math.PI) / 180)];
@@ -97,6 +98,8 @@ export class Engine {
   private levels = new Map<string, number>();
   /** Sorties analogiques réglées au doigt, sans programme. */
   private aq = new Map<string, number>();
+  /** Modules de sécurité et récepteurs de barrières immatérielles. */
+  private guards = new Map<string, Guard>();
   private prog?: ProgSim;
   frame: SimFrame = EMPTY_FRAME;
   /** Partie électrique de l'image, et circuits d'air et d'huile s'il y en a. */
@@ -122,7 +125,8 @@ export class Engine {
       }
       if (!this.user.has(k)) this.rest(x);
       [...(sim.sec ? [sim.sec] : []), ...(sim.rails ?? [])].forEach((s, i) => this.feeds.push({ x, s, k: `${x.s.id}:${i}` }));
-      if (sim.gpio || (sim.feed && !sim.plc) || sim.role === 'led' || sim.loop || sim.rails?.some((s) => s.lvl)) this.low = true;
+      if (sim.safe || sim.light?.is === 'rx') this.guards.set(x.s.id, newGuard());
+      if (sim.gpio || (sim.feed && !sim.plc && !sim.safe && !sim.light) || sim.role === 'led' || sim.loop || sim.rails?.some((s) => s.lvl)) this.low = true;
       const r = sim.ohm && ohms(x.s.value);
       if (r) this.ratio.set(x.s.id, r / (sim.contacts ? this.span(sim.contacts) : sim.loads![0].z));
       if (sim.drive && !this.drives.has(k)) this.drives.set(k, { ctl: x, on: false, dir: 0, t: -1e9, ramp: (x.s.params?.delay ?? x.def.defaults?.delay ?? 0) * 1000 });
@@ -188,6 +192,7 @@ export class Engine {
     else if (by === 'pos3') this.user.set(k, (v + 1) % 3);
     else if (by === 'multi') this.user.set(k, v ^ (1 << ch));
     else this.user.set(k, v ? 0 : 1);
+    if (x.def.sim!.light) this.stable = null;
     this.step(this.now);
   }
   release(id: string) {
@@ -263,6 +268,7 @@ export class Engine {
     this.coils.forEach((c) => { c.live = false; c.latched = false; c.tOn = c.tOff = -1e9; });
     this.drives.forEach((d) => { d.on = false; d.dir = 0; });
     this.secOn.clear();
+    for (const id of this.guards.keys()) this.guards.set(id, newGuard());
     this.elec = this.run(this.now);
     this.fluid?.reset();
     this.step(this.now);
@@ -335,6 +341,8 @@ export class Engine {
   private port(x: NetSym, t: number): Drive { return this.prog?.port(x.s.id, t) ?? BY_HAND[this.pins.get(`${x.s.id}:${t}`) ?? 0]; }
   private closed(x: NetSym, c: SimContact): boolean {
     if (c.ch === -1) return true;
+    const guard = this.guards.get(x.s.id);
+    if (guard) return isOn(guard) !== !!c.nc;
     const dq = c.ch !== undefined && x.def.sim!.plc?.dq?.find(([, n]) => n === c.ch);
     if (dq) return !!(this.prog!.out(x.s.id, dq[0]) ?? ((this.user.get(this.key(x)) ?? 0) >> c.ch!) & 1) && this.ready(x);
     if (c.when) {
@@ -396,11 +404,12 @@ export class Engine {
         this.fed.clear(); this.levels.clear();
         this.coils.forEach((c) => { if (c.live) { c.live = false; c.tOff = t; } });
         this.drives.forEach((d) => { d.on = false; d.dir = 0; });
+        this.guards.forEach((g) => { g.k1 = g.k2 = false; });
         return { ...EMPTY_FRAME, on: this.states(), short };
       }
       const volts = this.solve(uf);
       const changed = this.update(uf, volts);
-      const next = [...this.coils.values()].map((c) => (c.live ? 1 : 0)).join('') + [...this.secOn.values(), ...this.gate.values(), ...this.fed.values()].map(Number).join('') + [...this.diode.values()].map(Number).join('') + [...this.drives.values()].map((d) => `${Number(d.on)}${d.dir}`).join('');
+      const next = [...this.coils.values()].map((c) => (c.live ? 1 : 0)).join('') + [...this.secOn.values(), ...this.gate.values(), ...this.fed.values()].map(Number).join('') + [...this.diode.values()].map(Number).join('') + [...this.drives.values()].map((d) => `${Number(d.on)}${d.dir}`).join('') + [...this.guards.values()].map((g) => `${Number(g.k1)}${Number(g.k2)}`).join('');
       if (!changed && next === sig) {
         this.sample(uf, volts);
         const frame = this.render(uf, volts, false);
@@ -591,7 +600,7 @@ export class Engine {
         if ((this.diode.get(k) ?? false) !== on) { this.diode.set(k, on); changed = true; }
       });
       const sup = supplyOf(sim), u0 = sup && this.across(uf, v, x, sup.p, sup.m), fed = !u0 || (sup!.ac ? mag(u0) : u0[0]) >= sup!.min * 0.9;
-      if ((sim.gpio || sim.plc) && (this.fed.get(x.s.id) ?? false) !== fed) { this.fed.set(x.s.id, fed); changed = true; }
+      if ((sim.gpio || sim.plc || sim.safe || sim.light) && (this.fed.get(x.s.id) ?? false) !== fed) { this.fed.set(x.s.id, fed); changed = true; }
       /** Source de courant : a-t-elle assez de tension pour le tenir ? */
       const weak = (k: string, on: boolean) => { if ((this.diode.get(k) ?? true) !== on) { this.diode.set(k, on); changed = true; } };
       if (sim.plc?.aq) for (const q of this.analog(x)) if (!q.u) { const d = this.across(uf, v, x, q.t, q.m)[0]; weak(q.k, (this.diode.get(q.k) ?? true) ? U_AQ - d <= q.want : d > U_AQ); }
@@ -625,15 +634,40 @@ export class Engine {
       c.live = on;
       if (on) { c.tOn = this.now; if (this.coilType.get(k) === 'latch') c.latched = !c.latched; } else c.tOff = this.now;
     }
+    for (const x of this.net.syms) { const g = this.guards.get(x.s.id); if (g && this.watch(x, g, uf, v)) changed = true; }
     return changed;
   }
+  /** Voies, faisceau et boucle de départ d'un module de sécurité ou d'une barrière. */
+  private watch(x: NetSym, g: Guard, uf: UnionFind, v: Volts): boolean {
+    const { safe, light } = x.def.sim!, live = this.alive(x), high = (y: NetSym, t: number, m: number) => this.across(uf, v, y, t, m)[0] >= 15;
+    const say = (moved: boolean, why: string) => { g.note = why; return moved; };
+    if (safe) {
+      const tied = (a: number, b: number) => uf.find(x.nodes[a]) === uf.find(x.nodes[b]);
+      const ch = safe.ch.map(([a, b]) => tied(a, b) || (safe.ref !== undefined && this.wired(x, safe.ref) && high(x, b, safe.ref)));
+      const clash = !!safe.neg && tied(safe.ch[0][0], safe.ch[1][0]), edge = x.s.params?.edge ?? x.def.defaults?.edge;
+      const moved = advance(g, { ok: live && !clash, ch, loops: safe.go.map((q) => ({ closed: tied(q.a, q.b), go: q.edge || edge ? 'release' : 'now' })) });
+      return say(moved, !live ? 'Hors tension' : isOn(g) ? 'Sorties fermées' : clash ? 'Voies en contact' : ch.length && ch.every((c) => !c) ? 'Voies ouvertes' : ch.some((c) => !c) ? `Voie ${ch.indexOf(false) + 1} ouverte` : g.k1 || g.k2 ? `Voie ${g.k1 ? 1 : 2} non ouverte` : 'À réarmer');
+    }
+    // Le récepteur ne voit le faisceau que si son émetteur, quand il est dessiné, est alimenté et bien réglé.
+    const { edm } = light!, m = x.def.sim!.feed!.m, k = this.key(x), dark = this.net.syms.some((y) => y.def.sim?.light?.is === 'tx' && this.key(y) === k && (!this.alive(y) || this.twin(this.setting(uf, v, y))));
+    const mode = this.setting(uf, v, x), bad = this.twin(mode), manual = !!mode && mode[1], cut = !!this.user.get(k);
+    const loop = edm === undefined || (!mode && !this.wired(x, edm)) || high(x, edm, m);
+    const moved = advance(g, { ok: live && !bad, ch: [!cut && !dark, !cut && !dark], loops: [{ closed: loop, go: manual ? 'press' : 'now' }] });
+    return say(moved, !live ? 'Hors tension' : bad ? 'Réglage à revoir' : cut ? 'Faisceau coupé' : dark ? 'Émetteur éteint' : isOn(g) ? 'Faisceau libre' : manual ? 'À réarmer' : `${x.terms[edm!].n.split(' ').pop()} sans 24 V`);
+  }
+  /** Bornes de réglage d'une barrière, si elles sont raccordées : vrai pour celles au 24 V. */
+  private setting(uf: UnionFind, v: Volts, x: NetSym) {
+    const { light, feed } = x.def.sim!;
+    return light?.set?.some((t) => this.wired(x, t)) ? light.set.map((t) => this.across(uf, v, x, t, feed!.m)[0] >= 15) : undefined;
+  }
+  private twin(set?: boolean[]) { return !!set && set[0] === set[1]; }
 
   private states() {
     const on = new Map<string, number>();
     for (const x of this.net.syms) {
       const all = x.def.sim?.contacts ?? [];
       // Module à voies commandées : un bit par voie fermée.
-      const v = x.def.sim?.gates || x.def.sim?.plc ? all.reduce((m, c) => (c.ch !== undefined && c.ch >= 0 && !c.nc && this.closed(x, c) ? m | (1 << c.ch) : m), 0) : this.state(x, all[0]);
+      const v = x.def.sim?.safe ? Number(isOn(this.guards.get(x.s.id)!)) : x.def.sim?.gates || x.def.sim?.plc ? all.reduce((m, c) => (c.ch !== undefined && c.ch >= 0 && !c.nc && this.closed(x, c) ? m | (1 << c.ch) : m), 0) : this.state(x, all[0]);
       if (v) on.set(x.s.id, v);
     }
     return on;
@@ -655,7 +689,23 @@ export class Engine {
       const duty = (l: { a: number; b: number }) => { const d = [l.a, l.b].map((t) => t >= 0 && this.pulses.get(uf.find(x.nodes[t]))).find((q) => q && !q.hz && q.deg === undefined); return d && d.v > 0 && d.v < 1 ? d.v : 1; };
       if (sim.gpio) pins.set(x.s.id, this.readPins(x, uf, v, warnings));
       else if (sim.plc && (sim.plc.di || sim.plc.dq || sim.plc.ai || sim.plc.aq)) pins.set(x.s.id, this.readPorts(x, uf, v, warnings));
-      if (sim.plc && supplyOf(sim) && this.alive(x)) lit.set(x.s.id, 1);
+      if (((sim.plc && supplyOf(sim)) || sim.safe || sim.light) && this.alive(x)) lit.set(x.s.id, 1);
+      const guard = this.guards.get(x.s.id);
+      if (guard) {
+        readings.set(x.s.id, guard.note);
+        if (sim.safe) {
+          const { ch, neg } = sim.safe, back = ch[1]?.[1];
+          if (guard.k1 !== guard.k2) warnings.push(`${name} : la voie ${guard.k1 ? 1 : 2} ne s'est pas ouverte. Le module ne se réarme pas tant que ses deux voies ne se sont pas ouvertes.`);
+          if (guard.note === 'Voies en contact') warnings.push(`${name} : les deux voies se touchent, le module coupe ses sorties.`);
+          if (neg && u({ a: back, b: sim.feed!.m })[0] >= 15) warnings.push(`${name} : du 24 V arrive sur ${x.terms[back].n}, qui attend le 0 V de ${x.terms[ch[1][0]].n}. Une barrière à sorties statiques demande un module XPSAFL ou XPSUAF.`);
+          // La deuxième voie d'un module à polarités opposées est au 0 V.
+          if (neg && this.alive(x)) refs.add(uf.find(x.nodes[ch[1][0]]));
+        }
+      }
+      if (sim.light?.set && this.alive(x)) {
+        const q = this.setting(uf, v, x), [a, b] = sim.light.set.map((t) => x.terms[t].n.split(' ').pop());
+        if (this.twin(q)) warnings.push(`${name} : ${a} et ${b} ${q![0] ? 'au 24 V, combinaison interdite' : sim.light.is === 'tx' ? "au 0 V, l'émetteur est en test" : 'au 0 V'}. Mettez l'une au 24 V et l'autre au 0 V.`);
+      }
       if (sim.feed && this.wired(x, sim.feed.p) && this.wired(x, sim.feed.m)) {
         const { p, m, min, max, ac } = sim.feed, c = u({ a: p, b: m }), d = ac || Math.abs(c[1]) > 1 ? mag(c) : c[0];
         if (d >= min * 0.9) lit.set(x.s.id, 1);

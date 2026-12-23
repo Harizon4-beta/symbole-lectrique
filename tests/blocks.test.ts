@@ -15,7 +15,7 @@ const find = (p: Project, tag: string, def?: string) => allSyms(p).find((d) => d
 const tap = (e: Engine, id: string) => { e.press(id); e.release(id); };
 const tags = (p: Project, def: RegExp) => allSyms(p).filter((d) => def.test(d.def.id)).map((d) => d.s.tag);
 const inside = (p: Project, f: Folio) => { const b = unionBox(contentBoxes(p, f, crossRefs(p))), a = sheetOf(p.format).area; return inBox(b, a) && inBox({ x: b.x + b.w, y: b.y + b.h }, a); };
-const kinds = ['direct', 'reverse', 'star', 'drive', 'soft'];
+const kinds = ['direct', 'reverse', 'star', 'drive', 'soft', 'safe'];
 
 describe('bibliothèques de blocs', () => {
   it('chaque ensemble a sa commande', () => {
@@ -42,6 +42,14 @@ describe('bibliothèques de blocs', () => {
 });
 
 describe('pose des blocs', () => {
+  it('une commande en 24 V continu porte ses propres potentiels', () => {
+    for (const id of ['c-safe', 'c-light']) {
+      const p = add(add(emptyProject('Essai'), 'p-safe').p, id).p;
+      expect(check(p)).toEqual([]);
+      expect(p.folios).toHaveLength(1);
+      expect(allSyms(p).some((d) => d.s.tag === '24V~')).toBe(false);
+    }
+  });
   it('la commande reprend les repères de sa puissance, quel que soit l’ordre', () => {
     const a = add(add(emptyProject('Essai'), 'p-reverse').p, 'c-reverse');
     expect(a.linked).toEqual(['Q1', 'KM1', 'KM2']);
