@@ -504,6 +504,13 @@ await scenario(u, 'Android : la touche Retour ferme ce qui est ouvert, puis revi
   assert.equal(await retour(), true); assert.equal(await page.$('.menu'), null);
   assert.equal(await retour(), false, 'plus rien à fermer : la tablette reprend la main');
 });
+
+await scenario(u, 'Android : après un plantage, l’accueil s’ouvre au lieu du dernier projet', async () => {
+  await page.tap('.card[data-project] .pic'); await page.waitForSelector('.editor'); await u.saved();
+  await page.reload(); await page.waitForSelector('.editor');
+  await page.evaluate(() => { location.hash = 'accueil'; }); await page.reload();
+  await page.waitForSelector('.card[data-project]'); assert.equal(await page.$('.editor'), null);
+});
 await u.ctx.close();
 }
 

@@ -280,6 +280,14 @@ await scenario('aucun plantage dans le journal de la tablette', async () => {
   const bad = log.split('\n').filter((l) => /FATAL EXCEPTION|ANR in|Fatal signal/.test(l) || (/ E AndroidRuntime/.test(l) && l.includes(PKG)));
   assert.deepEqual(bad, []);
 });
+if (moderne) await scenario('plantage de l’affichage : l’accueil s’ouvre, projets intacts', async () => {
+  const pid = sh(`pidof ${PKG}`);
+  assert.ok(await box('.editor'), 'un projet est ouvert');
+  void cdp.send('Page.crash'); await sleep(2500); cdp.close();
+  await attach(); await until(() => box('.home'), 'accueil');
+  assert.equal(sh(`pidof ${PKG}`), pid, 'l’application a survécu');
+  assert.equal(await js(() => document.querySelectorAll('.card[data-project]').length), 2);
+});
 if (final) await scenario('l’APK à distribuer s’installe et s’ouvre', async () => {
   cdp?.close(); adb('uninstall', PKG); sh('logcat -c');
   adb('install', final); sh(`am start -W -n ${PKG}/.MainActivity`);

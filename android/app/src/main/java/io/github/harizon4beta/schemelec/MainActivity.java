@@ -45,6 +45,7 @@ public final class MainActivity extends Activity {
     /** En dessous de cette version, la vue web du système ne sait pas lire l'application. */
     private static final int WEBVIEW_MIN = 91;
     private static final int OPEN = 1;
+    private static final String CRASHED = "affichage plante";
 
     private LinearLayout root;
     private View top;
@@ -84,7 +85,7 @@ public final class MainActivity extends Activity {
         bridge = new Bridge(this);
         web.addJavascriptInterface(bridge, "SchemelecAndroid");
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
-        web.loadUrl("https://" + HOST + "/");
+        web.loadUrl("https://" + HOST + (getIntent().getBooleanExtra(CRASHED, false) ? "/#accueil" : "/"));
         if (webViewVersion() < WEBVIEW_MIN) askForUpdate();
     }
 
@@ -226,9 +227,10 @@ public final class MainActivity extends Activity {
             theme();
         }
 
-        /** Mémoire reprise par Android : l'application se recharge et rouvre le projet enregistré. */
+        /** Mémoire reprise par Android : le projet rouvre. Plantage : l'accueil s'ouvre, au cas où le projet serait en cause. */
         @Override
         public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+            getIntent().putExtra(CRASHED, detail.didCrash());
             recreate();
             return true;
         }

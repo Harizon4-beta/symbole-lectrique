@@ -63,7 +63,8 @@ export async function boot() {
   const load = async () => set({ projects: await db.loadProjects(), library: await db.loadSymbols() });
   try { await load(); } catch { /* stockage indisponible */ }
   const last = await db.getKv<string>('last').catch(() => undefined);
-  const p = get().projects.find((x) => x.id === last);
+  // L'application Android ajoute #accueil quand l'affichage vient de planter.
+  const p = location.hash === '#accueil' ? undefined : get().projects.find((x) => x.id === last);
   if (p) openProject(p);
   set({ ready: true });
   void db.connectCloud(() => {
