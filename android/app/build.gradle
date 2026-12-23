@@ -1,5 +1,7 @@
 import groovy.json.JsonSlurper
 
+import javax.inject.Inject
+
 plugins {
     id 'com.android.application'
 }
@@ -44,20 +46,39 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
-    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('web'))
 }
 
-// Le site produit par « npm run build » devient le contenu de l'application.
-def web = tasks.register('web', Sync) {
-    def dist = file('../../dist')
-    from(dist) {
-        // Inutiles une fois l'application installée : cache hors ligne, icônes de navigateur, polices de secours.
-        exclude 'sw.js', 'manifest.webmanifest', '*.png', '**/*.woff'
-    }
-    into layout.buildDirectory.dir('web/web')
-    doFirst {
-        if (!new File(dist, 'index.html').exists()) throw new GradleException("Lancez d'abord « npm run build » à la racine du projet.")
+/** Le site produit par « npm run build » devient le contenu de l'application. */
+abstract class Site extends DefaultTask {
+    @InputDirectory
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract DirectoryProperty getDist()
+
+    @OutputDirectory
+    abstract DirectoryProperty getAssets()
+
+    @Inject
+    abstract FileSystemOperations getFiles()
+
+    @TaskAction
+    void copy() {
+        if (!dist.file('index.html').get().asFile.exists()) throw new GradleException("Lancez d'abord « npm run build » à la racine du projet.")
+        files.sync {
+            into assets
+            from(dist) {
+                into 'web'
+                // Inutiles une fois l'application installée : cache hors ligne, icônes de navigateur, polices de secours.
+                exclude 'sw.js', 'manifest.webmanifest', '*.png', '**/*.woff'
+            }
+        }
     }
 }
-tasks.named('preBuild') { dependsOn web }
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def site = tasks.register("site${variant.name.capitalize()}", Site) {
+            dist = layout.projectDirectory.dir('../../dist')
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(site) { it.assets }
+    }
+}
