@@ -1,0 +1,51 @@
+import { MODELS, type Board, type Model } from './board';
+import { Checker, type Built } from './check';
+import { Fault, Pre, scan, type Note, type Tok } from './lex';
+import { CORE_NATIVES } from './natives';
+import { Parser } from './parse';
+import { CORE, PINS } from './prelude';
+import { show, targetOf, type Fn } from './types';
+import type { Native } from './vm';
+
+/** Résultat de la lecture d'un croquis. `code` manque s'il contient une erreur ; `missing` : bibliothèques qui ne sont pas simulées. */
+export interface Result { errors: Note[]; notes: Note[]; missing: { name: string; line: number }[]; code?: Built }
+
+/* Fonctions internes, dans un ordre fixe : le code traduit les désigne par leur rang. */
+const NATIVES: Record<string, Native> = { ...CORE_NATIVES } as unknown as Record<string, Native>;
+const KEYS = Object.keys(NATIVES), RANK = new Map(KEYS.map((k, i) => [k, i]));
+export const natives: Native[] = KEYS.map((k) => NATIVES[k]);
+/** Fonction interne qui réalise `f`. */
+function rank(f: Fn): number {
+  const n = f.rec ? `${f.rec.n}.${f.n}` : f.n, r = RANK.get(`${n}(${f.ps.map((p) => show(p.t)).join(',')})`) ?? RANK.get(n);
+  if (r === undefined) throw new Error(`Fonction interne absente : ${n}(${f.ps.map((p) => show(p.t)).join(',')})`);
+  return r;
+}
+
+let core: Tok[] | undefined;
+const headers = new Map<string, Tok[]>();
+/** Fichiers d'en-tête toujours présents : ce qu'ils apportent est déjà là. */
+const PLAIN = new Set(['Arduino.h', 'WProgram.h', 'stdint.h', 'stdlib.h', 'string.h', 'stdio.h', 'math.h', 'ctype.h', 'stdbool.h', 'stddef.h', 'limits.h', 'float.h', 'inttypes.h', 'avr/pgmspace.h', 'pgmspace.h', 'binary.h', 'WString.h', 'Print.h', 'Stream.h', 'HardwareSerial.h', 'cmath', 'cstdint', 'cstdlib', 'cstring', 'cstdio', 'algorithm', 'assert.h', 'math.hpp']);
+export const LIBS: Record<string, string> = {};
+
+export function build(text: string, model: Model): Result {
+  const { esp } = MODELS[model], out: Result = { errors: [], notes: [], missing: [] };
+  core ??= scan(CORE, 1);
+  const pre = new Pre((n) => { if (PLAIN.has(n)) return []; const s = LIBS[n]; if (s === undefined) return null; let t = headers.get(n); if (!t) headers.set(n, t = scan(s, 1)); return t; });
+  for (const [k, v] of esp ? [['ESP32', '1'], ['ARDUINO_ARCH_ESP32', '1'], [model === 'c3' ? 'ESP32C3' : 'ESP32S3', '1'], ['__cpu', model === 'c3' ? '160' : '240'], ['__chip', model === 'c3' ? '"ESP32-C3"' : '"ESP32-S3"']] : [['__AVR__', '1'], ['ARDUINO_ARCH_AVR', '1'], ['__AVR_ATmega328P__', '1'], [model === 'uno' ? 'ARDUINO_AVR_UNO' : 'ARDUINO_AVR_NANO', '1']]) pre.define(k, v);
+  try {
+    const toks = [...pre.run(core), ...pre.run(scan(PINS[esp ? (model === 'c3' ? 'c3' : 's3') : 'uno'], 1))], known = new Set(pre.macros.keys());
+    toks.push(...pre.run(scan(text)));
+    out.missing = pre.missing.map((x) => ({ name: x.name, line: x.p.line }));
+    const parser = new Parser(toks, targetOf(esp)), items = parser.items(), check = new Checker(parser.num, parser.g, rank, [...known].filter((k) => !k.startsWith('_')));
+    const code = check.run(items);
+    out.errors = check.errors; out.notes = [...pre.notes, ...parser.notes, ...check.notes];
+    if (!out.errors.length) out.code = code;
+  } catch (e) {
+    if (!(e instanceof Fault)) throw e;
+    out.errors.push({ msg: e.msg, line: e.line, col: e.col, len: e.len });
+    out.notes = pre.notes;
+  }
+  out.errors.sort((a, b) => a.line - b.line || a.col - b.col); out.notes.sort((a, b) => a.line - b.line || a.col - b.col);
+  return out;
+}
+export type { Board };
