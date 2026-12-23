@@ -72,7 +72,7 @@ export const Tile = memo(function Tile({ def, block, api, extra, big }: TileProp
   };
   return (
     <div className="tile-w">
-      <button className={big ? 'tile large' : 'tile'} data-sym={id} title={name} onPointerDown={down} onPointerMove={move} onPointerUp={() => end(true)} onPointerCancel={() => end(false)}
+      <button className={big ? 'tile large' : 'tile'} data-sym={id} title={name} onPointerDown={down} onPointerMove={move} onPointerUp={(e) => { if (st.current?.drag) move(e); end(true); }} onPointerCancel={() => end(false)}
         onClick={() => { if (moved.current) { moved.current = false; return; } if (def) placeSymbol(def, null); else placeBlock(block.id); pushRecent(id); if (matchMedia('(max-width: 640px)').matches) useApp.setState({ panel: null }); }}>
         {block && big ? <BlockThumb id={block.id} w="100%" h={big} /> : pic(64)}
         <span>{big ? <b>{name}</b> : name}{big && <small>{block?.hint}</small>}</span>

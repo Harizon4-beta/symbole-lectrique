@@ -82,6 +82,12 @@ const folio = (x, y) => js((x, y) => {
   return { x: r.left + m.e + x * m.a, y: r.top + m.f + y * m.d };
 }, x, y);
 const hold = async (x, y, ms) => { const p = px(await folio(x, y)); sh(`input swipe ${p} ${p} ${ms}`); await sleep(300); };
+/** Glisser comme un doigt : quelques étapes, puis un arrêt avant de lâcher. */
+const drag = async (a, b) => {
+  const at = (t) => px({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+  sh([`DOWN ${at(0)}`, ...[0.1, 0.3, 0.6, 0.85, 1].map((t) => `MOVE ${at(t)}`), `UP ${at(1)}`].map((e) => `input motionevent ${e}`).join('; '));
+  await sleep(500);
+};
 const saved = async () => {
   await until(() => js(() => !!document.querySelector('.saved.ok')), 'enregistrement');
   return js(async () => {
@@ -143,7 +149,7 @@ async function complet() {
   await scenario('glisser un symbole, le renommer au clavier, sélection par appui long', async () => {
     await tap('.tabs .add'); await pose('cmd', 'bp-no');
     const n = (await saved()).folios[2].syms.length, from = await find('[data-sym="bp-nc"]'), to = await folio(800, 500);
-    sh(`input swipe ${px(from)} ${px({ x: to.x, y: to.y + 56 })} 900`); await sleep(500);
+    await drag(from, { x: to.x, y: to.y + 56 });
     let f = (await saved()).folios[2];
     assert.equal(f.syms.length, n + 1, 'symbole déposé');
     const s = f.syms.at(-1);
@@ -181,7 +187,7 @@ async function complet() {
     await until(() => !front().startsWith(PKG), 'image ouverte par une autre application'); await sleep(2500); await shot('07-ouvrir');
     sh(`am start -W -n ${PKG}/.MainActivity`); await until(() => front().startsWith(PKG), 'retour dans l’application');
     await tap('[data-export=json]'); await tap('.toast button', 'Partager');
-    await until(() => /chooser|resolver/i.test(front()), 'feuille de partage'); await shot('08-partager');
+    await until(() => /chooser|resolver/i.test(front()), 'feuille de partage'); await sleep(2500); await shot('08-partager');
     await key(4); await until(() => front().startsWith(PKG), 'retour dans l’application');
     await tap('[data-export=print]');
     await until(() => front().includes('printspooler'), 'fenêtre d’impression'); await sleep(4000); await shot('09-imprimer');
