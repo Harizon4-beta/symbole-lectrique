@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { Project } from '../model/types';
@@ -6,29 +7,35 @@ import { buildNetlist } from '../model/netlist';
 import { wireNumbers } from '../model/numbers';
 import { sheetOf } from '../model/sheet';
 import { FolioContent, SheetFrame } from '../render/FolioSvg';
+import { progSheets, type ProgSheet } from '../plc/sheets';
+import { ProgSheetArt } from '../program/Sheet';
 import regular from '../assets/draw-500.ttf?inline';
 import bold from '../assets/draw-700.ttf?inline';
 
 const FAMILY = 'RobotoDraw';
 const b64 = (uri: string) => uri.slice(uri.indexOf(',') + 1);
 
-/** Produit le SVG autonome d'un folio, identique à ce qui est affiché. */
-export function folioSvg(p: Project, index: number): SVGSVGElement {
-  const s = sheetOf(p.format), net = buildNetlist(p), box = document.createElement('div');
-  const root = createRoot(box);
-  flushSync(() => root.render(
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${s.w} ${s.h}`} width={`${s.mmW}mm`} height={`${s.mmH}mm`}>
-      <SheetFrame p={p} index={index} />
-      <FolioContent p={p} f={p.folios[index]} dots={net.dots[index]} refs={crossRefs(p)} numbers={p.opts.nums ? wireNumbers(p, net) : undefined} />
-    </svg>,
-  ));
+/** Dessine une page et la rend sous forme de SVG autonome. */
+function page(p: Project, children: ReactNode): SVGSVGElement {
+  const s = sheetOf(p.format), box = document.createElement('div'), root = createRoot(box);
+  flushSync(() => root.render(<svg xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${s.w} ${s.h}`} width={`${s.mmW}mm`} height={`${s.mmH}mm`}>{children}</svg>));
   const svg = box.querySelector('svg')!.cloneNode(true) as SVGSVGElement;
   root.unmount();
-  svg.querySelectorAll('text').forEach((t) => {
+  svg.querySelectorAll('text:not([font-family=courier])').forEach((t) => {
     t.setAttribute('font-family', FAMILY);
     t.setAttribute('font-weight', t.getAttribute('font-weight') === '700' ? 'bold' : 'normal');
   });
   return svg;
+}
+/** Folio identique à ce qui est affiché. `whole` : dossier complet, dont le nombre de pages figure au cartouche. */
+export function folioSvg(p: Project, index: number, whole: Pick<Project, 'format' | 'name' | 'meta' | 'folios'> = p): SVGSVGElement {
+  const net = buildNetlist(p);
+  return page(p, <><SheetFrame p={whole} index={index} /><FolioContent p={p} f={p.folios[index]} dots={net.dots[index]} refs={crossRefs(p)} numbers={p.opts.nums ? wireNumbers(p, net) : undefined} /></>);
+}
+/** Dossier complet : les folios, puis les pages des programmes. */
+function dossier(p: Project): { whole: Project; progs: ProgSheet[] } {
+  const progs = progSheets(p);
+  return { progs, whole: { ...p, folios: [...p.folios, ...progs.map((s) => ({ id: s.title, title: s.title, syms: [], wires: [], texts: [], frames: [] }))] } };
 }
 
 export function svgText(p: Project, index: number): string {
@@ -55,7 +62,7 @@ export async function pngBlob(p: Project, index: number): Promise<Blob> {
 
 export async function pdfBlob(p: Project): Promise<Blob> {
   const [{ jsPDF }, { svg2pdf }] = await Promise.all([import('jspdf'), import('svg2pdf.js')]);
-  const s = sheetOf(p.format);
+  const s = sheetOf(p.format), { whole, progs } = dossier(p);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [s.mmW, s.mmH], compress: true });
   doc.addFileToVFS('r.ttf', b64(regular)); doc.addFont('r.ttf', FAMILY, 'normal');
   doc.addFileToVFS('b.ttf', b64(bold)); doc.addFont('b.ttf', FAMILY, 'bold');
@@ -64,12 +71,12 @@ export async function pdfBlob(p: Project): Promise<Blob> {
   host.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden';
   document.body.append(host);
   try {
-    for (let i = 0; i < p.folios.length; i++) {
+    for (let i = 0; i < whole.folios.length; i++) {
       if (i) doc.addPage([s.mmW, s.mmH], 'landscape');
-      const svg = folioSvg(p, i);
+      const extra = progs[i - p.folios.length], svg = extra ? page(p, <><SheetFrame p={whole} index={i} /><ProgSheetArt sheet={extra} format={p.format} /></>) : folioSvg(p, i, whole);
       host.replaceChildren(svg);
       await svg2pdf(svg, doc, { x: 0, y: 0, width: s.mmW, height: s.mmH });
-      doc.outline.add(null, `${i + 1}. ${p.folios[i].title}`, { pageNumber: i + 1 });
+      doc.outline.add(null, `${i + 1}. ${whole.folios[i].title}`, { pageNumber: i + 1 });
     }
   } finally { host.remove(); }
   return doc.output('blob');
