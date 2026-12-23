@@ -27,6 +27,12 @@ const key = async (k) => { sh(`input keyevent ${k}`); await sleep(500); };
 /** Écran affiché au premier plan, par exemple « com.android.printspooler/.ui.PrintActivity ». */
 const front = () => /ResumedActivity[^\n]*? ([\w.]+\/[\w.$]+)/.exec(sh('dumpsys activity activities'))?.[1] ?? '';
 
+/** L'application est revenue devant, et sa fenêtre reçoit de nouveau les appuis : pendant l'animation, ils se perdraient. */
+const back = async () => {
+  await until(() => front().startsWith(PKG) && new RegExp(`mCurrentFocus=.*${PKG}`).test(sh('dumpsys window | grep mCurrentFocus || true')), 'retour dans l’application');
+  await sleep(1000);
+};
+
 /** Éléments visibles à l'écran, toutes applications confondues. */
 function screen() {
   sh('uiautomator dump /sdcard/ui.xml >/dev/null 2>&1');
@@ -150,6 +156,7 @@ async function scenario(name, fn) {
     // De quoi comprendre sans les captures : écran, page, et ce que la tablette dit de l'application.
     const tell = async (what, f) => { try { console.log(`   ${what} : ${await f()}`); } catch (x) { console.log(`   ${what} : ${x.message}`); } };
     await tell('au premier plan', () => front());
+    await tell('fenêtre', () => text('.modal h2')); await tell('message', () => text('.toast'));
     await tell('page', () => js(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 500)));
     await tell('journal', () => sh(`logcat -d -t 4000 | grep -iE '${PKG}|lowmemorykiller|render process|sandboxed_process' | grep -vE 'InputDispatcher|WindowManager: Relayout' | tail -n 25 || true`));
     await shot(`echec-${name.slice(0, 24).normalize('NFD').replace(/[^a-z0-9]+/gi, '-')}`).catch(() => undefined);
@@ -228,13 +235,13 @@ async function complet() {
     const done = (ext) => until(async () => (await text('.toast span')).includes(`.${ext} `), `export ${ext}`);
     await tap('[data-export=png]'); await done('png'); await tap('.toast button', 'Ouvrir');
     await until(() => !front().startsWith(PKG), 'image ouverte par une autre application'); await sleep(2500); await shot('07-ouvrir');
-    sh(`am start -W -n ${PKG}/.MainActivity`); await until(() => front().startsWith(PKG), 'retour dans l’application');
+    sh(`am start -W -n ${PKG}/.MainActivity`); await back();
     await tap('[data-export=json]'); await done('json'); await tap('.toast button', 'Partager');
     await until(() => /chooser|resolver/i.test(front()), 'feuille de partage'); await sleep(2500); await shot('08-partager');
-    await key(4); await until(() => front().startsWith(PKG), 'retour dans l’application');
+    await key(4); await back();
     await tap('[data-export=print]');
     await until(() => front().includes('printspooler'), 'fenêtre d’impression'); await sleep(4000); await shot('09-imprimer');
-    await key(4); await until(() => front().startsWith(PKG), 'retour dans l’application');
+    await key(4); await back();
     assert.ok(await box('.modal'), 'la fenêtre d’export est restée ouverte');
   });
   await scenario('touche Retour : fermer, revenir à l’accueil, rendre la main', async () => {

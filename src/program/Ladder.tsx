@@ -123,7 +123,7 @@ const RungRow = memo(function RungRow({ r, i, n, names, w, zoom, cur, bad, live,
     <section className={cur ? 'rung on' : 'rung'} data-rung={r.id}>
       <header>
         <b>Réseau {i + 1}</b>
-        {live ? <span>{r.title}</span> : <input key={r.title ?? ''} defaultValue={r.title ?? ''} placeholder="Titre" aria-label={`Titre du réseau ${i + 1}`} autoComplete="off" onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={(e) => { if (e.target.value.trim() !== (r.title ?? '')) on.title(r.id, e.target.value); }} />}
+        {live ? <span>{r.title}</span> : <input key={r.title ?? ''} defaultValue={r.title ?? ''} placeholder="Titre" aria-label={`Titre du réseau ${i + 1}`} autoComplete="off" autoCorrect="off" onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={(e) => { if (e.target.value.trim() !== (r.title ?? '')) on.title(r.id, e.target.value); }} />}
         {!live && (
           <span className="pop-host">
             <button className="ico" aria-label={`Actions du réseau ${i + 1}`} aria-expanded={menu} data-testid={`rung-menu-${i + 1}`} onClick={() => setMenu(!menu)}><EllipsisVertical size={20} /></button>

@@ -40,7 +40,7 @@ function TopBar({ name }: { name: string }) {
       <span className={`saved ${saved}`} role="status" title={saved === 'ok' ? 'Enregistré' : saved === 'saving' ? 'Enregistrement' : 'Non enregistré'}>
         {saved === 'ok' ? <Check size={17} /> : saved === 'saving' ? <LoaderCircle size={17} className="turn" /> : <CloudOff size={17} />}<i>{saved === 'ok' ? 'Enregistré' : saved === 'saving' ? 'Enregistrement' : 'Non enregistré'}</i>
       </span>
-      <input id="project-name" key={name} defaultValue={name} aria-label="Nom du projet" disabled={sim} autoComplete="off" onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== name) patchProject({ name: v }); else e.target.value = name; }} />
+      <input id="project-name" key={name} defaultValue={name} aria-label="Nom du projet" disabled={sim} autoComplete="off" autoCorrect="off" onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== name) patchProject({ name: v }); else e.target.value = name; }} />
       <button className="ico help-b" onClick={() => useApp.setState({ dialog: 'help' })} aria-label="Aide" title="Aide"><CircleHelp size={21} /></button>
       <button className="ghost" data-testid="check" onClick={() => useApp.setState({ dialog: 'check' })} title="Vérifier le schéma"><ListChecks size={20} /><span>Vérifier</span></button>
       <button className={sim ? 'stop' : 'ghost sim-b'} data-testid="sim" onClick={toggleSim}>{sim ? <Square size={18} fill="currentColor" /> : <Play size={19} fill="currentColor" />}<span>{sim ? 'Arrêter' : 'Simuler'}</span></button>

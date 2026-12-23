@@ -47,7 +47,7 @@ function Row({ ctx, v, live, board }: { ctx: Ctx; v: VarInfo; live?: Live; board
   const val = !live?.run ? '' : v.a[0] === 'T' ? durText(Math.floor(live.get(`${v.a}.ET`) / 100) * 100) : v.a[0] === 'C' ? String(live.get(`${v.a}.CV`)) : String(Number(live.get(v.a).toPrecision(6))).replace('.', ',');
   const show = () => { const p = get().project!, f = p.folios.findIndex((x) => x.syms.some((s) => s.id === v.wired!.id)); if (f >= 0) focusOn(f, [v.wired!.id]); };
   const cell = (k: 'n' | 'c', hint: string, label: string) => (
-    <input key={`${k}${own[k] ?? ''}`} defaultValue={own[k] ?? ''} placeholder={hint} aria-label={`${label} de ${v.a}`} disabled={!!live} autoComplete="off" autoCapitalize="off" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+    <input key={`${k}${own[k] ?? ''}`} defaultValue={own[k] ?? ''} placeholder={hint} aria-label={`${label} de ${v.a}`} disabled={!!live} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
       onBlur={(e) => { const t = e.target.value.trim(); if (t === (own[k] ?? '')) return; if (k === 'c') patchVar(ctx.prog.id, v.a, { c: t || undefined }); else if (!nameVar(ctx, v.a, t)) e.target.value = own.n ?? ''; }} />
   );
   return (

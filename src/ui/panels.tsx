@@ -121,7 +121,7 @@ export function SymbolsPanel({ api }: { api: RefObject<CanvasApi | null> }) {
     <PanelShell page={cat} title={title && !found ? title : 'Symboles'} back={title && !found ? () => setCat(null) : undefined}>
       <div className="search">
         <Search size={18} />
-        <input id="sym-search" type="search" placeholder="Rechercher un symbole" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
+        <input id="sym-search" type="search" autoCorrect="off" placeholder="Rechercher un symbole" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
         {q && <button onClick={() => setQ('')} aria-label="Effacer"><X size={16} /></button>}
       </div>
       {found ? (

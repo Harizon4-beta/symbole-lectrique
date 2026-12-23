@@ -14,7 +14,7 @@ export function Field({ label, value, onSave, placeholder, list, id, type = 'tex
     <label className="field">
       {label && <span>{label}</span>}
       <span className="in">
-        <input id={id} type={type} inputMode={type === 'number' ? 'decimal' : undefined} value={v} placeholder={placeholder} autoComplete="off" autoCapitalize="off" spellCheck={false} list={list ? `${id}-l` : undefined} autoFocus={auto}
+        <input id={id} type={type} inputMode={type === 'number' ? 'decimal' : undefined} value={v} placeholder={placeholder} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} list={list ? `${id}-l` : undefined} autoFocus={auto}
           onFocus={() => setFocus(true)} onChange={(e) => setV(e.target.value)} onBlur={save}
           onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setV(value); e.stopPropagation(); } }} />
         {suffix && <em>{suffix}</em>}

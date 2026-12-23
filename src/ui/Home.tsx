@@ -40,7 +40,7 @@ function ProjectCard({ p }: { p: Project }) {
       <div className="meta">
         {mode === 'name' ? (
           <form onSubmit={(e) => { e.preventDefault(); const v = new FormData(e.currentTarget).get('n') as string; setMode(''); if (v.trim()) void renameProject(p, v.trim()); }}>
-            <input id={`n-${p.id}`} name="n" defaultValue={p.name} autoFocus onFocus={(e) => e.target.select()} aria-label="Nom du projet" onKeyDown={(e) => { if (e.key === 'Escape') setMode(''); }} /><button className="mini strong">OK</button>
+            <input id={`n-${p.id}`} name="n" autoComplete="off" autoCorrect="off" defaultValue={p.name} autoFocus onFocus={(e) => e.target.select()} aria-label="Nom du projet" onKeyDown={(e) => { if (e.key === 'Escape') setMode(''); }} /><button className="mini strong">OK</button>
           </form>
         ) : mode === 'del' ? (
           <div className="ask"><b>Supprimer ce projet ?</b><button className="mini danger" onClick={() => { void removeProject(p.id).then(() => toast('Projet supprimé')); }}>Supprimer</button><button className="mini" onClick={() => setMode('')}>Garder</button></div>

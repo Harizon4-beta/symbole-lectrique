@@ -29,7 +29,7 @@ export function VarList({ ctx, want, value, onPick }: { ctx: Ctx; want: Want; va
   const make = (kind: 'bit' | 'int' | 'real', n?: string) => onPick(freeMemory(kind, [...ctx.cites.keys(), ...Object.keys(ctx.prog.vars)]), n);
   return (
     <div className="vlist">
-      <label className="search"><Search size={19} /><input type="search" value={q} placeholder="Nom ou adresse" aria-label="Chercher une variable" autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={(e) => setQ(e.target.value)}
+      <label className="search"><Search size={19} /><input type="search" value={q} placeholder="Nom ou adresse" aria-label="Chercher une variable" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); const f = list[0]?.list[0]; if (direct) onPick(direct); else if (f) onPick(f.a); }} />{q && <button type="button" onClick={() => setQ('')} aria-label="Effacer"><X size={18} /></button>}</label>
       {direct && <button className="vrow new" data-var={direct} onClick={() => onPick(direct)}><span><b>Utiliser {direct}</b></span></button>}
       {can && !num && <button className="vrow new" onClick={() => make('bit', name)}><span><b>Créer la mémoire « {name} »</b></span></button>}

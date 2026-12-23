@@ -205,7 +205,7 @@ export function Creator({ edit, onClose }: { edit: SymbolDef | null; onClose: ()
           <div className="c-zoom"><Segmented label="Zone de dessin" value={span} onChange={setSpan} options={[{ v: 80, l: 'Petit' }, { v: 160, l: 'Moyen' }, { v: 280, l: 'Grand' }]} /></div>
           {base && (
             <div className="c-base">
-              <div className="search"><input id="base-q" type="search" placeholder="Rechercher un symbole de départ" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+              <div className="search"><input id="base-q" type="search" autoCorrect="off" placeholder="Rechercher un symbole de départ" value={q} onChange={(e) => setQ(e.target.value)} /></div>
               <div className="tiles">{found.map((d) => (
                 <button key={d.id} className="tile" onClick={() => { push(shapesFrom(d)); setBase(false); setTool('select'); if (!name) { setName(`${d.name} modifié`); setPrefix(d.prefix); setCat(d.cat); } }}><SymbolThumb def={d} size={64} /><span>{d.name}</span></button>
               ))}</div>

@@ -116,13 +116,13 @@ function RenameForm({ id, tag, label, value, kind, name, targets, eg, organs, ma
     <form className="rename" onSubmit={(e) => { e.preventDefault(); ok(); }} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
       <header><b>{name}</b><button type="button" className="ico" onClick={close} aria-label="Fermer"><X size={20} /></button></header>
       <div className="r-row">
-        <label className="field main"><span>{kind === 'sym' ? 'Repère' : 'Texte'}</span><span className="in"><input id="rn-tag" value={v.tag} autoFocus autoComplete="off" autoCapitalize={kind === 'sym' ? 'characters' : 'sentences'} spellCheck={false} onFocus={(e) => e.target.select()} onChange={(e) => setV({ ...v, tag: e.target.value })} /></span></label>
+        <label className="field main"><span>{kind === 'sym' ? 'Repère' : 'Texte'}</span><span className="in"><input id="rn-tag" value={v.tag} autoFocus autoComplete="off" autoCorrect="off" autoCapitalize={kind === 'sym' ? 'characters' : 'sentences'} spellCheck={false} onFocus={(e) => e.target.select()} onChange={(e) => setV({ ...v, tag: e.target.value })} /></span></label>
         {kind === 'sym' && <>
-          <label className="field"><span>Désignation</span><span className="in"><input id="rn-label" value={v.label} placeholder="Ex. Marche convoyeur" autoComplete="off" onChange={(e) => setV({ ...v, label: e.target.value })} /></span></label>
-          <label className="field"><span>Calibre ou valeur</span><span className="in"><input id="rn-value" value={v.value} placeholder={eg} autoComplete="off" onChange={(e) => setV({ ...v, value: e.target.value })} /></span></label>
+          <label className="field"><span>Désignation</span><span className="in"><input id="rn-label" value={v.label} placeholder="Ex. Marche convoyeur" autoComplete="off" autoCorrect="off" onChange={(e) => setV({ ...v, label: e.target.value })} /></span></label>
+          <label className="field"><span>Calibre ou valeur</span><span className="in"><input id="rn-value" value={v.value} placeholder={eg} autoComplete="off" autoCorrect="off" onChange={(e) => setV({ ...v, value: e.target.value })} /></span></label>
         </>}
         {organs.length > 0 && <i className="brk" />}
-        {organs.map((o, i) => <label key={i} className="field organ"><span>{o.name}</span><span className="in"><input id={`rn-m${i}`} value={v.marks[i]} autoComplete="off" autoCapitalize="characters" spellCheck={false} onFocus={(e) => e.target.select()} onChange={(e) => setV({ ...v, marks: v.marks.map((m, j) => (j === i ? e.target.value : m)) })} /></span></label>)}
+        {organs.map((o, i) => <label key={i} className="field organ"><span>{o.name}</span><span className="in"><input id={`rn-m${i}`} value={v.marks[i]} autoComplete="off" autoCorrect="off" autoCapitalize="characters" spellCheck={false} onFocus={(e) => e.target.select()} onChange={(e) => setV({ ...v, marks: v.marks.map((m, j) => (j === i ? e.target.value : m)) })} /></span></label>)}
         <button className="primary" type="submit" data-testid="rename-ok">Valider</button>
       </div>
       {targets.length > 0 && <div className="r-links"><span>Rattacher à</span>{targets.map((x) => <button type="button" key={x} className={x === v.tag ? 'chip on' : 'chip'} onClick={() => ok(x)}>{x}</button>)}</div>}
