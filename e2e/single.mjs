@@ -17,7 +17,8 @@ const mock = `<script>{
   const ns = {
     db: { collection: (p) => ({ get: async () => ({ metadata: { fromCache: false }, docs: [...docs].filter(([k]) => k.startsWith(p + '/')).map(([k, v]) => ({ id: k.slice(p.length + 1), data: () => v })) }) }), doc: (p) => ({ set: async (v) => { docs.set(p, JSON.parse(JSON.stringify(v))); save(); } }) },
     user: { id: async () => 'moi' },
-    downloads: { save: async (o) => { files.push({ name: o.filename, size: o.data.size, head: await o.data.slice(0, 5).text() }); } },
+    // claude.ai refuse les extensions qu'il ne connaît pas.
+    downloads: { save: async (o) => { if (window.__refus) throw { code: window.__refus }; if (!/\\.(gif|png|jpe?g|webp|mp4|webm|mov|txt|json|md|docx|pptx|epub|csv|ttf|html|svg|pdf|xlsx|zip)$/.test(o.filename)) throw { code: 'rejected_extension' }; files.push({ name: o.filename, size: o.data.size, head: await o.data.slice(0, 5).text(), all: /zip$/.test(o.filename) ? await o.data.text() : '' }); } },
   };
   window.claude = { use: async (n) => ns[n] ?? null };
 }</script>`;
@@ -46,8 +47,27 @@ try {
     await frame().waitForFunction((n) => window.__files.some((x) => x.name.endsWith(n)), f);
     await page.waitForTimeout(300);
   }
+  // Les programmes partent dans une archive ; un refus est expliqué.
+  for (const [id, wanted] of [['arduino', { ino: ['arduino-uno-et-relais-a1.zip', 'arduino-uno-et-relais-a1/arduino-uno-et-relais-a1.ino', 'void loop()'] }], ['s7-ladder', { scl: ['convoyeur-s7-1200-a1.zip', 'convoyeur-s7-1200-a1.scl', 'END_ORGANIZATION_BLOCK'], var: ['convoyeur-s7-1200-a1-variables.zip', 'convoyeur-s7-1200-a1-variables.xml', '%Q0.0'] }]]) {
+    if (await app.locator('.modal').count()) await app.locator('.modal [aria-label=Fermer]').tap();
+    await app.locator('.home-b').tap(); await app.locator(`[data-template=${id}]`).tap(); await app.getByRole('button', { name: 'Exporter' }).tap();
+    for (const [f, [name, inside, word]] of Object.entries(wanted)) {
+      await app.locator(`[data-export=${f}]`).tap();
+      await frame().waitForFunction((n) => window.__files.some((x) => x.name === n), name);
+      const z = (await frame().evaluate(() => window.__files)).at(-1);
+      assert.ok(z.head.startsWith('PK') && z.all.includes(inside) && z.all.includes(word), name);
+      await app.locator('.toast', { hasText: `l’archive ${name}` }).waitFor();
+    }
+  }
+  // Un croquis se compile et tourne dans le cadre isolé.
+  await app.locator('.modal [aria-label=Fermer]').tap(); await app.locator('.home-b').tap(); await app.locator('[data-template=lights]').tap(); await app.locator('[data-testid=sim]').tap();
+  await app.locator('.tabs [role=tab]', { hasText: 'A1 Code' }).tap(); await app.locator('[data-testid=serial]', { hasText: 'Phase' }).waitFor({ timeout: 12000 });
+  if (shots) await page.screenshot({ path: `${shots}/single-croquis.png` });
+  await app.locator('[data-testid=sim]').tap(); await app.getByRole('button', { name: 'Exporter' }).last().tap();
+  await frame().evaluate(() => { window.__refus = 'host_unavailable'; });
+  await app.locator('[data-export=ino]').tap(); await app.locator('.toast', { hasText: 'dans un navigateur' }).waitFor();
   const files = await frame().evaluate(() => window.__files);
-  assert.equal(files.length, 5);
+  assert.equal(files.length, 8);
   assert.ok(files.every((f) => f.size > 100), JSON.stringify(files));
   assert.equal(files[0].head, '%PDF-');
   // Nouvel appareil : base locale vide, copie en ligne conservée.

@@ -41,6 +41,7 @@ Application tablette de schématisation électrique, électronique, pneumatique 
 - **S7-1200** : exportez la table de variables et la source SCL. Dans TIA Portal, importez la table, ajoutez la source dans « Fichiers sources externes », puis « Générer des blocs à partir de la source ». Le S7-1200 n'a pas de langage GRAPH : un GRAFCET y devient du SCL. L'application ne charge pas l'automate elle-même.
 - **Arduino et ESP32** : exportez le croquis, ouvrez-le dans l'IDE Arduino, installez les bibliothèques citées en haut du fichier, puis téléversez.
 - Les adresses des modules d'extension, l'ordre des broches des petits modules et les adresses I2C varient : contrôlez-les sur votre matériel.
+- Dans la version en ligne sur claude.ai, qui n'enregistre que certains types de fichiers, un programme arrive dans une archive ZIP : ouvrez-la sur l'ordinateur pour y prendre le `.ino`, le `.scl` ou le `.xml`.
 
 ## Installer sur une tablette Android
 

@@ -2,11 +2,18 @@ import type { Project } from '../model/types';
 import { bom } from '../model/devices';
 import { toast } from '../store/app';
 import { android, saveOnTablet } from '../android';
+import { zip } from './zip';
 
 export const slug = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'schema';
 
 interface Downloads { save(o: { filename: string; data: Blob | string }): Promise<unknown> }
 type Host = { claude?: { use(n: string): Promise<unknown> } };
+/** Fichiers que claude.ai laisse enregistrer. Un programme n'en fait pas partie : il part dans une archive. */
+const KNOWN = /\.(pdf|png|svg|csv|json|txt|zip)$/;
+const REFUSED = new Map([
+  ['rate_limited', 'Un autre enregistrement attend déjà votre réponse.'], ['too_large', 'Ce fichier est trop gros pour être enregistré ici.'],
+  ['host_unavailable', 'L’application Claude ne sait pas enregistrer ce fichier. Ouvrez cette page dans un navigateur, ou installez l’application Schémélec.'],
+]);
 
 /** Remet un fichier à l'utilisateur : navigateur, artefact claude.ai ou application Android. */
 export async function saveFile(filename: string, data: Blob | string, type = 'text/plain;charset=utf-8'): Promise<boolean> {
@@ -16,7 +23,18 @@ export async function saveFile(filename: string, data: Blob | string, type = 'te
   if (host?.use) {
     const d = (await host.use('downloads')) as Downloads | null;
     if (!d) { toast('Le téléchargement n’est pas disponible dans cette vue.'); return false; }
-    try { await d.save({ filename, data: blob }); return true; } catch { return false; }
+    try {
+      if (KNOWN.test(filename)) { await d.save({ filename, data: blob }); return true; }
+      // L'IDE Arduino veut chaque croquis dans un dossier à son nom.
+      const base = filename.replace(/\.\w+$/, ''), inside = filename.endsWith('.ino') ? `${base}/${filename}` : filename;
+      await d.save({ filename: `${base}.zip`, data: zip([[inside, new Uint8Array(await blob.arrayBuffer())]]) });
+      toast(`${filename} se trouve dans l’archive ${base}.zip`);
+      return true;
+    } catch (e) {
+      const code = (e as { code?: string } | null)?.code ?? '';
+      if (code !== 'declined') toast(REFUSED.get(code) ?? 'Le fichier n’a pas pu être enregistré dans cette vue.');
+      return false;
+    }
   }
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = filename;

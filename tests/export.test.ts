@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { programFiles } from '../src/export/program';
+import { crc32, zip } from '../src/export/zip';
 import type { Project } from '../src/model/types';
 import { lad, program, rung } from '../src/plc/build';
 import { readPrograms } from '../src/plc/read';
@@ -67,5 +68,24 @@ describe('programmes relus dans un fichier projet', () => {
     const [g] = copy(s7Ladder().progs!);
     expect(readPrograms([{ ...g, vars: { 'I0.0': { n: 5 }, 'I0.1': { n: 'Arret', zz: 1, up: 'oui' }, 'I0.2': null } }])[0].vars).toEqual({ 'I0.1': { n: 'Arret' } });
     expect(readPrograms([{ ...g, vars: undefined }])[0].vars).toEqual({});
+  });
+});
+
+describe('archive ZIP', () => {
+  it('contient les fichiers à leur place, avec leur date et leur somme de contrôle', async () => {
+    const enc = new TextEncoder(), texts = ['void setup() {}\nvoid loop() {}\n', '', 'Départ « été » 漢'], names = ['robot-a1/robot-a1.ino', 'vide.txt', 'été/notes.txt'];
+    expect(crc32(enc.encode('123456789'))).toBe(0xcbf43926);
+    const b = new Uint8Array(await zip(names.map((n, i) => [n, enc.encode(texts[i])]), new Date(2026, 11, 23, 21, 30, 10)).arrayBuffer()), v = new DataView(b.buffer), str = (a: number, n: number) => new TextDecoder().decode(b.subarray(a, a + n));
+    const end = b.length - 22;
+    expect([v.getUint32(end, true), v.getUint16(end + 10, true), v.getUint32(end + 12, true) + v.getUint32(end + 16, true)]).toEqual([0x06054b50, 3, end]);
+    for (let i = 0, p = v.getUint32(end + 16, true); i < 3; i++) {
+      const n = v.getUint16(p + 28, true), size = v.getUint32(p + 24, true), at = v.getUint32(p + 42, true);
+      expect([v.getUint32(p, true), str(p + 46, n), v.getUint32(at, true), str(at + 30, n), str(at + 30 + n, size)]).toEqual([0x02014b50, names[i], 0x04034b50, names[i], texts[i]]);
+      expect(v.getUint32(p + 16, true)).toBe(crc32(b.subarray(at + 30 + n, at + 30 + n + size)));
+      expect([v.getUint16(p + 12, true), v.getUint16(p + 14, true)]).toEqual([(21 << 11) | (30 << 5) | 5, (46 << 9) | (12 << 5) | 23]);
+      // L'en-tête du fichier et sa ligne du répertoire disent la même chose.
+      expect([...b.subarray(at + 4, at + 30)]).toEqual([...b.subarray(p + 6, p + 32)]);
+      p += 46 + n;
+    }
   });
 });
