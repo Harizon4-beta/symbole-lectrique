@@ -309,8 +309,9 @@ async function complet() {
     const libre = await js(() => innerHeight);
     sh(`input tap ${px(fin)}`); await sleep(1500); await key(66);
     sh("input text 'Serial.printl'"); await tap('[data-word=println]'); sh("input text 'millis()'"); await tap('[data-move="10"]'); await tap('[data-move="10"]'); await key(66);
-    // Un clavier qui compose ses mots, comme Gboard : le mot choisi remplace celui qu'il est en train d'écrire.
-    for (const w of ['d', 'de', 'del']) await cdp.send('Input.imeSetComposition', { text: w, selectionStart: w.length, selectionEnd: w.length });
+    // Un clavier qui compose ses mots, comme Gboard : le mot choisi remplace celui qu'il est en train d'écrire. Une vue web de 2021 ne sait pas l'imiter.
+    try { for (const w of ['d', 'de', 'del']) await cdp.send('Input.imeSetComposition', { text: w, selectionStart: w.length, selectionEnd: w.length }); }
+    catch (e) { if (!/wasn't found/.test(e.message)) throw e; sh('input text del'); console.log('   frappe ordinaire : cette vue web ne simule pas la composition'); }
     await tap('[data-word=delay]'); sh('input text 500'); await sleep(400);
     assert.match(await code(), /\nvoid loop\(\) \{\n {2}Serial\.println\(millis\(\)\);\n {2}delay\(500\);\n {2}digitalWrite\(/);
     const vu = await js(() => { const t = document.querySelector('[data-testid=code]'), b = t.closest('.prog-s').getBoundingClientRect(), n = t.value.slice(0, t.selectionEnd).split('\n').length, y = t.getBoundingClientRect().y + parseFloat(getComputedStyle(t).paddingTop) + n * parseFloat(getComputedStyle(t).lineHeight); return { y, haut: b.top, bas: b.bottom, h: innerHeight }; });
