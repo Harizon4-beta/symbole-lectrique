@@ -452,6 +452,7 @@ const u = await open(undefined, {}, () => {
   let n = 0;
   window.essai = { files, log };
   window.SchemelecAndroid = {
+    veil: (on) => { window.essai.veil = on; },
     begin: (name) => { const id = `f${++n}`; files[id] = { name, data: '' }; return id; },
     append: (id, b64) => { files[id].data += atob(b64); return true; },
     run: (id, action, type, format) => {
@@ -470,6 +471,7 @@ await scenario(u, 'Android : exporter, ouvrir, partager et imprimer', async () =
   await page.waitForSelector('.toast');
   assert.match(await page.textContent('.toast span'), /^demarrage-direct-moteur\.pdf enregistré dans Téléchargements$/);
   await u.shot('60-android-export');
+  assert.equal(await page.evaluate(() => window.essai.veil), true, 'barres système assombries avec le reste');
   await page.tap('.toast button:has-text("Partager")');
   await page.tap('.toast button:has-text("Ouvrir")');
   await page.waitForSelector('.toast:has-text("Aucune application")');
@@ -486,6 +488,7 @@ await scenario(u, 'Android : exporter, ouvrir, partager et imprimer', async () =
 
 await scenario(u, 'Android : la touche Retour ferme ce qui est ouvert, puis revient à l’accueil', async () => {
   assert.equal(await retour(), true); assert.equal(await page.$('.modal'), null, 'fenêtre fermée');
+  assert.equal(await page.evaluate(() => window.essai.veil), false);
   await page.tap('[data-testid=sim]'); await retour(); await page.waitForSelector('[data-testid=sim]:has-text("Simuler")');
   await page.tap('[data-tool=wire]'); await retour(); assert.equal(await page.getAttribute('[data-tool=select]', 'aria-pressed'), 'true');
   const f = (await u.saved()).folios[1], s = f.syms.find((x) => x.tag === 'S2');

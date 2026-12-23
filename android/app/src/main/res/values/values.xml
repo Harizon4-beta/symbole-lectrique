@@ -17,6 +17,8 @@
     <color name="bandeau_debut">#0093ad</color>
     <color name="bandeau_milieu">#3f6fe0</color>
     <color name="bandeau_fin">#7d2ae8</color>
+    <!-- .veil : ce qui assombrit l'application derrière une fenêtre. -->
+    <color name="voile">#800d1216</color>
 
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/fond</item>

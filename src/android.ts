@@ -2,7 +2,7 @@
 import { closeProject, toast, useApp } from './store/app';
 
 type Action = 'save' | 'open' | 'share' | 'print';
-interface Native { begin(name: string): string; append(id: string, base64: string): boolean; run(id: string, action: Action, type: string, format: string): void }
+interface Native { veil(on: boolean): void; begin(name: string): string; append(id: string, base64: string): boolean; run(id: string, action: Action, type: string, format: string): void }
 interface Answer { id: string; ok: boolean; name?: string; place?: string; error?: string }
 
 export const android = (globalThis as { SchemelecAndroid?: Native }).SchemelecAndroid;
@@ -54,6 +54,8 @@ export function goBack(): boolean {
 }
 
 export function startAndroid() {
+  let veiled = false;
+  useApp.subscribe((s) => { const v = !!s.project && typeof s.dialog === 'string'; if (v !== veiled) android!.veil((veiled = v)); });
   addEventListener('schemelec-fichier', (e) => { const a = (e as CustomEvent<Answer>).detail; waiting.get(a.id)?.(a); waiting.delete(a.id); });
   addEventListener('schemelec-retour', (e) => { if (goBack()) e.preventDefault(); });
 }

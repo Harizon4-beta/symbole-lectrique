@@ -63,6 +63,12 @@ final class Bridge {
         return f[0];
     }
 
+    /** Une fenêtre s'ouvre ou se ferme : les bandes des barres système s'assombrissent avec le reste. */
+    @JavascriptInterface
+    public void veil(boolean on) {
+        activity.runOnUiThread(() -> activity.veil(on));
+    }
+
     /** Prépare un fichier vide et renvoie son numéro, ou une chaîne vide si l'espace manque. */
     @JavascriptInterface
     public String begin(String name) {

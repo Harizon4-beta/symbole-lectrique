@@ -10,6 +10,7 @@ import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -120,6 +121,10 @@ public final class MainActivity extends Activity {
         if (v.getLayoutParams().height == h) return;
         v.getLayoutParams().height = h;
         v.requestLayout();
+    }
+
+    void veil(boolean on) {
+        for (View v : new View[] {top, bottom}) v.setForeground(on ? new ColorDrawable(getColor(R.color.voile)) : null);
     }
 
     private boolean dark() {
