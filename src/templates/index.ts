@@ -1,5 +1,6 @@
 import type { Project } from '../model/types';
 import { Builder, emptyProject, pt } from './builder';
+import { s7Grafcet, s7Ladder } from './programs';
 
 export interface Template { id: string; name: string; desc: string; tag: string; folio?: number; make: () => Project }
 
@@ -280,6 +281,8 @@ export const TEMPLATES: Template[] = [
   { id: 'direct', name: 'Démarrage direct', desc: 'Moteur triphasé, un sens de marche', tag: 'Industriel', folio: 1, make: direct },
   { id: 'reverse', name: 'Inversion de sens', desc: 'Deux contacteurs verrouillés', tag: 'Industriel', make: reverse },
   { id: 'star', name: 'Étoile-triangle', desc: 'Démarrage temporisé, moteur 6 bornes', tag: 'Industriel', make: starDelta },
+  { id: 's7-ladder', name: 'S7-1200 en Ladder', desc: 'Convoyeur, comptage, programme simulé', tag: 'Automate', folio: 1, make: s7Ladder },
+  { id: 's7-grafcet', name: 'S7-1200 en GRAFCET', desc: 'Perçage à deux vérins, cycle simulé', tag: 'Automate', make: s7Grafcet },
   { id: 'plc', name: 'Automate 24 V DC', desc: 'Entrées et sorties TOR', tag: 'Industriel', make: plc },
   { id: 'pneumatic', name: 'Vérin pneumatique', desc: 'Distributeur, capteurs, cycle par relais', tag: 'Pneumatique', make: pneumatic },
   { id: 'hydraulic', name: 'Groupe hydraulique', desc: 'Pompe, distributeur 4/3, vérin', tag: 'Hydraulique', make: hydraulic },

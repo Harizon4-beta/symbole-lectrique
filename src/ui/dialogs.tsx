@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, FileImage, FileJson, FileText, LoaderCircle, Printer, Shapes, Table, TriangleAlert, X } from 'lucide-react';
+import { CircleAlert, CircleCheck, FileImage, FileJson, FileText, LoaderCircle, Printer, Shapes, SquareTerminal, Table, TriangleAlert, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { check, isFluid, linkHint, linkTargets, partners, settingOf } from '../model/devices';
 import { LAMP_COLORS } from '../model/colors';
@@ -7,7 +7,8 @@ import { termPositions } from '../model/geom';
 import { pipesOf } from '../model/netlist';
 import { getDef } from '../symbols/registry';
 import { android, handOver } from '../android';
-import { adrOf, devices, rangesOf } from '../plc/io';
+import { adrOf, devices, isProgrammable, rangesOf } from '../plc/io';
+import { programOf } from '../store/prog';
 import { bomCsv, projectFile, saveFile, slug } from '../export/files';
 import { focusOn, patchFrame, patchParams, patchSyms, patchText, patchWires, renameSym, setValue, toast, useApp } from '../store/app';
 import { Field, Modal, Segmented, Switch } from './bits';
@@ -177,6 +178,7 @@ export function Inspector() {
                 </div>
               );
             })}
+            {isProgrammable(def) && <button className="secondary" onClick={() => programOf(s.id)}><SquareTerminal size={19} />Programmer</button>}
             {linkHint(def) && <p className="note">{linkHint(def)}</p>}
             {par.includes('bar') && <Field id="i-bar" suffix="bar" label={def.sim?.fluid?.src ? 'Pression fournie' : def.sim?.fluid?.read?.sw ? 'Seuil du contact' : def.sim?.fluid?.read ? 'Pleine échelle' : 'Pression réglée'} value={String(s.params?.bar ?? def.defaults!.bar).replace('.', ',')} onSave={(v) => { const set = settingOf(def, v); if (set) patchParams(s.id, set); else toast('Pression à saisir en bar, par exemple 6 ou 4,5'); }} />}
             {par.includes('adr') && <PlcFields p={p} s={s} def={def} />}

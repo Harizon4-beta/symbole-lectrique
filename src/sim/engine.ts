@@ -242,6 +242,8 @@ export class Engine {
     const id = w.get(a);
     return id && this.usable(id) && !this.net.syms.find((n) => n.s.id === id)!.def.sim!.plc ? { id, ch: 0 } : undefined;
   }
+  /** Inverse un bit de mémoire d'un programme. */
+  poke(prog: string, a: string) { if (this.prog?.poke(prog, a)) { this.stable = null; this.step(this.now); } }
   /** Le symbole réagit-il au toucher ? */
   usable(id: string) {
     const x = this.net.syms.find((n) => n.s.id === id), sim = x?.def.sim;

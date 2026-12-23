@@ -39,6 +39,7 @@ export function useSim(project: Project | null, active: boolean) {
     release: (id: string) => act((e) => e.release(id)),
     /** Organe à toucher pour changer une entrée d'un programme. */
     handle: (prog: string, a: string) => eng.current?.handle(prog, a),
+    poke: (prog: string, a: string) => act((e) => e.poke(prog, a)),
     reset: () => act((e) => e.reset()),
   };
 }

@@ -12,6 +12,27 @@ export const isSystem = (a: string) => a in CLOCK || a === FIRST || a === ALWAYS
 export const even = (v: number) => { const r = Math.round(v); return Math.abs(v % 1) === 0.5 && r % 2 ? r - 1 : r; };
 const word = (v: number) => (Number.isNaN(v) ? 0 : Math.max(-32768, Math.min(32767, even(v))));
 
+/** Valeur d'une expression traduite, `get` donnant celle des variables. */
+export function evaluate(x: Ex, get: (a: string) => number): number {
+  const ev = (y: Ex) => evaluate(y, get);
+  switch (x.k) {
+    case 'num': return x.t === 'real' ? Math.fround(x.v) : x.v;
+    case 'var': return get(x.a);
+    case 'not': return ev(x.x) ? 0 : 1;
+    case 'and': return x.l.every(ev) ? 1 : 0;
+    case 'or': return x.l.some(ev) ? 1 : 0;
+    case 'cmp': {
+      const real = typeOfEx(x.a, true) === 'real' || typeOfEx(x.b, true) === 'real', f = (v: number) => (real ? Math.fround(v) : v), a = f(ev(x.a)), b = f(ev(x.b));
+      return Number({ '=': a === b, '<>': a !== b, '<': a < b, '>': a > b, '<=': a <= b, '>=': a >= b }[x.f]);
+    }
+    case 'ari': {
+      const a = ev(x.a), b = ev(x.b);
+      if (typeOfEx(x, true) === 'real') return Math.fround({ '+': a + b, '-': a - b, '*': a * b, '/': a / b, mod: 0 }[x.f]);
+      return { '+': (a + b) | 0, '-': (a - b) | 0, '*': Math.imul(a, b), '/': b ? Math.trunc(a / b) : 0, mod: b ? a % b : 0 }[x.f];
+    }
+    default: throw new Error('Expression non traduite');
+  }
+}
 /** Exécute un programme traduit, cycle après cycle. */
 export class Machine {
   private mem = new Map<string, number>();
@@ -88,24 +109,6 @@ export class Machine {
     i.q = up ? i.n >= pv : i.n <= 0;
   }
 
-  /** Valeur d'une expression traduite. */
-  private ev(x: Ex): number {
-    switch (x.k) {
-      case 'num': return x.t === 'real' ? Math.fround(x.v) : x.v;
-      case 'var': return this.get(x.a);
-      case 'not': return this.ev(x.x) ? 0 : 1;
-      case 'and': return x.l.every((y) => this.ev(y)) ? 1 : 0;
-      case 'or': return x.l.some((y) => this.ev(y)) ? 1 : 0;
-      case 'cmp': {
-        const real = typeOfEx(x.a, true) === 'real' || typeOfEx(x.b, true) === 'real', f = (v: number) => (real ? Math.fround(v) : v), a = f(this.ev(x.a)), b = f(this.ev(x.b));
-        return Number({ '=': a === b, '<>': a !== b, '<': a < b, '>': a > b, '<=': a <= b, '>=': a >= b }[x.f]);
-      }
-      case 'ari': {
-        const a = this.ev(x.a), b = this.ev(x.b);
-        if (typeOfEx(x, true) === 'real') return Math.fround({ '+': a + b, '-': a - b, '*': a * b, '/': a / b, mod: 0 }[x.f]);
-        return { '+': (a + b) | 0, '-': (a - b) | 0, '*': Math.imul(a, b), '/': b ? Math.trunc(a / b) : 0, mod: b ? a % b : 0 }[x.f];
-      }
-      default: throw new Error('Expression non traduite');
-    }
-  }
+  private read = (a: string) => this.get(a);
+  private ev(x: Ex) { return evaluate(x, this.read); }
 }

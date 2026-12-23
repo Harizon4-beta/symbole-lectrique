@@ -20,6 +20,10 @@ import { SelectionBar } from './SelectionBar';
 import { SimOverlay } from './SimOverlay';
 
 interface View { x: number; y: number; k: number }
+/** Vue laissée en passant au programme, retrouvée au retour. */
+let kept: { folio: string; sim: boolean; w: number; h: number; v: View; whole: boolean } | null = null;
+/** Dernière demande de cadrage satisfaite. */
+let served: { ids: string[] } | null = null;
 const K_MIN = 0.25, K_MAX = 6;
 
 type Gesture =
@@ -129,12 +133,23 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
     ro.observe(el);
     return () => ro.disconnect();
   }, [fit, setView]);
+  const opened = useRef(false);
   useLayoutEffect(() => {
-    const el = host.current!, k0 = 0.95;
+    const el = host.current!, k0 = 0.95, was = opened.current ? null : kept;
+    opened.current = true;
+    if (was && was.folio === base.id && was.sim === simOn && was.w === el.clientWidth && was.h === el.clientHeight) {
+      known.current = { w: was.w, h: was.h };
+      setView(was.v);
+      if (was.whole) fitted.current = viewRef.current;
+      return;
+    }
     fit();
     // Un folio vide s'ouvre à une échelle confortable pour le doigt.
     if (!base.syms.length && !base.wires.length && !simOn && viewRef.current.k < k0) setView({ k: k0, x: (el.clientWidth - sheet.w * k0) / 2, y: 12 });
   }, [fitKey, project.format]); // eslint-disable-line
+  const leaving = useRef(() => {});
+  leaving.current = () => { kept = { folio: base.id, sim: simOn, ...known.current, v: viewRef.current, whole: viewRef.current === fitted.current }; };
+  useLayoutEffect(() => () => leaving.current(), []);
   useEffect(() => { if (!sel.length) setMulti(false); }, [sel]);
   // Garde visible le symbole qui vient d'être ajouté.
   const count = base.syms.length, prevCount = useRef({ id: base.id, n: count });
@@ -158,7 +173,8 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
     if (r > w) setView({ ...v, x: v.x + w - r });
   }, [inspector]); // eslint-disable-line
   useEffect(() => {
-    if (!focus) return;
+    if (!focus || focus === served) return;
+    served = focus;
     const b = idsBox(useApp.getState().project!, useApp.getState().project!.folios[useApp.getState().folio], focus.ids);
     if (b) fit(b, 1.6);
   }, [focus]); // eslint-disable-line

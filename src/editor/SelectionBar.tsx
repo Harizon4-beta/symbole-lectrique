@@ -1,4 +1,4 @@
-import { Bold, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Pencil, Plus, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Bold, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Pencil, Plus, RotateCw, SlidersHorizontal, SquareTerminal, Trash2 } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ALL_WIRE_COLORS, MORE_WIRE_COLORS, WIRE_COLORS } from '../model/colors';
 import type { WireColor } from '../model/types';
@@ -7,6 +7,8 @@ import { pipesOf } from '../model/netlist';
 import { blockIds, wholeBlock } from '../model/insert';
 import { getDef } from '../symbols/registry';
 import { duplicateSel, flipSel, patchText, patchWires, removeSel, renameSym, rotateSel, select, toast, useApp } from '../store/app';
+import { isProgrammable } from '../plc/io';
+import { programOf } from '../store/prog';
 import { swatch } from './Canvas';
 
 /** Barre contextuelle, à place fixe pour ne jamais masquer les éléments voisins de la sélection. */
@@ -52,6 +54,7 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
           <Pencil size={16} /><b>{one.tag || 'Nommer'}</b>
         </button>
       )}
+      {one && def && isProgrammable(def) && <button className="tag" title="Programmer cet appareil" data-testid="program" onClick={() => programOf(one.id)}><SquareTerminal size={18} /><b>Programmer</b></button>}
       {targets.length > 0 && one && (
         <span className="pop-host">
           <button className="ico" onClick={() => setLinks(!links)} title="Rattacher à un appareil" aria-expanded={links}><Link2 size={20} /></button>

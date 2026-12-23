@@ -1,7 +1,8 @@
 import type { Project, Range } from '../model/types';
 import { compile, reads, writes } from '../plc/compile';
 import { deviceFor, devices, type Device, type Point } from '../plc/io';
-import { Machine } from '../plc/machine';
+import { isBit, zoneOf } from '../plc/expr';
+import { isSystem, Machine } from '../plc/machine';
 import type { Program } from '../plc/types';
 
 /** Valeur numérique de la pleine échelle d'une voie analogique d'automate : 10 V ou 20 mA. */
@@ -80,6 +81,13 @@ export class ProgSim {
   /** Commande d'une broche ; `undefined` si aucun programme ne s'en occupe. */
   port(id: string, t: number): Drive | undefined { const u = this.driven.get(id); return u && ((u.run && u.ports.get(`${id}:${t}`)) || { m: 'in', v: 0 }); }
 
+  /** Change au doigt un bit de mémoire. */
+  poke(prog: string, a: string): boolean {
+    const u = this.units.find((x) => x.prog.id === prog);
+    if (!u?.run || !isBit(a) || zoneOf(a) !== 'M' || isSystem(a)) return false;
+    u.box.set(a, u.box.get(a) ? 0 : 1);
+    return true;
+  }
   /** Un cycle de tous les programmes. Vrai si une sortie a changé. */
   scan(now: number): boolean {
     let changed = false;
