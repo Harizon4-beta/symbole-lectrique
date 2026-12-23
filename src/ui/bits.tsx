@@ -70,5 +70,5 @@ export function Logo({ size = 36 }: { size?: number }) {
 
 export function Toast() {
   const t = useApp((s) => s.toast);
-  return t && <div className="toast" role="status" key={t.id}><span>{t.msg}</span>{t.undo && <button onClick={undo}>Annuler</button>}</div>;
+  return t && <div className="toast" role="status" key={t.id}><span>{t.msg}</span>{t.undo && <button onClick={undo}>Annuler</button>}{t.actions?.map((a) => <button key={a.label} onClick={a.run}>{a.label}</button>)}</div>;
 }

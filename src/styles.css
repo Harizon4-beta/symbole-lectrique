@@ -226,6 +226,8 @@ input[type=search]::-webkit-search-cancel-button{display:none}
 .toast button{flex:none;color:#c9a4ff;font-weight:800;min-height:36px;margin-right:-6px;padding:0 6px}
 
 .stage .toast{position:absolute;bottom:74px}
+/* Fenêtre ouverte : le message passe dessous, sans couvrir ses boutons. */
+.editor:has(.veil) .toast{position:fixed;bottom:calc(16px + var(--sb))}
 
 /* Accueil */
 .home{height:100%;overflow-y:auto;background:var(--panel)}

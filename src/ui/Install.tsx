@@ -1,5 +1,6 @@
 import { Download, Share, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { android } from '../android';
 
 interface PromptEvent extends Event { prompt(): Promise<void> }
 let deferred: PromptEvent | null = null;
@@ -14,7 +15,7 @@ export function Install() {
   const [, tick] = useState(0);
   const [off, setOff] = useState(hidden);
   useEffect(() => { const f = () => tick((n) => n + 1); subs.add(f); return () => { subs.delete(f); }; }, []);
-  const inHost = !!(globalThis as { claude?: unknown }).claude;
+  const inHost = !!android || !!(globalThis as { claude?: unknown }).claude;
   const installed = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone;
   const ios = /iPad|iPhone/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (off || inHost || installed || (!deferred && !ios)) return null;

@@ -1,0 +1,280 @@
+/**
+ * Essai de l'application Android sur un émulateur ou une tablette branchée, avec de vrais appuis envoyés par adb.
+ *   node e2e/android.mjs <dossier des APK>      (SHOTS=dossier des captures, « captures » par défaut)
+ * Le dossier contient l'APK d'essai (*-essai.apk, inspectable) et l'APK à distribuer.
+ */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const PKG = 'io.github.harizon4beta.schemelec', PORT = 9333, HOME = 'https://appassets.androidplatform.net/';
+const dir = process.argv[2] ?? 'apk', shots = process.env.SHOTS ?? 'captures';
+const apks = readdirSync(dir).filter((f) => f.endsWith('.apk')).map((f) => join(dir, f));
+const trial = apks.find((f) => /-essai\.apk$/.test(f)), final = apks.find((f) => f !== trial);
+mkdirSync(shots, { recursive: true });
+
+const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 2 ** 28 });
+const sh = (cmd) => adb('shell', cmd).trim();
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const until = async (fn, what, ms = 20000) => {
+  let last;
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) { try { const v = await fn(); if (v) return v; last = undefined; } catch (e) { last = e; } }
+  throw new Error(`${what} : rien après ${ms / 1000} s${last ? ` (${last.message})` : ''}`);
+};
+const shot = async (n) => { await sleep(500); writeFileSync(join(shots, `${n}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 2 ** 28 })); };
+const key = async (k) => { sh(`input keyevent ${k}`); await sleep(500); };
+/** Écran affiché au premier plan, par exemple « com.android.printspooler/.ui.PrintActivity ». */
+const front = () => /(?:topResumedActivity|mResumedActivity)\S* \S+ \S+ (\S+)/.exec(sh('dumpsys activity activities'))?.[1] ?? '';
+
+/** Éléments visibles à l'écran, toutes applications confondues. */
+function screen() {
+  sh('uiautomator dump /sdcard/ui.xml >/dev/null 2>&1');
+  return [...sh('cat /sdcard/ui.xml').matchAll(/<node ([^>]*)>/g)].map(([, a]) => {
+    const g = (k) => new RegExp(`${k}="([^"]*)"`).exec(a)?.[1] ?? '', b = g('bounds').match(/\d+/g).map(Number);
+    return { text: g('text'), id: g('resource-id'), cls: g('class'), desc: g('content-desc'), x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, b };
+  });
+}
+const see = (re, what = String(re)) => until(() => screen().find((n) => re.test(n.text) || re.test(n.desc) || re.test(n.id)), what);
+const press = async (n) => { sh(`input tap ${Math.round(n.x)} ${Math.round(n.y)}`); await sleep(500); };
+
+/* ── La page, vue par les outils de développement de l'APK d'essai ── */
+const errors = [];
+let cdp, view;
+async function attach() {
+  const pid = (await until(() => sh(`pidof ${PKG} || true`), 'démarrage')).split(' ')[0];
+  adb('forward', `tcp:${PORT}`, `localabstract:webview_devtools_remote_${pid}`);
+  const page = await until(async () => (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find((t) => t.type === 'page' && t.url.startsWith(HOME)), 'page');
+  const ws = new WebSocket(page.webSocketDebuggerUrl), wait = new Map();
+  await new Promise((ok, ko) => { ws.onopen = ok; ws.onerror = () => ko(new Error('outils de développement')); });
+  let n = 0;
+  ws.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.id) { wait.get(d.id)(d); wait.delete(d.id); }
+    if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
+    if (d.method === 'Runtime.consoleAPICalled' && d.params.type === 'error') errors.push(d.params.args.map((a) => a.value ?? a.description).join(' '));
+  };
+  const send = (method, params = {}) => new Promise((ok, ko) => { const id = ++n; wait.set(id, (d) => (d.error ? ko(new Error(`${method} : ${d.error.message}`)) : ok(d.result))); ws.send(JSON.stringify({ id, method, params })); });
+  await send('Runtime.enable');
+  cdp = { send, close: () => ws.close() };
+}
+const js = async (fn, ...args) => {
+  const r = await cdp.send('Runtime.evaluate', { expression: `(${fn})(...${JSON.stringify(args)})`, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+  return r.result.value;
+};
+const start = async () => { sh(`am start -W -n ${PKG}/.MainActivity`); await attach(); };
+/** Place de la page à l'écran : sous la barre d'état, elle change avec l'orientation. */
+const measure = async () => { const w = await until(() => screen().find((n) => n.cls === 'android.webkit.WebView'), 'vue web'); view = { x: w.b[0], y: w.b[1], b: w.b, k: await js(() => devicePixelRatio) }; };
+const px = (p) => [Math.round(view.x + p.x * view.k), Math.round(view.y + p.y * view.k)].join(' ');
+const box = (sel, has) => js((s, t) => {
+  const e = [...document.querySelectorAll(s)].find((x) => !t || x.textContent.includes(t));
+  if (!e) return null;
+  e.scrollIntoView({ block: 'nearest' });
+  const r = e.getBoundingClientRect();
+  return r.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height } : null;
+}, sel, has);
+const find = (sel, has) => until(() => box(sel, has), has ? `${sel} « ${has} »` : sel);
+const tap = async (sel, has) => { sh(`input tap ${px(await find(sel, has))}`); await sleep(350); };
+const text = (sel) => js((s) => document.querySelector(s)?.textContent ?? '', sel);
+const folio = (x, y) => js((x, y) => {
+  const c = document.querySelector('.canvas'), r = c.getBoundingClientRect(), m = c.querySelector('svg > g').transform.baseVal[0].matrix;
+  return { x: r.left + m.e + x * m.a, y: r.top + m.f + y * m.d };
+}, x, y);
+const hold = async (x, y, ms) => { const p = px(await folio(x, y)); sh(`input swipe ${p} ${p} ${ms}`); await sleep(300); };
+const saved = async () => {
+  await until(() => js(() => !!document.querySelector('.saved.ok')), 'enregistrement');
+  return js(async () => {
+    const db = await new Promise((r) => { const q = indexedDB.open('schemelec'); q.onsuccess = () => r(q.result); });
+    const get = (s, k) => new Promise((r) => { const q = db.transaction(s).objectStore(s).get(k); q.onsuccess = () => r(q.result); });
+    const p = await get('projects', await get('kv', 'last'));
+    db.close();
+    return p;
+  });
+};
+const active = () => js(() => [...document.querySelectorAll('.act')].map((x) => x.textContent).sort());
+const pose = async (cat, id) => { if (await box('.p-head [aria-label=Retour]')) await tap('.p-head [aria-label=Retour]'); await tap(`[data-cat=${cat}]`); await tap(`[data-sym="${id}"]`); return text('.toast span'); };
+
+let failed = 0;
+async function scenario(name, fn) {
+  const n = errors.length, t = Date.now();
+  try {
+    await fn();
+    if (errors.length > n) throw new Error(errors.slice(n).join('\n'));
+    console.log(`✓ ${name} (${((Date.now() - t) / 1000).toFixed(0)} s)`);
+  } catch (e) {
+    failed++;
+    console.log(`✗ ${name}\n   ${e.stack}`);
+    await shot(`echec-${name.slice(0, 24).normalize('NFD').replace(/[^a-z0-9]+/gi, '-')}`).catch(() => undefined);
+  }
+}
+
+/* ── Tablette à jour ── */
+async function complet() {
+  await scenario('démarrer, plein écran sous la barre d’état', async () => {
+    await start(); await until(() => box('.home'), 'accueil'); await measure();
+    const [w, h] = /(\d+)x(\d+)/.exec(sh('wm size')).slice(1).map(Number).sort((a, b) => b - a);
+    assert.ok(view.b[1] > 0, 'la barre d’état ne recouvre pas l’application');
+    assert.ok(view.b[2] - view.b[0] >= w - 2 && view.b[3] <= h, `vue ${view.b} sur ${w} x ${h}`);
+    assert.equal(await js(() => location.origin), HOME.slice(0, -1));
+    assert.equal(await js(() => isSecureContext), true);
+    await shot('01-accueil');
+  });
+  await scenario('poser un ensemble et sa commande', async () => {
+    await tap('[data-testid=new-project]'); await find('.editor');
+    assert.match(await pose('ens', 'blk:p-star'), /Blocs commande/);
+    await shot('02-ensemble');
+    assert.match(await pose('bcmd', 'blk:c-star'), /reliée à Q1, KM1, KM2, KM3/);
+    const p = await saved();
+    assert.equal(p.folios.length, 2);
+    await shot('03-commande');
+  });
+  await scenario('simuler l’étoile-triangle au doigt', async () => {
+    const s2 = (await saved()).folios[1].syms.find((s) => s.tag === 'S2');
+    await tap('[data-testid=sim]'); await sleep(400);
+    await hold(s2.x, s2.y + 30, 250);
+    assert.deepEqual(await active(), ['H1', 'KM1', 'KM2', 'KT1', 'M1'], 'étoile');
+    await until(async () => (await active()).includes('KM3'), 'triangle', 9000);
+    await shot('04-simulation');
+    await key(4); // Retour arrête la simulation
+    assert.match(await text('[data-testid=sim]'), /Simuler/);
+  });
+  await scenario('glisser un symbole, le renommer au clavier, sélection par appui long', async () => {
+    await tap('.tabs .add'); await pose('cmd', 'bp-no');
+    const n = (await saved()).folios[2].syms.length, from = await find('[data-sym="bp-nc"]'), to = await folio(800, 500);
+    sh(`input swipe ${px(from)} ${px({ x: to.x, y: to.y + 56 })} 900`); await sleep(500);
+    let f = (await saved()).folios[2];
+    assert.equal(f.syms.length, n + 1, 'symbole déposé');
+    const s = f.syms.at(-1);
+    assert.ok(Math.abs(s.x - 800) < 40 && Math.abs(s.y + 30 - 500) < 60, `posé en ${s.x},${s.y}`);
+    await tap('[data-testid=rename]'); await find('.rename');
+    await tap('#rn-label'); await sleep(1200);
+    const gap = await js(() => innerHeight - document.querySelector('#rn-label').getBoundingClientRect().bottom);
+    assert.ok(gap > 0, `champ caché par le clavier de ${-gap} px`);
+    await shot('05-clavier');
+    sh('input text Convoyeur'); await sleep(300); await key(66); await sleep(600);
+    f = (await saved()).folios[2];
+    assert.equal(f.syms.at(-1).label, 'Convoyeur');
+    await measure();
+    await js(() => { dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); }); await sleep(200);
+    await hold(f.syms[0].x, f.syms[0].y + 30, 900);
+    const b = px(await folio(s.x, s.y + 30)); sh(`input tap ${b}`); await sleep(300);
+    assert.equal(await text('.selbar .count'), '2 sélectionnés');
+    await key(4);
+  });
+  await scenario('enregistrer les exports dans Téléchargements', async () => {
+    await tap('[data-testid=export]');
+    for (const [id, head, min] of [['pdf', '%PDF', 20000], ['png', '\x89PNG', 40000], ['svg', '<?xml', 20000], ['csv', '\xef\xbb\xbfRep', 150], ['json', '{', 2000]]) {
+      await tap(`[data-export=${id}]`);
+      const msg = await until(async () => { const t = await text('.toast span'); return t.includes(`.${id}`) && t; }, `export ${id}`);
+      assert.match(msg, /enregistré dans Téléchargements$/);
+      const name = msg.replace(/ enregistré.*/, ''), local = join(shots, `export.${id}`);
+      adb('pull', `/sdcard/Download/${name}`, local);
+      const b = readFileSync(local);
+      assert.ok(b.length > min && b.toString('latin1').startsWith(head), `${name} : ${b.length} octets, « ${b.toString('latin1').slice(0, 8)} »`);
+    }
+    await shot('06-exports');
+  });
+  await scenario('partager, puis imprimer', async () => {
+    await tap('.toast button', 'Partager');
+    await until(() => /chooser|resolver/i.test(front()), 'feuille de partage'); await shot('07-partager');
+    await key(4); await until(() => front().startsWith(PKG), 'retour dans l’application');
+    await tap('[data-export=print]');
+    await until(() => front().includes('printspooler'), 'fenêtre d’impression'); await sleep(4000); await shot('08-imprimer');
+    await key(4); await until(() => front().startsWith(PKG), 'retour dans l’application');
+    assert.ok(await box('.modal'), 'la fenêtre d’export est restée ouverte');
+  });
+  await scenario('touche Retour : fermer, revenir à l’accueil, rendre la main', async () => {
+    await key(4); assert.equal(await box('.modal'), null);
+    await key(4); assert.match(await text('.toast'), /accueil/);
+    await key(4); await until(() => box('.home'), 'accueil');
+    await key(4); await until(() => !front().startsWith(PKG), 'écran d’accueil de la tablette');
+    sh(`am start -W -n ${PKG}/.MainActivity`); await until(() => front().startsWith(PKG), 'reprise');
+    assert.ok(await box('.home'), 'même page au retour');
+  });
+  await scenario('rouvrir un fichier projet avec le sélecteur Android', async () => {
+    const n = await js(() => document.querySelectorAll('.card[data-project]').length);
+    await tap('.brand .ghost');
+    await until(() => /documentsui/.test(front()), 'sélecteur de fichiers'); await sleep(1500);
+    const file = /schemelec\.json/;
+    if (!screen().some((x) => file.test(x.text))) {
+      await press(await see(/Show roots|Afficher les racines|Open navigation drawer/i, 'menu du sélecteur'));
+      await press(await see(/^(Downloads|Téléchargements)$/, 'dossier Téléchargements'));
+    }
+    await shot('09-selecteur');
+    await press(await see(file, 'fichier projet'));
+    await until(() => box('.editor'), 'projet rouvert');
+    assert.equal((await saved()).folios.length, 3);
+    await key(4); await key(4); await until(() => box('.home'), 'accueil');
+    assert.equal(await js(() => document.querySelectorAll('.card[data-project]').length), n + 1);
+  });
+  await scenario('tourner la tablette et passer en thème sombre sans rien perdre', async () => {
+    await tap('.card[data-project] .pic'); await find('.editor');
+    await js(() => { window.temoin = 1; });
+    sh('settings put system accelerometer_rotation 0'); const r = +sh('settings get system user_rotation') || 0;
+    sh(`settings put system user_rotation ${(r + 1) % 4}`); await sleep(2500);
+    assert.ok(await js(() => innerHeight > innerWidth), 'portrait'); await measure(); await shot('10-portrait');
+    sh(`settings put system user_rotation ${r}`); await sleep(2500);
+    assert.ok(await js(() => innerWidth > innerHeight), 'paysage'); await measure();
+    sh('cmd uimode night yes'); await sleep(1500);
+    assert.equal(await js(() => getComputedStyle(document.documentElement).colorScheme), 'dark'); await shot('11-sombre');
+    sh('cmd uimode night no'); await sleep(1500);
+    assert.equal(await js(() => getComputedStyle(document.documentElement).colorScheme), 'light');
+    assert.equal(await js(() => window.temoin), 1, 'la page n’a pas été rechargée');
+  });
+  await scenario('retrouver le projet après un arrêt brutal', async () => {
+    const a = await saved();
+    cdp.close(); sh(`am force-stop ${PKG}`); await sleep(800);
+    await start(); await until(() => box('.editor'), 'dernier projet rouvert');
+    assert.deepEqual((await saved()).folios, a.folios);
+  });
+}
+
+/* ── Tablette ancienne : message clair, et enregistrement par le sélecteur d'Android 9 et moins ── */
+async function ancien() {
+  await scenario('demander la mise à jour de la vue web', async () => {
+    sh(`am start -W -n ${PKG}/.MainActivity`);
+    await see(/Composant Android à mettre à jour/); await shot('20-mise-a-jour');
+    await press(await see(/^essayer quand même$/i)); await attach();
+  });
+  await scenario('enregistrer et partager sous Android 9', async () => {
+    await js(() => {
+      window.reponses = [];
+      addEventListener('schemelec-fichier', (e) => window.reponses.push(e.detail));
+      window.num = window.SchemelecAndroid.begin('essai.csv');
+      window.SchemelecAndroid.append(window.num, btoa('un;deux')); window.SchemelecAndroid.append(window.num, btoa(';trois'));
+      window.SchemelecAndroid.run(window.num, 'save', 'text/csv', 'A4');
+    });
+    await until(() => /documentsui/.test(front()), 'choix de l’emplacement'); await sleep(1500); await shot('21-emplacement');
+    await press(await see(/^(save|enregistrer)$/i, 'bouton Enregistrer'));
+    const r = await until(() => js(() => window.reponses[0]), 'réponse');
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(sh('cat /sdcard/Download/essai.csv'), 'un;deux;trois');
+    await js(() => { window.SchemelecAndroid.run(window.num, 'share', 'text/csv', 'A4'); });
+    await until(() => /chooser|resolver/i.test(front()), 'feuille de partage'); await shot('22-partager'); await key(4);
+  });
+}
+
+/* ── Déroulement ── */
+const api = +sh('getprop ro.build.version.sdk');
+console.log(`Android ${sh('getprop ro.build.version.release')} (API ${api}), ${sh('wm size')}, ${sh('wm density')}`);
+sh('input keyevent 82'); sh('logcat -c');
+adb('install', '-r', trial);
+console.log(`Vue web ${/versionName=(\S+)/.exec(sh('dumpsys package com.google.android.webview com.android.webview com.android.chrome | grep versionName || true'))?.[1]}`);
+assert.ok(!/android\.permission\.INTERNET/.test(sh(`dumpsys package ${PKG}`)), 'aucun accès au réseau');
+await (api >= 33 ? complet() : ancien());
+await scenario('aucun plantage dans le journal de la tablette', async () => {
+  const log = sh('logcat -d'); writeFileSync(join(shots, 'journal.txt'), log);
+  const bad = log.split('\n').filter((l) => /FATAL EXCEPTION|ANR in|Fatal signal/.test(l) || (/ E AndroidRuntime/.test(l) && l.includes(PKG)));
+  assert.deepEqual(bad, []);
+});
+if (final) await scenario('l’APK à distribuer s’installe et s’ouvre', async () => {
+  cdp?.close(); adb('uninstall', PKG); sh('logcat -c');
+  adb('install', final); sh(`am start -W -n ${PKG}/.MainActivity`);
+  if (api >= 33) await see(/Nouveau schéma/); else await see(/Composant Android à mettre à jour/);
+  await shot('30-apk-final');
+  assert.ok(!sh('cat /proc/net/unix').includes(`webview_devtools_remote_${sh(`pidof ${PKG}`)}`), 'non inspectable');
+  assert.ok(!/DEBUGGABLE/.test(sh(`dumpsys package ${PKG} | grep -i flags || true`)));
+});
+console.log(failed ? `\n${failed} essai${failed > 1 ? 's' : ''} en échec` : '\nTous les essais passent');
+process.exit(failed ? 1 : 0);

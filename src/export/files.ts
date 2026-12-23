@@ -1,15 +1,17 @@
 import type { Project } from '../model/types';
 import { bom } from '../model/devices';
 import { toast } from '../store/app';
+import { android, saveOnTablet } from '../android';
 
 export const slug = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'schema';
 
 interface Downloads { save(o: { filename: string; data: Blob | string }): Promise<unknown> }
 type Host = { claude?: { use(n: string): Promise<unknown> } };
 
-/** Remet un fichier à l'utilisateur, dans le navigateur comme dans un artefact claude.ai. */
+/** Remet un fichier à l'utilisateur : navigateur, artefact claude.ai ou application Android. */
 export async function saveFile(filename: string, data: Blob | string, type = 'text/plain;charset=utf-8'): Promise<boolean> {
   const blob = typeof data === 'string' ? new Blob([data], { type }) : data;
+  if (android) return saveOnTablet(filename, blob);
   const host = (globalThis as Host).claude;
   if (host?.use) {
     const d = (await host.use('downloads')) as Downloads | null;

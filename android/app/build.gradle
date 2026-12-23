@@ -1,0 +1,63 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+}
+
+def version = new JsonSlurper().parse(file('../../package.json')).version as String
+def (major, minor, patch) = version.tokenize('.')*.toInteger()
+
+android {
+    namespace = 'io.github.harizon4beta.schemelec'
+    compileSdk = 36
+    enableKotlin = false
+
+    defaultConfig {
+        applicationId = 'io.github.harizon4beta.schemelec'
+        minSdk = 24
+        targetSdk = 36
+        // Android refuse une mise à jour dont le numéro n'augmente pas : il suit la version de package.json.
+        versionCode = major * 10000 + minor * 100 + patch
+        versionName = version
+    }
+
+    signingConfigs {
+        // La clé reste hors du dépôt : elle arrive par l'environnement, voir README.md.
+        if (System.getenv('CLE_FICHIER')) {
+            create('cle') {
+                storeFile = file(System.getenv('CLE_FICHIER'))
+                storePassword = System.getenv('CLE_MOT_DE_PASSE')
+                keyAlias = 'schemelec'
+                keyPassword = System.getenv('CLE_MOT_DE_PASSE')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+            signingConfig = signingConfigs.findByName('cle')
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('web'))
+}
+
+// Le site produit par « npm run build » devient le contenu de l'application.
+def web = tasks.register('web', Sync) {
+    def dist = file('../../dist')
+    from(dist) {
+        // Inutiles une fois l'application installée : cache hors ligne, icônes de navigateur, polices de secours.
+        exclude 'sw.js', 'manifest.webmanifest', '*.png', '**/*.woff'
+    }
+    into layout.buildDirectory.dir('web/web')
+    doFirst {
+        if (!new File(dist, 'index.html').exists()) throw new GradleException("Lancez d'abord « npm run build » à la racine du projet.")
+    }
+}
+tasks.named('preBuild') { dependsOn web }

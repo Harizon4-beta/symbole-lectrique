@@ -17,6 +17,7 @@ export type Tool = 'select' | 'zone' | 'hand' | 'wire' | 'text' | 'frame';
 export type Panel = 'symbols' | 'wires' | 'text' | 'mine' | 'folios' | 'bom' | 'project';
 export type Dialog = null | 'export' | 'check' | 'help' | { creator: SymbolDef | null };
 
+export interface ToastAction { label: string; run(): void }
 interface State {
   ready: boolean;
   projects: Project[];
@@ -36,7 +37,7 @@ interface State {
   dialog: Dialog;
   sim: boolean;
   saved: 'ok' | 'saving' | 'error';
-  toast: { msg: string; undo?: boolean; id: number } | null;
+  toast: { msg: string; undo?: boolean; actions?: ToastAction[]; id: number } | null;
   /** symbole ou bloc en cours de pose par glisser-déposer */
   ghost: { def?: SymbolDef; block?: string; x: number; y: number } | null;
   /** demande de cadrage : le plan se recentre quand la valeur change */
@@ -91,10 +92,10 @@ function scheduleSave(p: Project) {
 }
 
 let toastId = 0;
-export const toast = (msg: string, undo = false) => {
+export const toast = (msg: string, undo = false, actions?: ToastAction[]) => {
   const id = ++toastId;
-  set({ toast: { msg, undo, id } });
-  setTimeout(() => { if (get().toast?.id === id) set({ toast: null }); }, Math.max(undo ? 5000 : 3500, msg.length * 75));
+  set({ toast: { msg, undo, actions, id } });
+  setTimeout(() => { if (get().toast?.id === id) set({ toast: null }); }, Math.max(actions ? 10000 : undo ? 5000 : 3500, msg.length * 75));
 };
 
 /* ── Projets ── */

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Schémélec</string>
+    <string name="telechargements">Téléchargements</string>
+    <string name="echec">Cette action a échoué. Vérifiez l’espace libre de la tablette, puis réessayez.</string>
+    <string name="sans_application">Aucune application de la tablette n’ouvre ce type de fichier.</string>
+    <string name="sans_fichiers">Aucun gestionnaire de fichiers sur cette tablette.</string>
+    <string name="sans_magasin">Le Play Store n’est pas installé sur cette tablette.</string>
+    <string name="vue_titre">Composant Android à mettre à jour</string>
+    <string name="vue_texte">Schémélec s’affiche grâce à « Android System WebView » ou à Google Chrome, dont la version est trop ancienne sur cette tablette. Mettez-le à jour, puis rouvrez Schémélec.</string>
+    <string name="vue_maj">Mettre à jour</string>
+    <string name="vue_essayer">Essayer quand même</string>
+
+    <!-- Mêmes teintes que src/styles.css : le fond, les panneaux, les deux bouts du bandeau. -->
+    <color name="fond">#ebecf0</color>
+    <color name="panneau">#ffffff</color>
+    <color name="bandeau_debut">#0093ad</color>
+    <color name="bandeau_milieu">#3f6fe0</color>
+    <color name="bandeau_fin">#7d2ae8</color>
+
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fond</item>
+        <item name="android:colorAccent">@color/bandeau_fin</item>
+    </style>
+</resources>

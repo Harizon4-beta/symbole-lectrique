@@ -5,6 +5,7 @@ import { LAMP_COLORS } from '../model/colors';
 import type { LampColor, Project } from '../model/types';
 import { termPositions } from '../model/geom';
 import { getDef } from '../symbols/registry';
+import { android, handOver } from '../android';
 import { bomCsv, projectFile, saveFile, slug } from '../export/files';
 import { focusOn, patchFrame, patchParams, patchSyms, patchText, patchWires, renameSym, toast, useApp } from '../store/app';
 import { Field, Modal, Segmented } from './bits';
@@ -25,7 +26,7 @@ export function ExportDialog({ p, folio, onClose }: { p: Project; folio: number;
     { id: 'svg', icon: Shapes, t: 'SVG', d: `Folio ${folio + 1}, modifiable dans un logiciel de dessin`, fn: async () => saveFile(`${name}-folio-${folio + 1}.svg`, (await lib()).svgText(p, folio), 'image/svg+xml') },
     { id: 'csv', icon: Table, t: 'Nomenclature', d: 'Liste du matériel pour Excel (CSV)', fn: () => saveFile(`${name}-nomenclature.csv`, bomCsv(p), 'text/csv;charset=utf-8') },
     { id: 'json', icon: FileJson, t: 'Fichier projet', d: 'Sauvegarde à rouvrir sur une autre tablette', fn: () => saveFile(`${name}.schemelec.json`, projectFile(p), 'application/json') },
-    ...(inHost ? [] : [{ id: 'print', icon: Printer, t: 'Imprimer', d: 'Ouvre le PDF pour l’impression', fn: async () => { const b = await (await lib()).pdfBlob(p); const u = URL.createObjectURL(b); if (!window.open(u, '_blank')) await saveFile(`${name}.pdf`, b); } }]),
+    ...(inHost ? [] : [{ id: 'print', icon: Printer, t: 'Imprimer', d: android ? 'Dossier complet, sur une imprimante reliée à la tablette' : 'Ouvre le PDF pour l’impression', fn: async () => { const b = await (await lib()).pdfBlob(p); if (android) { await (await handOver(`${name}.pdf`, b, p.format))('print'); return; } const u = URL.createObjectURL(b); if (!window.open(u, '_blank')) await saveFile(`${name}.pdf`, b); } }]),
   ];
   return (
     <Modal title="Exporter" onClose={onClose}>

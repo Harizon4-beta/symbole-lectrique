@@ -1,6 +1,6 @@
 /**
  * Parcours complets dans un vrai navigateur, au doigt, sur un écran de tablette.
- *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,modeles,ecrans pour choisir)
+ *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,android,modeles,ecrans pour choisir)
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -16,8 +16,9 @@ const URL_ = process.env.URL ?? 'http://localhost:4179/';
 const browser = await chromium.launch();
 let failed = 0;
 
-async function open(viewport = { width: 1180, height: 820 }, extra = {}) {
+async function open(viewport = { width: 1180, height: 820 }, extra = {}, init) {
   const ctx = await browser.newContext({ viewport, hasTouch: true, locale: 'fr-FR', acceptDownloads: true, ...extra });
+  if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage(), problems = [];
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => problems.push(`exception : ${e.message}`));
@@ -443,6 +444,65 @@ await scenario(u, 'le verrouillage mécanique se loge entre deux contacteurs', a
 await u.ctx.close();
 }
 
+/** L'application Android vue du web : la passerelle est imitée ici, la vraie est essayée par e2e/android.mjs. */
+async function android() {
+const u = await open(undefined, {}, () => {
+  const files = {}, log = [];
+  let n = 0;
+  window.essai = { files, log };
+  window.SchemelecAndroid = {
+    begin: (name) => { const id = `f${++n}`; files[id] = { name, data: '' }; return id; },
+    append: (id, b64) => { files[id].data += atob(b64); return true; },
+    run: (id, action, type, format) => {
+      log.push([files[id].name, action, type, format]);
+      const answer = action === 'open' ? { id, ok: false, error: 'Aucune application' } : { id, ok: true, name: files[id].name, ...(action === 'save' ? { place: 'Téléchargements' } : {}) };
+      setTimeout(() => dispatchEvent(new CustomEvent('schemelec-fichier', { detail: answer })), 20);
+    },
+  };
+}), { page } = u;
+const retour = () => page.evaluate(() => !dispatchEvent(new CustomEvent('schemelec-retour', { cancelable: true })));
+
+await scenario(u, 'Android : exporter, ouvrir, partager et imprimer', async () => {
+  await page.tap('[data-template=direct]'); await page.waitForSelector('.editor');
+  await page.tap('[data-testid=export]');
+  await page.tap('[data-export=pdf]');
+  await page.waitForSelector('.toast');
+  assert.match(await page.textContent('.toast span'), /^demarrage-direct-moteur\.pdf enregistré dans Téléchargements$/);
+  await u.shot('60-android-export');
+  await page.tap('.toast button:has-text("Partager")');
+  await page.tap('.toast button:has-text("Ouvrir")');
+  await page.waitForSelector('.toast:has-text("Aucune application")');
+  await page.tap('[data-export=print]');
+  await page.waitForFunction(() => window.essai.log.length === 4);
+  await page.tap('[data-export=json]');
+  await page.waitForSelector('.toast:has-text("schemelec.json")');
+  assert.equal(await page.locator('.toast button').count(), 1, 'un fichier projet se partage, il ne s’ouvre pas ailleurs');
+  const { log, files } = await page.evaluate(() => ({ log: window.essai.log, files: Object.values(window.essai.files).map((f) => [f.name, f.data.slice(0, 5), f.data.length]) }));
+  assert.deepEqual(log.map((l) => l.slice(1).join(' ')), ['save application/pdf A4', 'share application/pdf A4', 'open application/pdf A4', 'print application/pdf A4', 'save application/json A4']);
+  assert.ok(files[0][1] === '%PDF-' && files[0][2] > 20000, files[0].join(' '));
+  assert.equal(JSON.parse(await page.evaluate(() => new TextDecoder().decode(Uint8Array.from(window.essai.files.f3.data, (c) => c.charCodeAt(0))))).name, 'Démarrage direct moteur');
+});
+
+await scenario(u, 'Android : la touche Retour ferme ce qui est ouvert, puis revient à l’accueil', async () => {
+  assert.equal(await retour(), true); assert.equal(await page.$('.modal'), null, 'fenêtre fermée');
+  await page.tap('[data-testid=sim]'); await retour(); await page.waitForSelector('[data-testid=sim]:has-text("Simuler")');
+  await page.tap('[data-tool=wire]'); await retour(); assert.equal(await page.getAttribute('[data-tool=select]', 'aria-pressed'), 'true');
+  const f = (await u.saved()).folios[1], s = f.syms.find((x) => x.tag === 'S2');
+  await u.tap(s.x, s.y + 30); await page.waitForSelector('.selbar');
+  await page.tap('[data-testid=props]'); await retour(); assert.equal(await page.$('.inspector'), null);
+  await retour(); assert.equal(await page.$('.selbar'), null, 'sélection levée');
+  await page.tap('[data-panel=mine]'); await page.tap('[data-testid=new-symbol]');
+  await retour(); assert.ok(await page.$('.creator'), 'un symbole en cours ne se perd pas sur un seul Retour');
+  await retour(); assert.equal(await page.$('.creator'), null);
+  await retour(); assert.ok(await page.$('.editor')); assert.match(await page.textContent('.toast'), /accueil/);
+  await retour(); await page.waitForSelector('.home');
+  await page.locator('.card[data-project] .ico').first().tap(); await page.waitForSelector('.menu');
+  assert.equal(await retour(), true); assert.equal(await page.$('.menu'), null);
+  assert.equal(await retour(), false, 'plus rien à fermer : la tablette reprend la main');
+});
+await u.ctx.close();
+}
+
 async function modeles() {
 const u = await open(), { page } = u;
 await scenario(u, 'tous les modèles s’ouvrent, se vérifient et se simulent', async () => {
@@ -504,7 +564,7 @@ async function affichage([name, viewport, extra]) {
 }
 
 const ecrans = [['portrait', { width: 820, height: 1180 }, {}], ['paysage sombre', { width: 1180, height: 820 }, { colorScheme: 'dark' }], ['telephone', { width: 400, height: 800 }, {}]];
-const groupes = { edition, dossier, ensembles, modeles, ecrans: () => Promise.all(ecrans.map(affichage)) };
+const groupes = { edition, dossier, ensembles, android, modeles, ecrans: () => Promise.all(ecrans.map(affichage)) };
 const choix = process.env.ONLY?.split(',') ?? Object.keys(groupes);
 await Promise.all(choix.map((g) => groupes[g]()));
 

@@ -1,0 +1,75 @@
+name: Application Android
+on:
+  push:
+    paths: ['android/**', 'src/**', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'e2e/android.mjs', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      # Avec les secrets CLE_BASE64 et CLE_MOT_DE_PASSE, l'APK porte la clé définitive.
+      # Sans eux, il porte une clé provisoire : bon pour les essais, pas pour une mise à jour.
+      - name: Clé de signature
+        env:
+          CLE_BASE64: ${{ secrets.CLE_BASE64 }}
+          CLE_MOT_DE_PASSE: ${{ secrets.CLE_MOT_DE_PASSE }}
+        run: |
+          cle="$RUNNER_TEMP/cle.keystore"
+          if [ -n "$CLE_BASE64" ]; then echo "$CLE_BASE64" | base64 -d > "$cle"; suffixe=
+          else
+            CLE_MOT_DE_PASSE=provisoire; suffixe=-cle-provisoire
+            keytool -genkeypair -keystore "$cle" -alias schemelec -keyalg RSA -keysize 2048 -validity 30 -dname CN=Provisoire -storepass "$CLE_MOT_DE_PASSE"
+          fi
+          { echo "CLE_FICHIER=$cle"; echo "CLE_MOT_DE_PASSE=$CLE_MOT_DE_PASSE"; echo "SUFFIXE=$suffixe"; } >> "$GITHUB_ENV"
+      - name: Construction
+        working-directory: android
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon assembleRelease assembleDebug
+      - name: Nommage
+        run: |
+          v=$(node -p "require('./package.json').version"); mkdir apk
+          cp android/app/build/outputs/apk/release/app-release.apk "apk/schemelec-$v$SUFFIXE.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "apk/schemelec-$v-essai.apk"
+          ls -l apk
+          outils=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "$outils/apksigner" verify --verbose "apk/schemelec-$v$SUFFIXE.apk"
+          "$outils/aapt2" dump badging "apk/schemelec-$v$SUFFIXE.apk"
+      - uses: actions/upload-artifact@v7
+        with: { name: apk, path: apk, if-no-files-found: error }
+  essai:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 36, cible: google_apis }
+          - { api: 28, cible: default }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v8
+        with: { name: apk, path: apk }
+      - name: Accélération de l'émulateur
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.cible }}
+          arch: x86_64
+          profile: pixel_c
+          disable-animations: true
+          script: node e2e/android.mjs apk
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: 'captures-android-${{ matrix.api }}', path: captures }
