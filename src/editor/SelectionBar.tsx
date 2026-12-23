@@ -1,5 +1,5 @@
 import { Bold, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Pencil, Plus, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ALL_WIRE_COLORS, MORE_WIRE_COLORS, WIRE_COLORS } from '../model/colors';
 import type { WireColor } from '../model/types';
 import { linkTargets } from '../model/devices';
@@ -14,6 +14,17 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
   const p = useApp((s) => s.project)!, folio = p.folios[useApp((s) => s.folio)], sel = useApp((s) => s.sel);
   const [more, setMore] = useState(false);
   const [links, setLinks] = useState(false);
+  const bar = useRef<HTMLDivElement>(null), inspector = useApp((s) => s.inspector), [place, setPlace] = useState<CSSProperties>();
+  // Volet des propriétés ouvert : la barre se centre dans la largeur qui reste, ou s'efface si elle n'y tient pas.
+  useLayoutEffect(() => {
+    const me = bar.current!, stage = me.closest('.stage')!, side = inspector ? stage.querySelector('.inspector') : null;
+    if (!side) { setPlace(undefined); return; }
+    const fit = () => { const free = side.getBoundingClientRect().left - stage.getBoundingClientRect().left; setPlace(me.offsetWidth + 12 > free ? { visibility: 'hidden' } : { left: free / 2 }); };
+    fit();
+    const o = new ResizeObserver(fit);
+    o.observe(stage); o.observe(me);
+    return () => o.disconnect();
+  }, [inspector]);
   const syms = folio.syms.filter((s) => sel.includes(s.id)), wires = folio.wires.filter((w) => sel.includes(w.id));
   const text = sel.length === 1 ? folio.texts.find((t) => t.id === sel[0]) : undefined;
   const frame = sel.length === 1 ? folio.frames.find((t) => t.id === sel[0]) : undefined;
@@ -34,7 +45,7 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
     toast(`${n} fil${n > 1 ? 's' : ''} du même potentiel en ${ALL_WIRE_COLORS.find((c) => c.id === color)!.name.toLowerCase()}`, true);
   };
   return (
-    <div className="selbar" onPointerDown={(e) => e.stopPropagation()} role="toolbar" aria-label="Actions sur la sélection">
+    <div className="selbar" ref={bar} style={place} onPointerDown={(e) => e.stopPropagation()} role="toolbar" aria-label="Actions sur la sélection">
       {(sel.length > 1 || multi) && <span className="count">{whole ?? `${sel.length} sélectionné${sel.length > 1 ? 's' : ''}`}</span>}
       {one && (
         <button className="tag" onClick={() => useApp.setState({ rename: one.id })} title="Renommer" data-testid="rename">

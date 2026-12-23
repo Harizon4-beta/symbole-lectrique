@@ -125,13 +125,13 @@ add('pn-regg', 'Régulateur avec manomètre', 'Z', [P('M0 0H20M60 0H140M106 0V-2
   tagSide: 'top', keys: 'pneumatique détendeur mano-détendeur manomètre', ...bar(4), ...sim({ kind: 'air', set: { is: 'reduce', a: 0, b: 1, spill: -1 }, read: { t: 1 } }),
 });
 add('pn-frls', 'Unité de conditionnement (FRL)', 'Z', [P('M0 0H20M100 0H120'), R(20, -25, 80, 50), P('M32 -25V25', { dash: true, w: 1.4 }), ...dial(62, 0, 17), P('M90 -25V-8')], [end(0, 0, '1', 'W'), end(120, 0, '2', 'E')], {
-  tagSide: 'top', keys: 'pneumatique filtre régulateur lubrificateur traitement simplifié', ...bar(6), ...sim({ kind: 'air', set: { is: 'reduce', a: 0, b: 1, spill: -1 }, read: { t: 1 } }),
+  tagSide: 'top', keys: 'pneumatique filtre régulateur lubrificateur groupe traitement simplifié', ...bar(6), ...sim({ kind: 'air', set: { is: 'reduce', a: 0, b: 1, spill: -1 }, read: { t: 1 } }),
 });
 add('pn-frl', 'Unité FRL détaillée', 'Z', [
   P('M10 -72H270V54H10Z', chain), P(`M0 0H32M88 0H110M150 0H212M268 0H280${rhomb(60)}${rhomb(240)}`), P('M60 -28V28', { dash: true, w: 1.4 }), P('M44 12H76M60 28V44M240 -28V-12M184 0V-22', { w: 1.5 }),
   dot(184, 0), ...regulator(110), ...dial(184, -40, 18),
 ], [end(0, 0, '1', 'W'), end(280, 0, '2', 'E')], {
-  tagSide: 'top', keys: 'pneumatique filtre régulateur lubrificateur manomètre conditionnement', ...bar(6), ...sim({ kind: 'air', set: { is: 'reduce', a: 0, b: 1, spill: -1 }, read: { t: 1 } }),
+  tagSide: 'top', keys: 'pneumatique filtre régulateur lubrificateur manomètre groupe conditionnement traitement', ...bar(6), ...sim({ kind: 'air', set: { is: 'reduce', a: 0, b: 1, spill: -1 }, read: { t: 1 } }),
 });
 
 /* ───────────────────────── Distributeurs ───────────────────────── */
@@ -266,17 +266,17 @@ valve('pn-53f-lev', 'Distributeur 5/3 centre fermé à levier', air(FIVE, A53(SH
 const O2 = two('A', 'P'), O3 = trio('A', 'P', 'T'), O4 = four('A', 'B', 'P', 'T'), O42 = ['P>A B>T', 'P>B A>T'], O43 = (c: string) => [O42[0], c, O42[1]], CLOSED = 'P| T| A| B|';
 const oil = (ways: Ways, cells: string[], l: Act, r: Act, by: Actuation | undefined, nm: [string, string] = ['a', 'b']): Valve => ({ k: 'oil', ways, cells, l, r, by, nm });
 group('Distributeurs hydrauliques');
-valve('hy-22-ev', 'Électrovanne 2/2 NF', oil(O2, ['P<>A', 'P| A|'], 'ev', 'spring', 'toggle'), { keys: `${eKeys} normalement fermée nc` });
-valve('hy-22-evno', 'Électrovanne 2/2 NO', oil(O2, ['P| A|', 'P<>A'], 'ev', 'spring', 'toggle'), { keys: `${eKeys} normalement ouverte décharge` });
+valve('hy-22-ev', 'Électrovanne hydraulique 2/2 NF', oil(O2, ['P<>A', 'P| A|'], 'ev', 'spring', 'toggle'), { keys: `${eKeys} normalement fermée nc` });
+valve('hy-22-evno', 'Électrovanne hydraulique 2/2 NO', oil(O2, ['P| A|', 'P<>A'], 'ev', 'spring', 'toggle'), { keys: `${eKeys} normalement ouverte décharge` });
 valve('hy-32-ev', 'Électrodistributeur 3/2', oil(O3, ['P>A T|', 'P| A>T'], 'ev', 'spring', 'toggle'), { keys: eKeys });
-valve('hy-42-ev', 'Électrodistributeur 4/2 monostable', oil(O4, O42, 'ev', 'spring', 'toggle'), { keys: `${eKeys} rappel ressort` });
+valve('hy-42-ev', 'Électrodistributeur hydraulique 4/2 monostable', oil(O4, O42, 'ev', 'spring', 'toggle'), { keys: `${eKeys} rappel ressort` });
 valve('hy-42-2ev', 'Électrodistributeur 4/2 bistable', oil(O4, O42, 'ev', 'ev', 'toggle'), { keys: `${eKeys} double bobine impulsion` });
 valve('hy-43e-ev', 'Électrodistributeur 4/3 centre fermé', oil(O4, O43(CLOSED), 'ev', 'ev', 'pos3'), { keys: `${eKeys} trois positions` });
 valve('hy-43h-ev', 'Électrodistributeur 4/3 centre ouvert', oil(O4, O43('H'), 'ev', 'ev', 'pos3'), { keys: `${eKeys} trois positions` });
 valve('hy-43g-ev', 'Électrodistributeur 4/3 centre tandem', oil(O4, O43('G A| B|'), 'ev', 'ev', 'pos3'), { keys: `${eKeys} trois positions p vers t décharge` });
 valve('hy-43j-ev', 'Électrodistributeur 4/3 centre flottant', oil(O4, O43('J P|'), 'ev', 'ev', 'pos3'), { keys: `${eKeys} trois positions a b vers t` });
 valve('hy-43e-pil', 'Distributeur 4/3 électro-hydraulique', oil(O4, O43(CLOSED), 'evp', 'evp', 'pos3'), { keys: `${eKeys} piloté deux étages centre fermé` });
-valve('hy-43-prop', 'Distributeur proportionnel 4/3', oil(O4, O43(CLOSED), 'prop', 'prop', 'pos3'), { keys: `${eKeys} proportionnel carte vitesse` });
+valve('hy-43-prop', 'Distributeur proportionnel 4/3', oil(O4, O43(CLOSED), 'prop', 'prop', 'pos3'), { keys: `${eKeys} proportionnel carte vitesse servovalve servodistributeur` });
 valve('hy-42-lev', 'Distributeur 4/2 à levier', oil(O4, O42, 'lever', 'spring', 'toggle'), { keys: 'manuel levier' });
 valve('hy-43e-lev', 'Distributeur 4/3 centre fermé à levier', oil(O4, O43(CLOSED), 'lever', 'detent', 'pos3'), { keys: 'manuel levier trois positions' });
 valve('hy-43g-lev', 'Distributeur 4/3 centre tandem à levier', oil(O4, O43('G A| B|'), 'lever', 'detent', 'pos3'), { keys: 'manuel levier trois positions' });
@@ -321,8 +321,8 @@ const seat = [C(41, 40, 5, { fill: 'paper', w: 1.5 }), P('M43 31L34 40L43 49M79 
 const pair = (id: string, name: string, prims: Prim[], n: [string, string, string], fluid: Fluid, keys: string, last = end(120, 40, n[1], 'E')) =>
   add(id, name, 'V', [P('M0 40H20M100 40H120M60 0V20'), R(20, 20, 80, 40, { w: 1.5 }), ...prims], [end(0, 40, n[0], 'W'), last, end(60, 0, n[2], 'N')], { keys, ...sim(fluid) });
 pair('pn-or', 'Sélecteur de circuit (OU)', [P('M20 40H34M46 40H100M60 20V40', { w: 1.5 }), dot(60, 40), ...seat], ['1', '1', '2'], { auto: { is: 'or', t: [0, 1, 2] } }, `${both} cellule ou logique navette`);
-pair('pn-and', 'Sélecteur à deux pressions (ET)', [P('M20 40H29M91 40H100M40 20V30M80 20V30M40 50V60M80 50V60M30 29V51M90 29V51M30 37H90M30 43H90', { w: 1.5 })], ['1', '1', '2'], { kind: 'air', auto: { is: 'and', t: [0, 1, 2] } }, 'pneumatique cellule et logique bimanuelle simultanéité');
-pair('pn-qev', 'Soupape à échappement rapide', [P('M20 40H34M46 40H100M60 20V40', { w: 1.5 }), dot(60, 40), ...seat, D('M60 20L74 6H110V30H100')], ['1', '3', '2'], { kind: 'air', auto: { is: 'quick', t: [0, 2, 1] }, vent: [1] }, 'pneumatique purge rapide vitesse vérin', opt(end(120, 40, '3', 'E')));
+pair('pn-and', 'Sélecteur à deux pressions (ET)', [P('M20 40H29M91 40H100M40 20V30M80 20V30M40 50V60M80 50V60M30 29V51M90 29V51M30 37H90M30 43H90', { w: 1.5 })], ['1', '1', '2'], { kind: 'air', auto: { is: 'and', t: [0, 1, 2] } }, 'pneumatique cellule et logique commande bimanuelle simultanéité');
+pair('pn-qev', 'Soupape à échappement rapide', [P('M20 40H34M46 40H100M60 20V40', { w: 1.5 }), dot(60, 40), ...seat, D('M60 20L74 6H110V30H100')], ['1', '3', '2'], { kind: 'air', auto: { is: 'quick', t: [0, 2, 1] }, vent: [1] }, 'pneumatique valve purge rapide vitesse vérin', opt(end(120, 40, '3', 'E')));
 inline('fl-ball', "Robinet d'arrêt", 60, [P('M0 0V18M0 42V60M-10 18H10L-10 42H10Z'), P('M0 30H18M18 23V37', { w: 1.5 })], {}, `${both} vanne isolement boisseau manuel`, sim({ paths: [{ a: 0, b: 1, pos: 1 }], info: ['Fermé', ''] }, { by: 'breaker' }));
 
 /* ───────────────────────── Pression ───────────────────────── */
@@ -331,21 +331,21 @@ group('Pression');
 const press = (open: boolean, down = false): Prim[] => [R(-20, 20, 40, 40, paper), ...(down ? run(open ? 0 : -10, 20, open ? 0 : -10, 60) : run(open ? 0 : -10, 60, open ? 0 : -10, 20)), coil(20, 31, 1, 18), ...adj(26, 56, 40, 20)];
 const drain = [D('M34 49V66'), P('M28 62V68H40V62', { w: 1.2 })];
 add('hy-relief', 'Limiteur de pression', 'V', [P('M0 0V20M0 60V80'), ...press(false, true), D('M0 20L-10 10H-34V40H-20')], [port(0, 0, 'P', 'N'), port(0, 80, 'T', 'S')], {
-  keys: 'hydraulique soupape sécurité tarage surpression', ...bar(100), ...sim({ kind: 'oil', set: { is: 'limit', a: 0, b: 1 } }),
+  keys: 'hydraulique soupape valve sécurité tarage surpression', ...bar(100), ...sim({ kind: 'oil', set: { is: 'limit', a: 0, b: 1 } }),
 });
 add('hy-reliefp', 'Limiteur de pression piloté', 'V', [
   P('M0 0V20M0 60V80'), R(-20, 20, 40, 40, paper), ...run(-10, 20, -10, 60), R(20, 40, 20, 20, paper), nrg('oil', 23, 50, -1, 0, 14), coil(40, 41, 1, 18), ...adj(46, 66, 60, 30), D('M0 20L-10 10H-34V40H-20'),
-], [port(0, 0, 'P', 'N'), port(0, 80, 'T', 'S')], { keys: 'hydraulique soupape sécurité tarage action pilotée', ...bar(100), ...sim({ kind: 'oil', set: { is: 'limit', a: 0, b: 1 } }) });
+], [port(0, 0, 'P', 'N'), port(0, 80, 'T', 'S')], { keys: 'hydraulique soupape valve sécurité tarage action pilotée', ...bar(100), ...sim({ kind: 'oil', set: { is: 'limit', a: 0, b: 1 } }) });
 add('hy-reliefe', 'Limiteur de pression proportionnel', 'V', [
   P('M0 0V20M0 60V80'), R(-20, 20, 40, 40, paper), ...run(-10, 20, -10, 60), coil(20, 40, 1, 20, 5, 20), R(40, 40, 30, 20, paper), P('M60 60L50 40', { w: 1.5 }), ...adj(62, 70, 48, 28), D('M0 20L-10 10H-34V40H-20'),
 ], [port(0, 0, 'P', 'N'), port(0, 80, 'T', 'S')], {
-  keys: 'hydraulique électrique tarage à distance carte', ...bar(100), marks: [{ x: 55, y: 82, pre: 'YV', name: 'Bobine' }], ...sim({ kind: 'oil', set: { is: 'limit', a: 0, b: 1, sol: 0 } }, { by: 'breaker' }),
+  keys: 'hydraulique valve électrique tarage à distance carte', ...bar(100), marks: [{ x: 55, y: 82, pre: 'YV', name: 'Bobine' }], ...sim({ kind: 'oil', set: { is: 'limit', a: 0, b: 1, sol: 0 } }, { by: 'breaker' }),
 });
 add('pn-relief', "Soupape de sécurité (air)", 'V', [P('M0 14V20M0 60V80'), nrg('air', 0, 0, 0, -1, 14), ...press(false), D('M0 60L-10 70H-34V40H-20')], [end(0, 80, '1', 'S')], {
-  tagBox: { x: 14, y: 14, w: 40, h: 50 }, keys: 'pneumatique surpression réservoir', ...bar(8), ...sim({ kind: 'air', set: { is: 'limit', a: 0, b: -1 } }),
+  tagBox: { x: 14, y: 14, w: 40, h: 50 }, keys: 'pneumatique valve surpression réservoir', ...bar(8), ...sim({ kind: 'air', set: { is: 'limit', a: 0, b: -1 } }),
 });
 add('hy-seq', 'Soupape de séquence', 'V', [P('M0 0V20M0 60V80'), ...press(false), ...drain, D('M0 60L-10 70H-34V40H-20')], [port(0, 80, 'P', 'S'), port(0, 0, 'A', 'N')], {
-  keys: 'hydraulique ordre priorité', ...bar(50), ...sim({ kind: 'oil', set: { is: 'seq', a: 0, b: 1 }, paths: [{ a: 1, b: 0, one: true }] }),
+  keys: 'hydraulique valve ordre priorité', ...bar(50), ...sim({ kind: 'oil', set: { is: 'seq', a: 0, b: 1 }, paths: [{ a: 1, b: 0, one: true }] }),
 });
 add('hy-cb', "Valve d'équilibrage", 'V', [
   P('M0 0V20M0 110V130'), R(-50, 20, 110, 90, { w: 1.5 }), P('M0 20V40M0 80V110M0 30H-40V55M-40 67V100H0', { w: 1.5 }), dot(0, 30), dot(0, 100), ...ball(-40, 60),
@@ -355,11 +355,11 @@ add('hy-cb', "Valve d'équilibrage", 'V', [
   ...sim({ kind: 'oil', paths: [{ a: 0, b: 1, one: true }, { a: 1, b: 0, one: true, pilot: 2 }], set: { is: 'limit', a: 1, b: 0 } }),
 });
 add('hy-red', 'Réducteur de pression', 'V', [P('M0 0V20M0 60V80'), ...press(true), ...drain, D('M0 20L-10 10H-34V40H-20')], [port(0, 80, 'P', 'S'), port(0, 0, 'A', 'N')], {
-  keys: 'hydraulique détendeur régulateur 2 voies', ...bar(50), ...sim({ kind: 'oil', set: { is: 'reduce', a: 0, b: 1 } }),
+  keys: 'hydraulique valve détendeur régulateur 2 voies', ...bar(50), ...sim({ kind: 'oil', set: { is: 'reduce', a: 0, b: 1 } }),
 });
 add('hy-red3', 'Réducteur de pression 3 voies', 'V', [
   P('M0 0V20M0 60V80M20 60V80'), R(-10, 20, 40, 40, paper), ...run(0, 60, 0, 20, true), P('M20 60V52M15 52H25', { w: 1.5 }), coil(30, 31, 1, 18), ...adj(36, 56, 50, 20), D('M0 20L-10 10H-26V40H-10'),
-], [port(0, 80, 'P', 'S'), port(0, 0, 'A', 'N'), port(20, 80, 'T', 'S')], { keys: 'hydraulique détendeur régulateur', ...bar(50), ...sim({ kind: 'oil', set: { is: 'reduce', a: 0, b: 1, spill: 2 } }) });
+], [port(0, 80, 'P', 'S'), port(0, 0, 'A', 'N'), port(20, 80, 'T', 'S')], { keys: 'hydraulique valve détendeur régulateur', ...bar(50), ...sim({ kind: 'oil', set: { is: 'reduce', a: 0, b: 1, spill: 2 } }) });
 
 /* ───────────────────────── Vérins ───────────────────────── */
 /** Corps de vérin 9 M × 4 M, orifices en dessous, à 0,5 M des fonds ; la tige parcourt 5 M. */
@@ -382,7 +382,7 @@ const DE = { cyl: { a: 0, b: 1 } }, sensed = { cyl: { a: 0, b: 1, ends: [0, 1] a
 jack('fl-cyl2', 'Vérin double effet', [barrel, PORTS, piston(), rod()], DE, [A, B], both);
 jack('fl-cyl2s', 'Vérin double effet, détecteurs magnétiques', [barrel, PORTS, piston(), rod(), magnet(), ...reed(15), ...reed(65)], sensed, [A, B], `${both} ils capteur aimant fin de course`, { ...top(-24), marks: ends(15, 65, -13, 'B') });
 jack('fl-cyl2c', 'Vérin double effet, fins de course', [barrel, PORTS, piston(), rod(), ...cam(115)], sensed, [A, B], `${both} came galet capteur position mécanique`, { marks: ends(115, 165, -12, 'S') });
-jack('fl-cyl2a', 'Vérin double effet amorti réglable', [barrel, PORTS, { ...R(1, 10, 28, 20, { w: 1.5 }), mv: STROKE }, piston(), rod(), ...ride(adj(6, 47, 24, -9), STROKE)], DE, [A, B], `${both} amortissement fin de course`, { ...top(-10) });
+jack('fl-cyl2a', 'Vérin double effet amorti réglable', [barrel, PORTS, { ...R(1, 10, 28, 20, { w: 1.5 }), mv: STROKE }, piston(), rod(), ...ride(adj(6, 47, 24, -9), STROKE)], DE, [A, B], `${both} amortissement amortisseur fin de course`, { ...top(-10) });
 jack('fl-cyl2d', 'Vérin double effet à double tige', [barrel, PORTS, piston(), rod(), { ...R(-55, 15, 60, 10, paper), mv: STROKE }], { cyl: { a: 0, b: 1, even: true } }, [A, B], `${both} tige traversante`);
 jack('fl-cyl1', 'Vérin simple effet, rappel par ressort', [barrel, LEFT, vent(80), back, piston(), rod()], { cyl: { a: 0, spring: 'back' } }, [A], both, { ...top() });
 jack('fl-cyl1s', 'Vérin simple effet, détecteurs magnétiques', [barrel, LEFT, vent(80), back, piston(), rod(), magnet(), ...reed(15), ...reed(65)], { cyl: { a: 0, spring: 'back', ends: [0, 1] } }, [A], `${both} ils capteur aimant fin de course ressort`, { ...top(-24), marks: ends(15, 65, -13, 'B') });

@@ -14,11 +14,10 @@ import { BlockThumb, FolioContent, SheetFrame } from '../render/FolioSvg';
 import { dropGhost, swatch, type CanvasApi } from '../editor/Canvas';
 import { addFolio, duplicateFolio, focusOn, moveFolio, patchFolio, patchProject, placeBlock, placeSymbol, removeCustom, removeFolio, setFolio, toast, useApp } from '../store/app';
 import { Field, Segmented, Switch } from './bits';
+import { entry, search, symbolEntry } from './search';
 import { bomCsv, saveFile, slug } from '../export/files';
 
-/** Texte de recherche, tolérant aux accents, aux traits d'union et aux « h » mal placés (magnéto-thermique). */
-export const plain = (s: string) => s.normalize('NFD').toLowerCase().replace(/[\u0300-\u036f'’h-]/g, '').replace(/\//g, ' ');
-const index = new Map(LIBRARY.map((d) => [d.id, plain(`${d.name} ${d.prefix} ${d.keys ?? ''} ${d.sub ?? ''}`)]));
+const index = LIBRARY.map(symbolEntry);
 
 /** `page` : contenu affiché. Un nouveau contenu commence en haut ; le premier (null) se retrouve où on l'avait laissé. */
 export function PanelShell({ title, children, back, action, page = null }: { title: string; children: ReactNode; back?: () => void; action?: ReactNode; page?: string | null }) {
@@ -45,9 +44,9 @@ const RECENT = 'schemelec-recents';
 const readRecent = (): string[] => { try { return JSON.parse(localStorage.getItem(RECENT) ?? '[]') as string[]; } catch { return []; } };
 const pushRecent = (id: string) => { try { localStorage.setItem(RECENT, JSON.stringify([id, ...readRecent().filter((x) => x !== id)].slice(0, 6))); } catch { /* facultatif */ } };
 
-type TileProps = { api: RefObject<CanvasApi | null>; extra?: ReactNode; /** hauteur du dessin d'un bloc présenté en grand */ big?: number; /** dessin en largeur */ wide?: boolean } & ({ def: SymbolDef; block?: undefined } | { block: Block; def?: undefined });
+type TileProps = { api: RefObject<CanvasApi | null>; extra?: ReactNode; /** précision sous le nom */ note?: string; /** hauteur du dessin d'un bloc présenté en grand */ big?: number; /** dessin en largeur */ wide?: boolean } & ({ def: SymbolDef; block?: undefined } | { block: Block; def?: undefined });
 /** Vignette d'un symbole ou d'un bloc : toucher pour ajouter, glisser vers le folio pour placer. */
-export const Tile = memo(function Tile({ def, block, api, extra, big, wide }: TileProps) {
+export const Tile = memo(function Tile({ def, block, api, extra, note, big, wide }: TileProps) {
   const { name } = def ?? block, id = def ? def.id : `blk:${block.id}`;
   const pic = (n: number) => (def ? <SymbolThumb def={def} size={n} /> : <BlockThumb id={block.id} w={n} />);
   const st = useRef<{ x: number; y: number; drag: boolean } | null>(null);
@@ -83,7 +82,7 @@ export const Tile = memo(function Tile({ def, block, api, extra, big, wide }: Ti
       <button className={big ? 'tile large' : 'tile'} data-sym={id} title={name} onPointerDown={down} onPointerMove={move} onPointerUp={(e) => { if (st.current?.drag) move(e); end(true); }} onPointerCancel={() => end(false)}
         onClick={() => { if (moved.current) { moved.current = false; return; } if (def) placeSymbol(def, null); else placeBlock(block.id); pushRecent(id); if (matchMedia('(max-width: 640px)').matches) useApp.setState({ panel: null }); }}>
         {block && big ? <BlockThumb id={block.id} w="100%" h={big} /> : def && wide ? <SymbolThumb def={def} size={136} h={60} /> : pic(64)}
-        <span>{big ? <b>{name}</b> : name}{big && <small>{block?.hint}</small>}</span>
+        <span>{big ? <b>{name}</b> : name}{(note || big) && <small>{note ?? block?.hint}</small>}</span>
       </button>
       {extra}
       {float && <div className="float" style={{ left: float.x, top: float.y }}>{pic(def ? 84 : 150)}</div>}
@@ -96,7 +95,7 @@ const Blocks = ({ list, api }: { list: Block[]; api: RefObject<CanvasApi | null>
   const mine = list.filter((b) => b.cat === c.id);
   return mine.length > 0 && <div key={c.id} className={`blocks ${c.id}`}>{mine.map((b) => <Tile key={b.id} block={b} api={api} big={c.id === 'ens' ? 150 : 170} />)}</div>;
 });
-const blockIndex = new Map(BLOCKS.map((b) => [b.id, plain(`${b.name} ${b.hint} ${b.keys}`)]));
+const blockIndex = BLOCKS.map((b) => entry(b, b.name, b.hint, b.keys));
 
 /** Nom court d'une rubrique : « Capteurs : ambiance » devient « Ambiance ». */
 const chipName = (s: string) => { const t = s.split(' : ')[1]; return t ? t[0].toUpperCase() + t.slice(1) : s; };
@@ -106,14 +105,11 @@ export function SymbolsPanel({ api }: { api: RefObject<CanvasApi | null> }) {
   const [cat, setCat] = useState<string | null>(null);
   const chain = useApp((s) => s.chain), library = useApp((s) => s.library);
   const [recent] = useState(readRecent);
-  const words = plain(q).split(/\s+/).filter(Boolean);
-  const blocks = words.length ? BLOCKS.filter((b) => words.every((w) => blockIndex.get(b.id)!.includes(w))) : [];
-  const found = useMemo(() => {
-    if (!words.length) return null;
-    const all = [...LIBRARY.map((d) => ({ d, t: index.get(d.id)! })), ...library.map((d) => ({ d, t: plain(`${d.name} ${d.prefix} ${d.keys ?? ''}`) }))];
-    const score = ({ d }: { d: SymbolDef }) => (plain(d.name).startsWith(words[0]) ? 0 : plain(d.name).includes(words[0]) ? 1 : 2);
-    return all.filter((x) => words.every((w) => x.t.includes(w))).sort((a, b) => score(a) - score(b)).map((x) => x.d);
-  }, [q, library]); // eslint-disable-line
+  const blocks = useMemo(() => search(q, blockIndex) ?? [], [q]);
+  const found = useMemo(() => search(q, [...index, ...library.map(symbolEntry)]), [q, library]);
+  // Deux symboles de même nom se distinguent par leur catégorie.
+  const names = useMemo(() => { const n = new Map<string, number>(); found?.forEach((d) => n.set(d.name, (n.get(d.name) ?? 0) + 1)); return n; }, [found]);
+  const twin = (d: SymbolDef) => (names.get(d.name)! > 1 ? CATEGORIES.find((x) => x.id === d.cat)?.name : undefined);
   const c = CATEGORIES.find((x) => x.id === cat), bc = BLOCK_CATS.find((x) => x.id === cat), title = (c ?? bc)?.name;
   const sections = useMemo(() => (cat ? sectionsOf(cat) : []), [cat]);
   const mineIn = c ? library.filter((d) => d.cat === c.id) : [];
@@ -129,7 +125,7 @@ export function SymbolsPanel({ api }: { api: RefObject<CanvasApi | null> }) {
         {q && <button onClick={() => setQ('')} aria-label="Effacer"><X size={16} /></button>}
       </div>
       {found ? (
-        found.length || blocks.length ? <><Blocks list={blocks} api={api} />{found.length > 0 && <div className="tiles">{found.map((d) => <Tile key={d.id} def={d} api={api} />)}</div>}</> : <p className="empty">Aucun symbole pour « {q} ». Vous pouvez le dessiner dans « Mes symboles ».</p>
+        found.length || blocks.length ? <><Blocks list={blocks} api={api} />{found.length > 0 && <div className="tiles">{found.map((d) => <Tile key={d.id} def={d} api={api} note={twin(d)} />)}</div>}</> : <p className="empty">Aucun symbole pour « {q} ». Vous pouvez le dessiner dans « Mes symboles ».</p>
       ) : bc ? (
         <>
           <p className="note">{bc.note}</p>

@@ -7,7 +7,7 @@ import { CATEGORIES, LIBRARY } from '../symbols/library';
 import { SymbolShape, SymbolThumb } from '../render/SymbolG';
 import { placeSymbol, saveCustom, toast, useApp } from '../store/app';
 import { Field, Segmented, Switch } from './bits';
-import { plain } from './panels';
+import { search, symbolEntry } from './search';
 
 type T = 'select' | 'line' | 'rect' | 'circle' | 'arc' | 'text' | 'term';
 const TOOLS: { id: T; name: string; icon: typeof Slash }[] = [
@@ -15,6 +15,7 @@ const TOOLS: { id: T; name: string; icon: typeof Slash }[] = [
   { id: 'circle', name: 'Cercle', icon: Circle }, { id: 'arc', name: 'Arc', icon: Spline }, { id: 'text', name: 'Texte', icon: Type }, { id: 'term', name: 'Borne', icon: CircleDot },
 ];
 const sn = (v: number, s: number) => Math.round(v / s) * s;
+const index = LIBRARY.map(symbolEntry);
 
 export function Creator({ edit, onClose }: { edit: SymbolDef | null; onClose: () => void }) {
   const [shapes, setShapes] = useState<Shape[]>(() => (edit ? shapesFrom(edit) : []));
@@ -160,7 +161,7 @@ export function Creator({ edit, onClose }: { edit: SymbolDef | null; onClose: ()
     if (place && useApp.getState().project) placeSymbol(d, null);
     toast(edit ? 'Symbole mis à jour' : 'Symbole ajouté à « Mes symboles »');
   };
-  const found = plain(q) ? LIBRARY.filter((d) => plain(`${d.name} ${d.keys ?? ''}`).includes(plain(q))) : LIBRARY;
+  const found = useMemo(() => search(q, index) ?? LIBRARY, [q]);
   const vis = [...shapes, ...(draft ? [draft] : [])];
 
   return (

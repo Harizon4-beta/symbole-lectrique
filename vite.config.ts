@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
@@ -36,8 +37,11 @@ const escaped = (): Plugin => ({
 // Modules facultatifs de jsPDF (rendu HTML), inutiles ici : le PDF est produit depuis du SVG.
 const unused = Object.fromEntries(['html2canvas', 'dompurify', 'canvg'].map((m) => [m, fileURLToPath(new URL('./src/export/empty.ts', import.meta.url))]));
 
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+
 export default defineConfig(({ mode }) => ({
   base: './',
+  define: { __VERSION__: JSON.stringify(version) },
   resolve: { alias: unused },
   plugins: mode === 'single' ? [react(), strip(), viteSingleFile(), escaped()] : [react(), offline()],
   publicDir: mode === 'single' ? false : 'public',

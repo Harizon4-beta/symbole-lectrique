@@ -79,6 +79,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
       <dl className="help">{rows.map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
       <h3>Avec un clavier</h3>
       <dl className="keys">{keys.map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
+      <p className="note" data-testid="version">Schémélec, version {__VERSION__}</p>
     </Modal>
   );
 }

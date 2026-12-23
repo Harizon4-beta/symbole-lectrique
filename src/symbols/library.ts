@@ -10,7 +10,7 @@ import { FLUID } from './fluid';
 export interface Category { id: string; name: string; hint: string; color: string; icon: string }
 
 export const CATEGORIES: Category[] = [
-  { id: 'alim', name: 'Alimentation', hint: 'Réseau, 24 V, bornes', color: '#d95f00', icon: 't-mono' },
+  { id: 'alim', name: 'Alimentation', hint: 'Réseau, 24\u00a0V, bornes', color: '#d95f00', icon: 't-mono' },
   { id: 'prot', name: 'Protection', hint: 'Disjoncteurs, fusibles', color: '#e0202b', icon: 'q-mt3' },
   { id: 'pre', name: 'Préactionneurs', hint: 'Contacteurs, relais', color: '#7d2ae8', icon: 'km-3p' },
   { id: 'cmd', name: 'Commande', hint: 'Boutons, commutateurs', color: '#0a8f5b', icon: 'bp-no' },
@@ -20,7 +20,7 @@ export const CATEGORIES: Category[] = [
   { id: 'tert', name: 'Tertiaire', hint: 'Éclairage, prises', color: '#d6336c', icon: 't-vv' },
   { id: 'elec', name: 'Automate et mesure', hint: 'API, appareils de mesure', color: '#5b6472', icon: 'p-volt' },
   { id: 'electro', name: 'Électronique', hint: 'Arduino, ESP32, modules', color: '#00695c', icon: 'mcu-uno' },
-  { id: 'fluid', name: 'Hydraulique / Pneumatique', hint: 'Vérins, distributeurs, pompes', color: '#0d47a1', icon: 'fl-cyl2' },
+  { id: 'fluid', name: 'Hydraulique / Pneumatique', hint: 'Vérins, pompes, vannes', color: '#0d47a1', icon: 'fl-cyl2' },
   { id: 'plan', name: 'Implantation', hint: 'Plan architectural', color: '#00897b', icon: 'a-pc' },
 ];
 
@@ -383,7 +383,7 @@ add('m-dc', 'Moteur à courant continu', 'M', [P('M0 0V10M0 70V80'), R(-7, 10, 1
   keys: 'moteur continu cc dc', sim: { loads: [{ a: 0, b: 1, z: 10 }], role: 'motordc' },
 });
 add('m-pump', 'Pompe triphasée', 'M', [P(mTop), C(40, 62, 28), P('M22 84L40 34L58 84'), T(40, 80, '3~', 11), P('M68 62H120V0')], [top(0, 'U'), top(40, 'V'), top(80, 'W'), top(120, 'PE')], {
-  keys: 'pompe hydraulique relevage moteur', sim: { loads: [{ a: 0, b: -1, z: 20 }, { a: 1, b: -1, z: 20 }, { a: 2, b: -1, z: 20 }], role: 'motor3' },
+  keys: 'pompe relevage circulateur moteur', sim: { loads: [{ a: 0, b: -1, z: 20 }, { a: 1, b: -1, z: 20 }, { a: 2, b: -1, z: 20 }], role: 'motor3' },
 });
 group('act', 'Électrovannes et électroaimants');
 const load2 = (id: string, name: string, prefix: string, prims: Prim[], role: 'load' | 'sound', keys: string, z = 400, t: [string, string] = ['A1', 'A2']) =>
@@ -506,7 +506,7 @@ const comp = (id: string, name: string, prefix: string, prims: Prim[], keys: str
   add(id, name, prefix, prims, [top(0, t[0]), bot(0, t[1])], { keys, sim });
 comp('r-1', 'Résistance', 'R', [P('M0 0V16M0 44V60'), R(-6, 16, 12, 28)], 'résistance ohm', { loads: [{ a: 0, b: 1, z: 500 }], role: 'passive', ohm: true });
 add('r-pot3', 'Potentiomètre', 'RP', [P('M0 0V16M0 44V60M30 30H12'), R(-6, 16, 12, 28), P('M7 30l8-4v8z', { fill: 'ink', w: 0.5 })], [top(0, '1'), bot(0, '3'), term(30, 30, '2', 'E')], {
-  keys: 'réglage consigne vitesse variateur curseur bouton rotatif', sim: { contacts: analog(2, 0, 1), by: 'level', ohm: true },
+  keys: 'réglage consigne vitesse variateur curseur bouton rotatif linéaire glissière 10 k', sim: { contacts: analog(2, 0, 1), by: 'level', ohm: true },
 });
 comp('r-pot', 'Résistance réglable', 'R', [P('M0 0V16M0 44V60'), R(-6, 16, 12, 28), P('M-22 44L20 18M20 18l-7 1M20 18l-3 6', { w: 1.2 })], 'rhéostat réglage variable potentiomètre', { contacts: [1, 125, 250, 375, 500].map((z, pos) => ({ a: 0, b: 1, z, pos })), by: 'level', ohm: true });
 comp('c-1', 'Condensateur', 'C', [P('M0 0V27M0 33V60M-12 27H12M-12 33H12')], 'capacité condensateur compensation');

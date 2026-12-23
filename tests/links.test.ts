@@ -189,6 +189,14 @@ describe('contrôle et nomenclature', () => {
   });
 });
 
+describe('contrôle des bobines', () => {
+  it('une bobine de distributeur seule est signalée, pas une électrovanne indépendante', () => {
+    const b = new Builder('Essai').folio('Un');
+    b.s('pn-52-ev', 400, 200, 'V1', { params: { marks: ['YV1'] } }); b.s('y-dist', 700, 200, 'YV1'); b.s('y-dist', 800, 200, 'YV2'); b.s('y-ev', 900, 200, 'YV3');
+    expect(check(b.p).filter((i) => /bobine/.test(i.msg)).map((i) => i.msg)).toEqual(['YV2 : aucun distributeur ne porte cette bobine.']);
+  });
+});
+
 describe('conduites', () => {
   const setup = () => {
     const b = new Builder('Essai').folio('Un');

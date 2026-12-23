@@ -80,6 +80,10 @@ const G = {
   sine: [C(0, 0, 13), P('M-8 0a4 4 0 0 1 8 0a4 4 0 0 0 8 0')],
   flow: [C(0, 0, 12), P('M0 0V-9M0 0L7.8 4.5M0 0L-7.8 4.5', { w: 2.2 }), C(0, 0, 2.4, ink)],
   couple: [P('M-13 -8L0 0L-13 8'), C(2, 0, 2.4, ink), P('M4.5 0H13', w1)],
+  fork: [P('M-13 12V-12H-5V4H5V-12H13V12Z'), D('M-5 -6H5')],
+  disc: [C(0, 0, 13), C(0, 0, 3, ink), P('M0 -13V-8M0 13V8M-13 0H-8M13 0H8M-9.2 -9.2L-5.7 -5.7M9.2 9.2L5.7 5.7M9.2 -9.2L5.7 -5.7M-9.2 9.2L-5.7 5.7')],
+  rgb: [C(0, -5, 7), C(-5.5, 4.5, 7), C(5.5, 4.5, 7)],
+  pin: [P('M0 14C-7 5-9 1-9 -4a9 9 0 0 1 18 0C9 1 7 5 0 14Z'), C(0, -4, 3.2, w1)],
   shake: [R(-6, -9, 12, 18, { rx: 2 }), P('M-10 -6v12M-14 -3v6M10 -6v12M14 -3v6', w1)],
   tilt: [P('M-11 7L7 -11L11 -7L-7 11Z'), C(-4, 4, 2.6, ink)],
   heart: [P('M0 11C-14 1-12-10-5-10C-2-10 0-7 0-5C0-7 2-10 5-10C12-10 14 1 0 11Z'), P('M-12 0H-4l2 -5l3 9l2 -4H12', w1)],
@@ -196,7 +200,7 @@ mod('el-enc', 'Encodeur rotatif (KY-040)', 'S', 'Encodeur', { w: 'CLK DT SW? VCC
 mod('el-joy', 'Joystick analogique (KY-023)', 'S', 'Joystick', { w: 'GND +5V VRX VRY SW?', glyph: G.stick }, (p) => ({
   feed: { p: p('+5V'), m: p('GND'), min: 3, max: 5.5 }, by: 'level', steps: ['Centre', 'Gauche', 'Droite', 'Haut', 'Bas', 'Appui'], start: 0,
   contacts: [...analog(p('VRX'), p('+5V'), p('GND'), [0.5, 0, 1, 0.5, 0.5, 0.5]), ...analog(p('VRY'), p('+5V'), p('GND'), [0.5, 0.5, 0.5, 0, 1, 0.5]), cNO(p('SW'), p('GND'), { pos: 5 })],
-}), { keys: 'manette joystick deux axes potentiomètre ky-023' });
+}), { keys: 'manette joystick deux 2 axes potentiomètre ky-023' });
 mod('el-pad', 'Clavier matriciel 4 × 4', 'S', 'Clavier 4 × 4', { w: 'R1 R2 R3 R4 C1 C2 C3 C4', glyph: G.keys }, (p) => ({
   by: 'level', steps: ['Relâché', 'Touche 1', 'Touche 5', 'Touche 9', 'Touche D'], start: 0, contacts: [1, 2, 3, 4].map((i) => cNO(p(`R${i}`), p(`C${i}`), { pos: i })),
 }), { keys: 'clavier matrice keypad code digicode' });
@@ -228,6 +232,12 @@ detect('sn-pir', 'Détecteur de mouvement PIR (HC-SR501)', 'PIR', 'VCC OUT GND',
 detect('sn-ir', "Détecteur d'obstacle infrarouge (FC-51)", 'Obstacle IR', 'VCC GND OUT', 'VCC', 'OUT', false, 3, 5.5, G.bounce, 'obstacle proximité infrarouge fc-51');
 gauge('sn-line', 'Suiveur de ligne (TCRT5000)', 'Suivi ligne', 'VCC GND DO AO', 'AO', G.bounce, 'ligne réflexion infrarouge tcrt5000 robot', { do: 'DO', min: 3 });
 detect('sn-hall', 'Capteur magnétique à effet Hall (A3144)', 'Effet Hall', 'VCC GND OUT', 'VCC', 'OUT', false, 4.5, 24, G.hall, 'aimant magnétique hall a3144 vitesse ky-003');
+detect('sn-fork', 'Fourche optique (LM393)', 'Fourche', 'VCC GND DO AO?', 'VCC', 'DO', true, 3.3, 5.5, G.fork, 'fourche optique vitesse roue codeuse fente passage barrière tachymètre lm393');
+// Quatre états par cran : la voie B suit la voie A d'un quart de période.
+mod('sn-coder', 'Codeur incrémental (A, B, Z)', 'B', 'Codeur', { w: 'V+ 0V A B Z?', glyph: G.disc }, (p) => ({
+  ...fed(p('V+'), p('0V'), 4.5, 30, 500), by: 'level', steps: ['A 0, B 0', 'A 1, B 0', 'A 1, B 1', 'A 0, B 1'], start: 0,
+  contacts: [0, 1, 2, 3].flatMap((pos): SimContact[] => [{ a: p('A'), b: p(pos === 1 || pos === 2 ? 'V+' : '0V'), z: 100, pos }, { a: p('B'), b: p(pos > 1 ? 'V+' : '0V'), z: 100, pos }]),
+}), { keys: 'capteur codeur encodeur incrémental rotatif angle position vitesse impulsions arbre top zéro 5 v 24 v lpd3806' });
 
 group("Capteurs : ambiance");
 bus('sn-dht', 'Température et humidité (DHT22, DHT11)', 'B', 'DHT22', { w: 'VCC DATA NC? GND', glyph: G.tempHum }, 'VCC', 3.3, 5.5, 'capteur température humidité hygrométrie dht11 dht22 am2302', { z: 3000 });
@@ -267,6 +277,8 @@ mod('sn-flow', "Débitmètre d'eau (YF-S201)", 'B', 'Débit', { w: 'VCC GND OUT'
 detect('sn-vib', 'Détecteur de vibration (SW-420)', 'Vibration', 'VCC GND DO', 'VCC', 'DO', true, 3.3, 5.5, G.shake, 'vibration choc sw-420');
 detect('sn-tilt', "Détecteur d'inclinaison", 'Inclinaison', 'GND VCC OUT', 'VCC', 'OUT', true, 3, 5.5, G.tilt, 'inclinaison bille basculement');
 gauge('sn-heart', 'Pouls (fréquence cardiaque)', 'Pouls', 'GND VCC OUT', 'OUT', G.heart, 'pouls coeur cardiaque santé', { min: 3 });
+bus('sn-color', 'Capteur de couleur (TCS34725)', 'B', 'TCS34725', { w: 'VIN GND 3V3? SCL SDA INT? LED?', glyph: G.rgb }, 'VIN', 3.3, 5.5, 'capteur couleur lumière rvb rgb tri i2c tcs34725', { z: 5000, pull: ['SCL', 'SDA'] });
+bus('sn-gps', 'Récepteur GPS (NEO-6M)', 'B', 'GPS', { w: 'VCC RX TX GND PPS?', glyph: G.pin }, 'VCC', 3, 5.5, 'capteur position localisation satellite vitesse heure série neo-6m neo-7m neo-8m', { z: 100 });
 bus('sn-rtc', 'Horloge temps réel (DS3231, DS1307)', 'B', 'Horloge RTC', { w: 'GND VCC SDA SCL SQW?', glyph: G.clock }, 'VCC', 3.3, 5.5, 'horloge heure date rtc i2c ds3231 ds1307', { pull: ['SDA', 'SCL'] });
 bus('sn-ads', 'Convertisseur analogique (ADS1115)', 'B', 'ADS1115', { w: 'VDD GND SCL SDA ADDR? ALRT?', e: 'A0? A1? A2? A3?', glyph: [P('M-11 -9H2L11 0L2 9H-11Z'), T(-3, 3.5, 'A/N', 9)], room: 32 }, 'VDD', 2, 5.5, 'convertisseur analogique numérique 16 bits i2c ads1115', { z: 5000, pull: ['SCL', 'SDA'] });
 
@@ -288,7 +300,7 @@ const relays = (n: number) => {
     contacts: idx.flatMap((i) => [cNO(p(k(i, 'NO')), p(k(i, 'COM')), { when: [i + 1], ch: i }), cNC(p(k(i, 'NC')), p(k(i, 'COM')), { when: [i + 1] })]),
   }), { keys: `relais module ${n} voie${many ? 's' : ''} 5 v optocoupleur jqc3f srd interface puissance`, params: ['trig'], defaults: { trig: 'L' } });
 };
-relays(1); relays(2); relays(4);
+relays(1); relays(2); relays(4); relays(8);
 mod('el-ssr', 'Module relais statique (G3MB-202P)', 'K', 'Relais statique', { w: 'DC+ DC− CH1', e: 'L - T', glyph: [P('M-9 -9L9 0V-9L-9 0ZM-9 9L0 0L9 9Z', w1), P('M0 -14V-5M0 5V14')], room: 30 }, (p) => ({
   feed: { p: p('DC+'), m: p('DC−'), min: 4.5, max: 5.5 }, gates: [{ a: p('CH1'), b: p('DC−'), on: 2, low: [p('DC+'), p('CH1')] }],
   loads: [{ a: p('DC+'), b: p('DC−'), z: 1000 }, { a: p('DC+'), b: p('CH1'), z: 2000, trig: 'L' }, { a: p('CH1'), b: p('DC−'), z: 2000, trig: 'H' }], contacts: [cNO(p('L'), p('T'), { when: [1], ch: 0 })],
@@ -461,8 +473,8 @@ const reg = (id: string, name: string, title: string, f: Face, i: [string, strin
     sec: { prim: [p(i[0]), p(i[1])], p: p(o[0]), m: p(o[1]), v, dc: true, ...(x.drop === undefined ? {} : { drop: x.drop }), ...(x.min ? { min: x.min } : {}) },
     loads: [{ a: p(i[0]), b: p(i[1]), z: 1000 }], ...(i[1] === o[1] ? {} : { contacts: tie(p(i[1]), p(o[1])) }), limits: [{ t: p(i[0]), m: p(i[1]), max: x.max }],
   }), { keys: `alimentation convertisseur ${keys}`, params: ['usec'], defaults: { usec: v } });
-reg('g-buck', 'Convertisseur abaisseur (LM2596)', 'LM2596', { w: 'IN+ - IN−', e: 'OUT+ - OUT−', glyph: G.down, room: 38 }, ['IN+', 'IN−'], ['OUT+', 'OUT−'], 5, { drop: 1.5, max: 40 }, 'abaisseur buck step-down régulateur lm2596 mp1584');
-reg('g-boost', 'Convertisseur élévateur (MT3608)', 'MT3608', { w: 'VIN+ - VIN−', e: 'VOUT+ - VOUT−', glyph: G.up, room: 38 }, ['VIN+', 'VIN−'], ['VOUT+', 'VOUT−'], 12, { min: 2, max: 24 }, 'élévateur boost step-up mt3608');
+reg('g-buck', 'Convertisseur abaisseur (LM2596)', 'LM2596', { w: 'IN+ - IN−', e: 'OUT+ - OUT−', glyph: G.down, room: 38 }, ['IN+', 'IN−'], ['OUT+', 'OUT−'], 5, { drop: 1.5, max: 40 }, 'abaisseur buck step-down step down régulateur lm2596 mp1584');
+reg('g-boost', 'Convertisseur élévateur (MT3608)', 'MT3608', { w: 'VIN+ - VIN−', e: 'VOUT+ - VOUT−', glyph: G.up, room: 38 }, ['VIN+', 'VIN−'], ['VOUT+', 'VOUT−'], 12, { min: 2, max: 24 }, 'élévateur boost step-up step up mt3608');
 reg('g-78', 'Régulateur 5 V (LM7805)', '7805', { w: 'IN - GND', e: 'OUT', glyph: [T(0, 4, '5 V', 11, { bold: true })], room: 28 }, ['IN', 'GND'], ['OUT', 'GND'], 5, { drop: 2, max: 35 }, 'régulateur linéaire 7805 7812 l7805 to-220');
 reg('g-1117', 'Régulateur 3,3 V (AMS1117)', 'AMS1117', { w: 'IN - GND', e: 'OUT', glyph: [T(0, 4, '3,3 V', 11, { bold: true })], room: 34 }, ['IN', 'GND'], ['OUT', 'GND'], 3.3, { drop: 1.1, max: 15 }, 'régulateur linéaire 3.3v ams1117 lm1117');
 mod('g-hlk', 'Module 230 V~ / 5 V DC (HLK-PM01)', 'G', 'HLK-PM01', { w: 'L - N', e: '+Vo - −Vo', glyph: [T(-9, 0, '~', 16), T(9, 11, '=', 16), P('M-12 12L12 -12', w1)], room: 34 }, (p) => ({

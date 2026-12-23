@@ -191,10 +191,29 @@ describe('capteurs', () => {
       expect(b.f.warnings, def).toEqual([]);
     }
   });
+  it('codeur incrémental : la voie B suit la voie A, dans l’ordre d’un tour', () => {
+    const b = bench({ A1: ['mcu-uno', { D2: 'a', D3: 'b', '5V': 'v', GND: 'm' }], B1: ['sn-coder', { 'V+': 'v', '0V': 'm', A: 'a', B: 'b' }] });
+    const at = () => `${b.pin('A1', 'D2')}${b.pin('A1', 'D3')}`, turn = [at()];
+    for (let i = 0; i < 4; i++) { b.tap('B1'); turn.push(at()); }
+    expect(turn).toEqual(['00', '10', '11', '01', '00']);
+    expect(b.f.warnings).toEqual([]);
+    // Alimenté en 24 V, il se branche sur un automate, pas sur une carte.
+    expect(bench({ B1: ['sn-coder', { 'V+': '+24V', '0V': '0V' }] }).f.warnings).toEqual([]);
+    const bad = bench({ A1: ['mcu-uno', { D2: 'a', '5V': '+5V', GND: 'GND' }], B1: ['sn-coder', { 'V+': '+24V', '0V': 'GND', A: 'a' }] });
+    b.tap('B1'); bad.tap('B1');
+    expect(bad.f.warnings.join()).toMatch(/D2.*24 V|24 V.*D2/);
+  });
+  it('fourche optique : la sortie bascule quand un objet coupe le faisceau', () => {
+    const b = read('sn-fork', 'VCC', 'DO');
+    const rest = b.pin('A1', 'D2'); b.tap('B1');
+    expect([rest, b.pin('A1', 'D2')]).toEqual(['0', '1']);
+    expect(b.f.warnings).toEqual([]);
+  });
   it('modules à bus : bonne tension acceptée, mauvaise signalée', () => {
     const cases: [string, string, string, string | null][] = [
       ['sn-sr04', 'VCC', '+5V', null], ['sn-sr04', 'VCC', '+3V3', 'ne reçoit que 3,3 V : il lui faut 4,5 V'], ['co-nrf', 'VCC', '+3V3', null], ['co-nrf', 'VCC', '+5V', 'est alimenté en 5 V : 3,6 V au maximum'],
       ['co-rfid', '3V3', '+5V', 'est alimenté en 5 V : 3,6 V au maximum'], ['sn-dht', 'VCC', '+3V3', null], ['ds-oled', 'VCC', '+3V3', null], ['ds-lcd', 'VCC', '+12V', 'est alimenté en 12 V : 5,5 V au maximum'], ['co-mp3', 'VCC', '+5V', null],
+      ['sn-color', 'VIN', '+3V3', null], ['sn-color', 'VIN', '+5V', null], ['sn-gps', 'VCC', '+5V', null], ['sn-gps', 'VCC', '+12V', 'est alimenté en 12 V : 5,5 V au maximum'], ['sn-fork', 'VCC', '+12V', 'est alimenté en 12 V : 5,5 V au maximum'],
     ];
     for (const [def, v, net, msg] of cases) {
       const w = bench({ U1: [def, { [v]: net, GND: 'GND' }] }).f.warnings;
@@ -220,6 +239,17 @@ describe('capteurs', () => {
 });
 
 describe('préactionneurs', () => {
+  it('module 8 relais : chaque entrée ne commande que son relais', () => {
+    const inputs = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`IN${i + 1}`, `i${i + 1}`])), pins = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`D${i + 2}`, `i${i + 1}`]));
+    const b = bench({ A1: ['mcu-uno', { ...pins, '5V': 'v', GND: 'm' }], K1: ['el-rel8', { VCC: 'v', GND: 'm', ...inputs, COM8: 'L1', NO8: 'a', NC1: 'b', COM1: 'L1' }], E1: ['h-lamp', { 0: 'a', 1: 'N' }], E2: ['h-lamp', { 0: 'b', 1: 'N' }] });
+    expect([b.on('K1'), b.lit('E1'), b.lit('E2')]).toEqual([0, false, true]);
+    for (let i = 0; i < 8; i++) {
+      b.tap('A1', `D${i + 2}`); b.tap('A1', `D${i + 2}`);
+      expect(b.on('K1'), `IN${i + 1}`).toBe(2 ** (i + 1) - 1);
+    }
+    expect([b.lit('E1'), b.lit('E2')]).toEqual([true, false]);
+    expect(b.f.warnings).toEqual([]);
+  });
   it('module relais : niveau bas par défaut, haut si on le règle, et ne coupe que sa voie', () => {
     const rel = (trig?: 'L' | 'H') => bench({
       A1: ['mcu-uno', { D7: 'i1', D8: 'i2', '5V': 'v', GND: 'm' }], K1: ['el-rel2', { VCC: 'v', GND: 'm', IN1: 'i1', IN2: 'i2', COM1: 'L1', NO1: 'a', NC1: 'b' }, trig ? { params: { trig } } : {}],

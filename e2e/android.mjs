@@ -44,8 +44,14 @@ let cdp, view;
 async function attach() {
   const pid = (await until(() => sh(`pidof ${PKG} || true`), 'démarrage')).split(' ')[0];
   adb('forward', `tcp:${PORT}`, `localabstract:webview_devtools_remote_${pid}`);
-  const page = await until(async () => (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find((t) => t.type === 'page' && t.url.startsWith(HOME)), 'page');
-  const ws = new WebSocket(page.webSocketDebuggerUrl), wait = new Map();
+  // Après un plantage, la page morte figure encore un moment dans la liste : elle se ferme ou ne répond pas, on recommence.
+  cdp = await until(async () => {
+    const page = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find((t) => t.type === 'page' && t.url.startsWith(HOME));
+    return page && open(page.webSocketDebuggerUrl);
+  }, 'page');
+}
+async function open(url) {
+  const ws = new WebSocket(url), wait = new Map();
   await new Promise((ok, ko) => { ws.onopen = ok; ws.onerror = () => ko(new Error('outils de développement')); });
   let n = 0;
   ws.onmessage = (m) => {
@@ -54,9 +60,17 @@ async function attach() {
     if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
     if (d.method === 'Runtime.consoleAPICalled' && d.params.type === 'error') errors.push(d.params.args.map((a) => a.value ?? a.description).join(' '));
   };
-  const send = (method, params = {}) => new Promise((ok, ko) => { const id = ++n; wait.set(id, (d) => (d.error ? ko(new Error(`${method} : ${d.error.message}`)) : ok(d.result))); ws.send(JSON.stringify({ id, method, params })); });
-  await send('Runtime.enable');
-  cdp = { send, close: () => ws.close() };
+  // Une page qui disparaît doit faire échouer l'essai en cours, pas le laisser sans réponse.
+  ws.onclose = () => { wait.forEach((done) => done({ error: { message: 'la page s’est fermée' } })); wait.clear(); };
+  const send = (method, params = {}) => new Promise((ok, ko) => {
+    if (ws.readyState !== WebSocket.OPEN) { ko(new Error(`${method} : la page est fermée`)); return; }
+    const id = ++n; wait.set(id, (d) => (d.error ? ko(new Error(`${method} : ${d.error.message}`)) : ok(d.result))); ws.send(JSON.stringify({ id, method, params }));
+  });
+  let late;
+  try { await Promise.race([send('Runtime.enable'), new Promise((_, ko) => { late = setTimeout(() => ko(new Error('la page ne répond pas')), 5000); })]); }
+  catch (e) { ws.close(); throw e; }
+  finally { clearTimeout(late); }
+  return { send, close: () => ws.close() };
 }
 const js = async (fn, ...args) => {
   const r = await cdp.send('Runtime.evaluate', { expression: `(${fn})(...${JSON.stringify(args)})`, awaitPromise: true, returnByValue: true });
@@ -71,10 +85,17 @@ const box = (sel, has) => js((s, t) => {
   const e = [...document.querySelectorAll(s)].find((x) => !t || x.textContent.includes(t));
   if (!e) return null;
   e.scrollIntoView({ block: 'nearest' });
-  const r = e.getBoundingClientRect();
-  return r.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height } : null;
+  const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, h = document.elementFromPoint(x, y);
+  return r.width ? { x, y, w: r.width, h: r.height, seen: !!h && (e.contains(h) || h.contains(e)) } : null;
 }, sel, has);
-const find = (sel, has) => until(() => box(sel, has), has ? `${sel} « ${has} »` : sel);
+/** Attend qu'un élément soit immobile et que rien ne le recouvre : un doigt ne vise pas un bouton qui glisse encore. */
+const find = (sel, has) => until(async () => {
+  const a = await box(sel, has);
+  if (!a?.seen) return null;
+  await sleep(80);
+  const b = await box(sel, has);
+  return b?.seen && a.x === b.x && a.y === b.y ? b : null;
+}, has ? `${sel} « ${has} »` : sel);
 const tap = async (sel, has) => { sh(`input tap ${px(await find(sel, has))}`); await sleep(350); };
 const text = (sel) => js((s) => document.querySelector(s)?.textContent ?? '', sel);
 const folio = (x, y) => js((x, y) => {
@@ -99,7 +120,22 @@ const saved = async () => {
   });
 };
 const active = () => js(() => [...document.querySelectorAll('.act')].map((x) => x.textContent).sort());
-const pose = async (cat, id) => { if (await box('.p-head [aria-label=Retour]')) await tap('.p-head [aria-label=Retour]'); await tap(`[data-cat=${cat}]`); await tap(`[data-sym="${id}"]`); return text('.toast span'); };
+const pose = async (cat, id) => {
+  const back = '.p-head [aria-label=Retour]';
+  if (await box(back)) await tap(back);
+  await tap(`[data-cat=${cat}]`);
+  // Une tablette surchargée prend parfois un appui bref pour un appui long : on touche de nouveau, en le disant.
+  if (!await until(() => box(back), cat, 4000).catch(() => null)) { console.log(`   second appui sur la catégorie ${cat}`); await tap(`[data-cat=${cat}]`); }
+  await tap(`[data-sym="${id}"]`);
+  return text('.toast span');
+};
+/** Part du temps où le processeur de la tablette se repose, sur deux secondes. */
+const calm = async () => {
+  const read = () => sh('head -n 1 /proc/stat').split(/\s+/).slice(1, 9).map(Number), a = read();
+  await sleep(2000);
+  const d = read().map((v, i) => v - a[i]);
+  return (d[3] + d[4]) / d.reduce((s, v) => s + v, 0);
+};
 
 let failed = 0;
 async function scenario(name, fn) {
@@ -111,6 +147,11 @@ async function scenario(name, fn) {
   } catch (e) {
     failed++;
     console.log(`✗ ${name}\n   ${e.stack}`);
+    // De quoi comprendre sans les captures : écran, page, et ce que la tablette dit de l'application.
+    const tell = async (what, f) => { try { console.log(`   ${what} : ${await f()}`); } catch (x) { console.log(`   ${what} : ${x.message}`); } };
+    await tell('au premier plan', () => front());
+    await tell('page', () => js(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 500)));
+    await tell('journal', () => sh(`logcat -d -t 4000 | grep -iE '${PKG}|lowmemorykiller|render process|sandboxed_process' | grep -vE 'InputDispatcher|WindowManager: Relayout' | tail -n 25 || true`));
     await shot(`echec-${name.slice(0, 24).normalize('NFD').replace(/[^a-z0-9]+/gi, '-')}`).catch(() => undefined);
   }
 }
@@ -183,10 +224,12 @@ async function complet() {
     await shot('06-exports');
   });
   await scenario('ouvrir, partager, imprimer', async () => {
-    await tap('[data-export=png]'); await tap('.toast button', 'Ouvrir');
+    // Le message d'un export remplace celui du précédent : attendre le bon avant de toucher ses boutons.
+    const done = (ext) => until(async () => (await text('.toast span')).includes(`.${ext} `), `export ${ext}`);
+    await tap('[data-export=png]'); await done('png'); await tap('.toast button', 'Ouvrir');
     await until(() => !front().startsWith(PKG), 'image ouverte par une autre application'); await sleep(2500); await shot('07-ouvrir');
     sh(`am start -W -n ${PKG}/.MainActivity`); await until(() => front().startsWith(PKG), 'retour dans l’application');
-    await tap('[data-export=json]'); await tap('.toast button', 'Partager');
+    await tap('[data-export=json]'); await done('json'); await tap('.toast button', 'Partager');
     await until(() => /chooser|resolver/i.test(front()), 'feuille de partage'); await sleep(2500); await shot('08-partager');
     await key(4); await until(() => front().startsWith(PKG), 'retour dans l’application');
     await tap('[data-export=print]');
@@ -273,6 +316,9 @@ const api = +sh('getprop ro.build.version.sdk'), moderne = api >= 31;
 console.log(`Android ${sh('getprop ro.build.version.release')} (API ${api}), ${sh('wm size')}, ${sh('wm density')}`);
 sh('input keyevent 82'); sh('logcat -c');
 adb('install', '-r', trial);
+// Une tablette qui vient de démarrer travaille encore : attendre qu'elle se repose, deux minutes au plus.
+const t0 = Date.now(), quiet = await until(async () => (await calm()) > 0.6, 'repos', 120000).then(() => 'au repos', () => 'toujours occupée');
+console.log(`Tablette ${quiet} après ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 console.log(`Vue web : ${sh('for p in com.google.android.webview com.android.webview com.android.chrome; do dumpsys package $p | grep -m1 versionName; done; true').replace(/\s+/g, ' ')}`);
 assert.ok(!/android\.permission\.INTERNET/.test(sh(`dumpsys package ${PKG}`)), 'aucun accès au réseau');
 await (moderne ? complet() : ancien());
@@ -284,7 +330,7 @@ await scenario('aucun plantage dans le journal de la tablette', async () => {
 if (moderne) await scenario('plantage de l’affichage : l’accueil s’ouvre, projets intacts', async () => {
   const pid = sh(`pidof ${PKG}`);
   assert.ok(await box('.editor'), 'un projet est ouvert');
-  void cdp.send('Page.crash'); await sleep(2500); cdp.close();
+  cdp.send('Page.crash').catch(() => undefined); await sleep(2500); cdp.close();
   await attach(); await until(() => box('.home'), 'accueil');
   assert.equal(sh(`pidof ${PKG}`), pid, 'l’application a survécu');
   assert.equal(await js(() => document.querySelectorAll('.card[data-project]').length), 2);

@@ -4,7 +4,7 @@ Application tablette de schématisation électrique, électronique, pneumatique 
 
 ## Ce qu'elle fait
 
-- **Bibliothèque de 461 symboles** classés par catégorie, avec l'image de chacun : alimentation, protection, préactionneurs, commande, capteurs, actionneurs, signalisation, tertiaire, automate et mesure, implantation, électronique, hydraulique et pneumatique.
+- **Bibliothèque de 466 symboles** classés par catégorie, avec l'image de chacun : alimentation, protection, préactionneurs, commande, capteurs, actionneurs, signalisation, tertiaire, automate et mesure, implantation, électronique, hydraulique et pneumatique.
 - **Électronique** : Arduino UNO R3 et Nano, ESP32-C3 SuperMini, ESP32-S3 (DevKitC et SuperMini), capteurs, écrans, relais, drivers de moteur, variateurs, LED, potentiomètres, boutons et commutateurs à 2 ou 3 positions. L'ordre des broches d'un module change d'un fabricant à l'autre : fiez-vous à leur nom.
 - **Hydraulique et pneumatique** : pompes, compresseurs, traitement de l'air, distributeurs, réglage du débit et de la pression, vérins, moteurs, vide et mesure. Le même repère relie la bobine YV1 à son distributeur, le capteur B1 à son vérin, le moteur M1 à sa pompe.
 - **Ensembles de puissance prêts à poser** : 2 sens de marche et étoile-triangle avec disjoncteur magnéto-thermique et verrouillage mécanique, variateur, démarreur progressif avec by-pass, démarrage direct.

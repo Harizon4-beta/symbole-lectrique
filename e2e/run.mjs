@@ -447,6 +447,26 @@ await scenario(u, 'retrouver un ensemble par la recherche', async () => {
   await page.fill('#sym-search', '');
 });
 
+await scenario(u, 'chercher un symbole avec ses propres mots', async () => {
+  const found = async (q) => { await page.fill('#sym-search', q); return page.$$eval('.tiles [data-sym]', (e) => e.map((x) => x.dataset.sym)); };
+  for (const [q, id] of [['capteurs inductifs', 'b-ind-no'], ['capteur de distance', 'sn-tof'], ['bouton 3 positions', 'sa-3'], ['pont en H', 'el-l298'], ['distributeur 5/2 à levier', 'pn-52-lev'], ['ILS', 'b-mag-no']]) assert.equal((await found(q))[0], id, q);
+  // Deux symboles de même nom se distinguent par leur catégorie.
+  await found('va et vient');
+  assert.deepEqual(await page.$$eval('.tiles [data-sym] small', (e) => e.map((x) => x.textContent)), ['Tertiaire', 'Implantation']);
+  await u.shot('57-homonymes');
+  assert.deepEqual(await found('zzz'), []);
+  assert.match(await page.textContent('.empty'), /Aucun symbole pour « zzz »/);
+  await page.tap('[aria-label=Effacer]');
+  assert.ok(await page.$('[data-cat=electro]'), 'retour aux catégories');
+});
+
+await scenario(u, 'l’aide affiche la version installée', async () => {
+  await page.tap('[aria-label=Aide]');
+  assert.equal(await page.textContent('[data-testid=version]'), `Schémélec, version ${JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version}`);
+  await page.locator('[data-testid=version]').scrollIntoViewIfNeeded(); await u.shot('58-version');
+  await page.keyboard.press('Escape');
+});
+
 await scenario(u, 'le verrouillage mécanique se loge entre deux contacteurs', async () => {
   await u.add('km-3p', 'pre');
   const a = (await u.saved()).folios[0].syms[0];
@@ -705,8 +725,35 @@ async function affichage([name, viewport, extra]) {
     const bar = await v.page.locator('.selbar').boundingBox();
     assert.ok(bar.x >= 0 && bar.x + bar.width <= viewport.width, 'barre contextuelle visible');
     await v.page.tap('[data-testid=props]'); await v.shot(`43-${id}-proprietes`);
+    const under = await v.page.$$eval('.selbar button, .tools button', (e) => e.filter((x) => { const r = x.getBoundingClientRect(), t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return getComputedStyle(x).visibility !== 'hidden' && !x.contains(t); }).map((x) => x.title || x.getAttribute('aria-label')));
+    assert.deepEqual(under, [], 'boutons cachés sous le volet des propriétés');
     await v.page.tap('.inspector [aria-label=Fermer]');
     await v.page.tap('[data-panel=mine]'); await v.page.tap('[data-testid=new-symbol]'); await v.shot(`44-${id}-createur`);
+  });
+  await scenario(v, `fenêtres : tout le contenu est à portée de doigt (${name})`, async () => {
+    const { page } = v;
+    await page.reload(); await page.waitForSelector('.editor');
+    const p = await v.saved(), alone = (_, i) => ({ id: `s${i}`, def: 'bp-no', x: 100 + (i % 10) * 100, y: 120 + Math.floor(i / 10) * 140, rot: 0, tag: `S${i + 1}` });
+    await page.tap('.home-b'); await page.waitForSelector('.home');
+    // Quarante poussoirs isolés : de quoi remplir la liste des remarques.
+    await page.setInputFiles('#import', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...p, folios: [{ ...p.folios[0], wires: [], texts: [], syms: Array.from({ length: 40 }, alone) }] })) });
+    await page.waitForSelector('.editor');
+    for (const size of [viewport, { width: viewport.height, height: viewport.width }]) {
+      await page.setViewportSize(size); await page.waitForTimeout(200);
+      for (const [open, end] of [['[data-testid=check]', '.issues > :last-child'], ['[data-testid=export]', '.exports > :last-child'], ['[aria-label=Aide]', '[data-testid=version]']]) {
+        if (!(await page.isVisible(open))) continue; // pas d'aide sur un téléphone
+        await page.tap(open);
+        const r = await page.locator('.modal').boundingBox(), what = `${open} en ${size.width} x ${size.height}`;
+        assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.width <= size.width && r.y + r.height <= size.height, `fenêtre hors de l'écran : ${what}, ${JSON.stringify(r)}`);
+        const seen = () => page.$eval(end, (e) => { const b = e.getBoundingClientRect(), t = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!t && e.contains(t); });
+        for (let i = 0; i < 40 && !(await seen()); i++) await v.swipe({ x: r.x + r.width / 2, y: r.y + r.height - 30 }, { x: r.x + r.width / 2, y: r.y + 70 }, 4);
+        assert.ok(await seen(), `fin de la fenêtre hors d'atteinte : ${what}`);
+        if (open.includes('check')) assert.ok((await page.locator('.issues li').count()) >= 40);
+        await page.tap('.modal [aria-label=Fermer]');
+      }
+    }
+    await page.setViewportSize(viewport);
+    await page.tap('.home-b'); await page.waitForSelector('.home'); await page.tap('.card[data-project] >> nth=1'); await page.waitForSelector('.editor');
   });
   if (viewport.width >= 600) await scenario(v, `tourner la tablette (${name})`, async () => {
     const { page } = v, size = { width: viewport.height, height: viewport.width };
@@ -727,8 +774,26 @@ async function affichage([name, viewport, extra]) {
   await v.ctx.close();
 }
 
+async function tuiles() {
+  const v = await open();
+  await scenario(v, 'le texte d’une catégorie ne touche pas son dessin', async () => {
+    const { page } = v;
+    await page.tap('[data-testid=new-project]'); await page.waitForSelector('[data-cat]');
+    for (const width of [1366, 1280, 1180, 1100, 1024, 960, 900, 820, 600, 400]) {
+      await page.setViewportSize({ width, height: 1100 }); await page.waitForTimeout(120);
+      if (!(await page.$('[data-cat]'))) await page.tap('[data-panel=symbols]');
+      const hit = await page.$$eval('[data-cat]', (tiles) => tiles.filter((x) => {
+        const pic = [...x.querySelectorAll('svg path, svg circle, svg rect, svg text')].map((q) => q.getBoundingClientRect()).filter((r) => r.width + r.height > 0);
+        return [...x.querySelectorAll('b, small')].some((t) => { const g = document.createRange(); g.selectNodeContents(t); return [...g.getClientRects()].some((r) => pic.some((q) => q.left < r.right - 1 && q.right > r.left + 1 && q.top < r.bottom - 3 && q.bottom > r.top + 3)); });
+      }).map((x) => x.textContent));
+      assert.deepEqual(hit, [], `en ${width} px de large`);
+    }
+  });
+  await v.ctx.close();
+}
+
 const ecrans = [['portrait', { width: 820, height: 1180 }, {}], ['paysage sombre', { width: 1180, height: 820 }, { colorScheme: 'dark' }], ['telephone', { width: 400, height: 800 }, {}]];
-const groupes = { edition, dossier, ensembles, fluides, android, modeles, ecrans: () => Promise.all(ecrans.map(affichage)) };
+const groupes = { edition, dossier, ensembles, fluides, android, modeles, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
 const choix = process.env.ONLY?.split(',') ?? Object.keys(groupes);
 await Promise.all(choix.map((g) => groupes[g]()));
 

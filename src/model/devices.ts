@@ -260,9 +260,9 @@ function checkOrgans(p: Project, masters: Map<string, Placed[]>): Issue[] {
     if (alien) out.push({ level: 'error', msg: `${who} ${o.tag}, mais ${o.tag} est aussi le repère d'un autre appareil (${alien.def.name}).`, ...at });
     else if (!o.mates.length && (electric || o.bond === 'S')) out.push({ level: 'warn', msg: o.bond === 'S' ? `${who} ${o.tag} : aucun capteur de ce repère.` : `${o.i < 0 ? `${o.d.s.tag} : ${WHAT[o.bond]}` : `${who} ${o.tag}`} absent${o.bond === 'YV' ? 'e' : ''} du schéma électrique.`, ...at });
   }
-  // Une fois les deux schémas reliés, une bobine seule est souvent une faute de frappe.
+  // Une fois les deux schémas reliés, une bobine de distributeur seule est souvent une faute de frappe.
   const done = new Set(os.flatMap((o) => o.mates.map((m) => m.s.id)));
-  for (const d of allSyms(p)) if (d.s.tag && !done.has(d.s.id) && natural(d.def) === 'YV' && linked.has('YV')) out.push({ level: 'warn', msg: `${d.s.tag} : aucun distributeur ne porte cette bobine.`, folio: d.folio, ids: [d.s.id] });
+  for (const d of allSyms(p)) if (d.def.id === 'y-dist' && d.s.tag && !done.has(d.s.id) && linked.has('YV')) out.push({ level: 'warn', msg: `${d.s.tag} : aucun distributeur ne porte cette bobine.`, folio: d.folio, ids: [d.s.id] });
   return out;
 }
 /** Une conduite ne va ni à une borne électrique, ni d'un circuit d'air à un circuit d'huile. */
