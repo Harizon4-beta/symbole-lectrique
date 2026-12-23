@@ -88,9 +88,15 @@ export async function boot() {
   });
 }
 
+/* Texte en cours de saisie : l'éditeur ne l'enregistre qu'après une pause. Ce qui lit ou change le projet le demande d'abord. */
+let typing: (() => void) | null = null;
+export const hold = (f: (() => void) | null) => { typing = f; };
+export const settle = () => { const f = typing; typing = null; f?.(); };
+
 let timer: ReturnType<typeof setTimeout> | undefined;
 let pending: Project | null = null;
 export async function flush() {
+  settle();
   clearTimeout(timer);
   const p = pending;
   if (!p) return;
@@ -155,14 +161,16 @@ export async function importProject(text: string): Promise<Project> {
 }
 
 /* ── Historique ── */
-export function commit(p: Project, sel?: string[]) {
+/** `more` : suite de la modification précédente, annulée avec elle. */
+export function commit(p: Project, sel?: string[], more = false) {
   const s = get();
   if (!s.project || p === s.project) { if (sel) set({ sel }); return; }
   const n = { ...p, updated: Date.now() };
-  set({ project: n, past: [...s.past.slice(-99), s.project], future: [], ...(sel ? { sel } : {}), ...(s.toast?.undo ? { toast: null } : {}) });
+  set({ project: n, past: more ? s.past : [...s.past.slice(-99), s.project], future: [], ...(sel ? { sel } : {}), ...(s.toast?.undo ? { toast: null } : {}) });
   scheduleSave(n);
 }
 export function undo() {
+  settle();
   const s = get(), prev = s.past[s.past.length - 1];
   if (!prev || !s.project) return;
   const n = { ...prev, updated: Date.now() };
@@ -170,6 +178,7 @@ export function undo() {
   scheduleSave(n);
 }
 export function redo() {
+  settle();
   const s = get(), next = s.future[0];
   if (!next || !s.project) return;
   const n = { ...next, updated: Date.now() };

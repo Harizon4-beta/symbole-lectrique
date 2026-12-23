@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  addFolio, closeProject, copySel, duplicateSel, flush, hasClip, paste, patchProject, redo, removeSel, rotateSel, setFolio, undo, useApp, type Panel, type Tool,
+  addFolio, closeProject, copySel, duplicateSel, flush, hasClip, paste, patchProject, redo, removeSel, rotateSel, setFolio, settle, undo, useApp, type Panel, type Tool,
 } from '../store/app';
 import { allSyms, isFluid } from '../model/devices';
 import type { Project } from '../model/types';
@@ -27,7 +27,7 @@ const TOOLS: { id: Tool; name: string; icon: typeof Shapes }[] = [
   { id: 'select', name: 'Sélection', icon: MousePointer2 }, { id: 'hand', name: 'Déplacer la vue', icon: Hand }, { id: 'zone', name: 'Sélection par zone', icon: SquareDashedMousePointer },
   { id: 'wire', name: 'Tracer un fil', icon: Cable }, { id: 'text', name: 'Ajouter un texte', icon: Type }, { id: 'frame', name: 'Tracer un cadre', icon: Frame },
 ];
-const toggleSim = () => useApp.setState((s) => ({ sim: !s.sim, sel: [], cur: null, tune: null, rename: null, inspector: false, tool: 'select', fit: s.fit + 1, toast: null }));
+const toggleSim = () => { settle(); useApp.setState((s) => ({ sim: !s.sim, sel: [], cur: null, tune: null, rename: null, inspector: false, tool: 'select', fit: s.fit + 1, toast: null })); };
 
 function TopBar({ name }: { name: string }) {
   const past = useApp((s) => s.past.length), future = useApp((s) => s.future.length), saved = useApp((s) => s.saved), sim = useApp((s) => s.sim);
@@ -52,10 +52,10 @@ function TopBar({ name }: { name: string }) {
 /** Messages montrés d'abord : le schéma reste visible. */
 const FEW = 2;
 /** État de la simulation : défauts et appareils en service sur tous les folios. */
-function SimBar({ sim, p, prog }: { sim: Sim; p: Project; /** programme affiché seul */ prog: boolean }) {
+function SimBar({ sim, p, prog, card }: { sim: Sim; p: Project; /** programme affiché seul */ prog: boolean; /** carte dont le croquis est affiché : il montre lui-même ses messages */ card?: string }) {
   const f = sim.frame, fluid = useMemo(() => allSyms(p).some((d) => isFluid(d.def)), [p]);
   /** Conseils déjà lus et refermés ; `more` : tous montrés, au lieu des premiers. */
-  const [read, setRead] = useState<string[]>([]), [more, setMore] = useState(false), says = f.warnings.filter((w) => !read.includes(w)), few = more ? says : says.slice(0, FEW);
+  const [read, setRead] = useState<string[]>([]), [more, setMore] = useState(false), says = f.warnings.filter((w) => !read.includes(w) && !(card && w.startsWith(`${card}, ligne `))), few = more ? says : says.slice(0, FEW);
   const active = useMemo(() => {
     const out = new Map<string, string>();
     for (const { s, def } of allSyms(p)) {
@@ -65,11 +65,12 @@ function SimBar({ sim, p, prog }: { sim: Sim; p: Project; /** programme affiché
     }
     return [...out];
   }, [f, p]);
+  if (prog && card && !f.short && !says.length) return null;
   return (
-    <div className="simbar" data-testid="simbar">
+    <div className={prog && card ? 'simbar low' : 'simbar'} data-testid="simbar">
       {f.short ? (
         <div className="short" role="alert"><Zap size={22} /><span><b>Court-circuit</b>{f.short.msg}</span><button className="mini" onClick={sim.reset}>Réarmer</button></div>
-      ) : (
+      ) : !(prog && card) && (
         <div className="live"><span className="chips">{active.length ? active.map(([t, c]) => <i key={t} className={`act ${c}`}>{t}</i>) : <span>{prog ? 'Touchez un contact du programme pour l’actionner' : `Touchez un bouton, un ${fluid ? 'distributeur ou une source' : 'capteur ou un disjoncteur'} pour l’actionner`}</span>}</span><button className="ico" onClick={sim.reset} aria-label="Remettre au repos" title="Remettre au repos"><RotateCcw size={18} /></button></div>
       )}
       {!f.short && says.length > 0 && (
@@ -146,7 +147,7 @@ function useShortcuts() {
 export function Editor() {
   const p = useApp((s) => s.project)!, panel = useApp((s) => s.panel), tool = useApp((s) => s.tool), simOn = useApp((s) => s.sim), dialog = useApp((s) => s.dialog), folio = useApp((s) => s.folio);
   const inspector = useApp((s) => s.inspector), rename = useApp((s) => s.rename), color = useApp((s) => s.wireColor), ghost = useApp((s) => !!s.ghost);
-  const view = useApp((s) => s.view), wantSplit = useApp((s) => s.split), prog = shownPart(p, view), split = !!prog && wantSplit, alone = !!prog && !split;
+  const view = useApp((s) => s.view), wantSplit = useApp((s) => s.split), prog = shownPart(p, view), split = !!prog && wantSplit, alone = !!prog && !split, card = prog?.parts.find((x) => x.id === view!.part)?.k === 'code' ? prog.dev : undefined;
   const sim = useSim(p, simOn), api = useRef<CanvasApi | null>(null);
   useShortcuts();
   // La partie affichée vient d'être supprimée ou annulée : retour au folio.
@@ -176,12 +177,12 @@ export function Editor() {
             )}
             {rename && !simOn && <RenameCard />}
             {inspector && !simOn && <Inspector />}
-            {simOn && <SimBar sim={sim} p={p} prog={false} />}
+            {simOn && <SimBar sim={sim} p={p} prog={false} card={card} />}
             {!simOn && !ghost && !p.folios[folio].syms.length && !p.folios[folio].wires.length && tool === 'select' && <p className="start-hint">Choisissez un symbole ou un ensemble dans la bibliothèque pour commencer</p>}
           </div>
         )}
-        {prog && <ProgView p={p} sim={sim} onExport={() => useApp.setState({ dialog: 'export' })} />}
-        {simOn && alone && <SimBar sim={sim} p={p} prog />}
+        {prog && <ProgView p={p} sim={sim} onExport={() => { settle(); useApp.setState({ dialog: 'export' }); }} />}
+        {simOn && alone && <SimBar sim={sim} p={p} prog card={card} />}
         <Toast />
       </main>
       <BottomBar p={p} api={api} />

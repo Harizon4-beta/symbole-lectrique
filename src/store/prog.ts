@@ -2,8 +2,12 @@ import { uid } from '../model/geom';
 import type { Project } from '../model/types';
 import { normTag } from '../model/netlist';
 import { findAction, findNode, newGrafcet, numbers, removeNode, renumber } from '../plc/grafcet';
+import { contextOf, survey } from '../plc/context';
+import { inoText, ready } from '../plc/ino';
 import { deviceFor, devices, programFor, type Device } from '../plc/io';
 import { newRung, removeItem, renew } from '../plc/ladder';
+import { starter } from '../plc/starter';
+import { modelOf } from '../sim/card';
 import type { LadPart, LadSer, Part, PlcVar, Program, SfcSeq } from '../plc/types';
 import { commit, toast, useApp } from './app';
 
@@ -28,6 +32,28 @@ export function patchVar(prog: string, a: string, patch: PlcVar) {
   patchProg(prog, { vars: Object.keys(v).length ? { ...rest, [a]: v } : rest });
 }
 
+let typed: { part: string; at: number; p: Project } | null = null;
+/** Enregistre un croquis. Ce qui est tapé en moins de dix secondes s'annule d'un seul coup. */
+export function patchCode(prog: string, part: string, text: string, apart = false) {
+  const p = get().project!, g = progOf(p, prog), x = g?.parts.find((q) => q.id === part);
+  if (!g || x?.k !== 'code' || x.text === text) return;
+  const more = !apart && typed?.part === part && typed.p === p && Date.now() - typed.at < 10000;
+  commit(withProg(p, { ...g, parts: g.parts.map((q) => (q.id === part ? { ...x, text } : q)) }), undefined, more);
+  typed = apart ? null : { part, at: more ? typed!.at : Date.now(), p: get().project! };
+}
+/** Croquis de départ d'une carte, tiré de son câblage. */
+export function starterOf(p: Project, dev: Device): string { const l = survey(p), d = deviceFor(l.list, dev.tag) ?? dev; return starter(p.name, d, modelOf(d), l.near(d)); }
+/** Remplace le Ladder et le GRAFCET d'une carte par le croquis équivalent. */
+export function toCode(prog: string) {
+  const p = get().project!, g = progOf(p, prog), c = g && contextOf(p, g);
+  if (!g || !c) return;
+  if (!ready(c)) { toast('Corrigez d’abord les erreurs du programme'); return; }
+  const x: Part = { k: 'code', id: uid(), name: 'Code', text: inoText(c, p.name) };
+  commit(withProg(p, { ...g, parts: [x] }));
+  openPart(prog, x.id);
+  toast('Programme converti en code Arduino', true);
+}
+
 /** Affiche une partie de programme, et y montre un élément. */
 export function openPart(prog: string, part: string, id?: string) {
   set((s) => ({ view: { prog, part }, dialog: null, rename: null, inspector: false, sel: s.split ? s.sel : [], tool: 'select', cur: null, tune: null, panel: null, ...(id ? { aim: { id, n: (s.aim?.n ?? 0) + 1 } } : {}) }));
@@ -44,7 +70,7 @@ export function makePart(kind: PartKind, parts: Part[]): Part {
 }
 /** Ajoute une partie au programme d'un appareil, qu'il crée au besoin, et l'ouvre. */
 export function addPart(dev: Device, part: Part | PartKind) {
-  const p = get().project!, l = devices(p), d = deviceFor(l, dev.tag) ?? dev, g = programFor(p, l, d), x = typeof part === 'string' ? makePart(part, g?.parts ?? []) : part;
+  const p = get().project!, l = devices(p), d = deviceFor(l, dev.tag) ?? dev, g = programFor(p, l, d), y = typeof part === 'string' ? makePart(part, g?.parts ?? []) : part, x: Part = y.k === 'code' && !y.text ? { ...y, text: starterOf(p, d) } : y;
   if (g) commit(withProg(p, { ...g, parts: [...g.parts, x] }));
   else commit({ ...p, progs: [...(p.progs ?? []), { id: uid(), dev: d.tag, parts: [x], vars: {} }] });
   const made = get().project!.progs!.find((q) => q.parts.some((y) => y.id === x.id))!;

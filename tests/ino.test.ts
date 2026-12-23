@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { Board, BARE } from '../src/ino/board';
+import { build, natives } from '../src/ino/sketch';
+import { Vm } from '../src/ino/vm';
 import { init, go, lad, on, program, rung, sfc, step, tr } from '../src/plc/build';
 import { contextOf, type Ctx } from '../src/plc/context';
 import { ascii, inoText, pinCode } from '../src/plc/ino';
@@ -78,6 +81,21 @@ describe('export Arduino', () => {
     expect(t).toContain('pinMode(pin_S1, INPUT_PULLUP);');
     expect(t).toContain('e_S1 = digitalRead(pin_S1) == LOW;');
     expect(t).toMatch(/s_H1 = etape_1;/);
+  });
+  it('exécutés ici, les croquis font ce que montre la simulation', () => {
+    for (let i = 0; i < 60; i++) {
+      const j = expected(ctx(randomParts(dice(i + 1), UNO), i % 2 ? { D3: { up: true } } : {}), i + 1, 200), { errors, notes, code } = build(j.text, 'uno');
+      expect([...errors, ...notes], `programme ${i + 1}`).toEqual([]);
+      const level: number[] = Array.from({ length: 20 }, () => 0), b = new Board('uno', { ...BARE, level: (n) => level[n], volts: (n) => level[n] / 1023 }), m = new Vm(code!, natives, b), at = new Map(code!.globals.map((g) => [g.n, g])), mem = [...j.text.matchAll(/^(?:bool|int16_t|float) (m_\w+) = /gm)].map(([, n]) => at.get(n)!);
+      const run = (ms: number) => { do { b.settle(m); m.run(ms * 1000); } while (m.sync); };
+      j.want.forEach((w, k) => {
+        for (const [p, v] of j.feed[k]) level[p] = v;
+        run(k * 10 + 15);
+        expect(m.fault).toBeUndefined();
+        const pins = level.map((_, p) => { const q = b.ports.get(p); return !q || q.m === 'in' ? -1 : q.m === 'up' ? -3 : Math.round(q.v * 255); }), got = tidy(`${pins.join(' ')}  ${mem.map((g) => { const v = m.get(g.t.k === 'num' ? g.t.r : 0, g.a); return Number.isInteger(v) ? Number(v) : Number(Number(v).toPrecision(9)); }).join(' ')}`);
+        if (got !== tidy(w)) throw new Error(`programme ${i + 1}, cycle ${k + 1}\n${got}\n${tidy(w)}\n${j.text}`);
+      });
+    }
   });
   it.skipIf(!gpp)('compilés pour de vrai, les croquis font ce que montre la simulation', { timeout: 60000 }, () => {
     const jobs = Array.from({ length: 40 }, (_, i) => expected(ctx(randomParts(dice(i + 1), UNO), i % 2 ? { D3: { up: true } } : {}), i + 1, 300)), got = native(jobs);

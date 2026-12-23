@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from 'react';
 import { useApp } from '../store/app';
 
-/** Largeur intérieure d'un élément, tenue à jour. */
-export function useWidth(ref: RefObject<HTMLElement | null>) {
-  const [w, setW] = useState(0);
+/** Largeur et hauteur intérieures d'un élément, tenues à jour. `key` change quand l'élément n'est plus le même. */
+export function useSize(ref: RefObject<HTMLElement | null>, key?: unknown) {
+  const [s, setS] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
-    const e = ref.current!, fit = () => setW(e.clientWidth), o = new ResizeObserver(fit);
+    const e = ref.current!, fit = () => setS((q) => (q.w === e.clientWidth && q.h === e.clientHeight ? q : { w: e.clientWidth, h: e.clientHeight })), o = new ResizeObserver(fit);
     fit(); o.observe(e);
     return () => o.disconnect();
-  }, [ref]);
-  return w;
+  }, [ref, key]);
+  return s;
 }
 /** Redessine à intervalle régulier pendant la simulation. */
 export function useTick(on: boolean, ms = 100) {
@@ -32,7 +32,7 @@ export function useStable<T extends Record<string, (...a: never[]) => unknown>>(
 export const ZOOM = { min: 0.5, max: 2.2 };
 export const setZoom = (z: number) => useApp.setState({ progZoom: Math.max(ZOOM.min, Math.min(ZOOM.max, Math.round(z * 100) / 100)) });
 /** Zoom à deux doigts, ou Ctrl et molette : le point entre les doigts ne bouge pas. */
-export function usePinch(ref: RefObject<HTMLElement | null>) {
+export function usePinch(ref: RefObject<HTMLElement | null>, key?: unknown) {
   useEffect(() => {
     const e = ref.current!;
     let d0 = 0, z0 = 1;
@@ -49,5 +49,5 @@ export function usePinch(ref: RefObject<HTMLElement | null>) {
     const wheel = (w: WheelEvent) => { if (!w.ctrlKey) return; w.preventDefault(); to(useApp.getState().progZoom * Math.exp(-w.deltaY / 300), w.clientX, w.clientY); };
     e.addEventListener('touchstart', start, { passive: true }); e.addEventListener('touchmove', move, { passive: false }); e.addEventListener('touchend', end); e.addEventListener('wheel', wheel, { passive: false });
     return () => { e.removeEventListener('touchstart', start); e.removeEventListener('touchmove', move); e.removeEventListener('touchend', end); e.removeEventListener('wheel', wheel); };
-  }, [ref]);
+  }, [ref, key]);
 }

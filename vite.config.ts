@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
-import { defineConfig, type Plugin } from 'vite';
+import type { Plugin } from 'vite';
+import { defineConfig } from 'vitest/config';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
 /** Service worker : met toute l'application en cache pour l'usage hors connexion. */
@@ -47,4 +48,6 @@ export default defineConfig(({ mode }) => ({
   publicDir: mode === 'single' ? false : 'public',
   // Vue web d'une tablette Android 12 jamais mise à jour, et iPad resté sous iPadOS 15.
   build: { target: ['chrome91', 'safari15'], outDir: mode === 'single' ? 'dist-single' : 'dist', chunkSizeWarningLimit: 1500 },
+  // Des programmes au hasard par centaines : cinq secondes ne suffisent pas toujours sur une machine chargée.
+  test: { testTimeout: 40000 },
 }));

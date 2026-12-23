@@ -142,6 +142,7 @@ export class Parser {
     if (p.k !== 'id' || WORDS.has(p.v) || this.named()) return undefined;
     if (/^els?e?if$/.test(p.v)) return faultAt(p, 'Écrivez « else if » en deux mots');
     if (q.v === '<' && this.peek(2).k === 'id' && this.is('>', 3)) return this.noType(p);
+    if (q.line > p.line && !WORDS.has(q.v) && (q.k === 'id' || q.v === '}')) return faultAt(p, `L’instruction « ${p.v} » n’est pas finie : il manque la suite, ou « ; »`);
     if (q.k !== 'id' || WORDS.has(q.v)) return undefined;
     return /^[;=,([{:)]$/.test(this.peek(2).v) ? this.noType(p) : faultAt(q, `Il manque un signe entre « ${p.v} » et « ${q.v} »`);
   }

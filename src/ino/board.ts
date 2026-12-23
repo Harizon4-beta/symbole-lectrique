@@ -93,7 +93,7 @@ export class Board {
 
   constructor(readonly model: Model, readonly wires: Wires = BARE) { this.spec = MODELS[model]; this.adc = this.spec.adcMax; }
   reset() {
-    for (const l of [this.ports, this.shown, this.dirty, this.inputs, this.screens, this.outs, this.kept, this.edges, this.watched, this.uarts, this.sinks, this.queues, this.bits, this.timers, this.ticks]) l.clear();
+    for (const l of [this.early, this.ports, this.shown, this.dirty, this.inputs, this.screens, this.outs, this.kept, this.edges, this.watched, this.uarts, this.sinks, this.queues, this.bits, this.timers, this.ticks]) l.clear();
     this.adc = this.spec.adcMax; this.seed = this.dice = 1; this.wide = 1n; this.seeded = this.calm = this.turned = false; this.rev++;
   }
 
@@ -117,8 +117,8 @@ export class Board {
   write(m: M, pin: number, v: number) {
     const p = this.port(m, pin);
     if (p.m !== 'out') {
-      m.hint(`La broche ${this.label(pin)} n’est pas une sortie : ajoutez pinMode(${this.label(pin)}, OUTPUT) dans setup()`);
-      // Sur une carte Arduino, écrire 1 sur une entrée branche seulement sa résistance de rappel.
+      // Sur une carte Arduino, écrire 1 sur une entrée branche sa résistance de rappel. C'est aussi la façon de choisir le niveau d'une sortie avant de la mettre en service : on attend un peu avant d'en faire la remarque.
+      if (this.spec.esp || this.early.has(pin)) { this.early.delete(pin); this.dumb(m, pin); } else this.early.set(pin, { t: m.us, line: m.line() });
       if (!this.spec.esp) this.set(m, pin, { m: v ? 'up' : 'in', v: 0 });
       return;
     }
@@ -129,6 +129,9 @@ export class Board {
     l.push({ t: m.us, v });
     this.set(m, pin, { m: 'out', v });
   }
+  /** Broches écrites avant d'être des sorties. */
+  private early = new Map<number, { t: number; line: number }>();
+  private dumb(m: M, pin: number, line?: number) { m.hint(`La broche ${this.label(pin)} n’est pas une sortie : ajoutez pinMode(${this.label(pin)}, OUTPUT) dans setup()`, line); }
   /** Nom d'une broche dans le programme. */
   label(pin: number) { return !this.spec.esp && pin >= 14 ? `A${pin - 14}` : String(pin); }
   read(m: M, pin: number): number | typeof AGAIN {
@@ -210,6 +213,7 @@ export class Board {
     let moved = this.turned;
     this.turned = false;
     for (const [pin, p] of this.ports) if (p.end && m.us >= p.end) this.set(m, pin, { m: 'out', v: 0 });
+    for (const [pin, e] of this.early) if (this.ports.get(pin)?.m === 'out') this.early.delete(pin); else if (m.us - e.t > 2e6) { this.early.delete(pin); this.dumb(m, pin, e.line); }
     for (const pin of new Set([...this.dirty, ...this.edges.keys()])) {
       const p = this.waves(pin, m.us) ?? this.ports.get(pin)!;
       if (same(this.shown.get(pin), p)) { this.shown.set(pin, p); continue; }

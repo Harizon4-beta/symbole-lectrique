@@ -3,7 +3,9 @@ import { address, isWord, parseCond, parseNum, varsOf, zoneOf, type Names, type 
 import { OPS } from './ladder';
 import { CLOCK, isSystem } from './machine';
 import type { Device, VarInfo } from './io';
-import type { Part, Program } from './types';
+import { build } from '../ino/sketch';
+import { modelOf } from '../sim/card';
+import type { CodePart, Part, Program } from './types';
 
 /** Endroit d'un programme où une variable est citée. `w` : elle y est écrite, par une bobine, une mise à 1 ou à 0, une affectation ou une action continue. */
 export interface Cite { part: string; id: string; at: string; w?: 'coil' | 'keep' | 'let' | 'on' }
@@ -43,6 +45,22 @@ const PWM = ['D3', 'D5', 'D6', 'D9', 'D10', 'D11'];
 const list = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} et ${l[l.length - 1]}` : l[0] ?? '');
 const many = (n: number) => (n > 1 ? 's' : '');
 
+const read = new Map<string, Omit<ProgIssue, 'part'>[]>();
+/** Défauts d'un croquis. `id` : ligne et colonne, « L12:5 ». */
+function checkCode(p: CodePart, dev: Device): ProgIssue[] {
+  const model = modelOf(dev), key = `${model} ${p.text}`;
+  let l = read.get(key);
+  if (!l) {
+    const { errors, notes, missing } = build(p.text, model), at = (n: { line: number; col?: number }) => `L${n.line}:${n.col ?? 1}`;
+    l = !p.text.trim() ? [{ level: 'warn', msg: 'Le croquis est vide.', id: '' }]
+      : missing.length ? missing.map((x) => ({ level: 'warn', msg: `La bibliothèque ${x.name} n’est pas simulée : ce croquis s’exporte, mais ne s’exécute pas ici.`, id: at(x) }))
+        : [...errors.map((x) => ({ level: 'error' as const, msg: `Ligne ${x.line} : ${x.msg}.`, id: at(x) })), ...notes.map((x) => ({ level: 'warn' as const, msg: `Ligne ${x.line} : ${x.msg}.`, id: at(x) }))];
+    if (read.size > 20) read.clear();
+    read.set(key, l);
+  }
+  return l.map((x) => ({ ...x, part: p.id }));
+}
+
 /** Défauts d'un programme : ce qui l'empêche de fonctionner, puis ce qui mérite un coup d'œil. */
 export function checkProgram(prog: Program, dev: Device | undefined, vars: VarInfo[], n: Names, code: Code = compile(prog)): ProgIssue[] {
   const out: ProgIssue[] = code.faults.map((f) => ({ level: 'error', ...f })), all = cites(prog), first = prog.parts[0]?.id ?? '';
@@ -73,8 +91,9 @@ export function checkProgram(prog: Program, dev: Device | undefined, vars: VarIn
       if (idle.length) say('warn', `Raccordée${many(idle.length)} au schéma mais pas utilisée${many(idle.length)} dans le programme : ${list(idle.map((q) => name(q.a)))}.`);
     }
   }
+  for (const p of prog.parts) if (p.k === 'code') out.push(...checkCode(p, dev));
   const names = new Map<string, string>();
-  for (const v of vars) if (v.n) { const k = v.n.toUpperCase(), o = names.get(k); if (o) say('error', `${o} et ${v.a} portent le même nom, ${v.n}.`, all.get(v.a)?.[0]); names.set(k, v.a); }
+  if (blocks) for (const v of vars) if (v.n) { const k = v.n.toUpperCase(), o = names.get(k); if (o) say('error', `${o} et ${v.a} portent le même nom, ${v.n}.`, all.get(v.a)?.[0]); names.set(k, v.a); }
   return out.sort((a, b) => Number(b.level === 'error') - Number(a.level === 'error'));
 }
 /** Étapes qu'aucun chemin ne relie à une étape initiale. */
