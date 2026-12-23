@@ -10,6 +10,7 @@ import { sheetOf } from '../model/sheet';
 import { emptyFolio } from '../templates/builder';
 import { addressed, devices, followTags, isProgrammable } from '../plc/io';
 import type { Caret } from '../plc/ladder';
+import { readPrograms } from '../plc/read';
 import { blockOf, contentBoxes, partnerOf } from '../symbols/blocks';
 import { getDef } from '../symbols/registry';
 import { LIB_BY_ID } from '../symbols/library';
@@ -142,9 +143,9 @@ export async function importProject(text: string): Promise<Project> {
   const o = JSON.parse(text) as Project;
   if (o?.v !== 1 || !Array.isArray(o.folios) || !o.folios.length || !o.folios.every((f) => Array.isArray(f.syms) && Array.isArray(f.wires))) throw new Error('format');
   const now = Date.now();
-  const meta: Partial<Project['meta']> = o.meta ?? {}, opts: Partial<Project['opts']> = o.opts ?? {};
+  const meta: Partial<Project['meta']> = o.meta ?? {}, opts: Partial<Project['opts']> = o.opts ?? {}, { progs: raw, ...rest } = o, progs = readPrograms(raw);
   const p: Project = {
-    ...o, id: uid(), name: String(o.name || 'Projet importé'), format: o.format === 'A3' ? 'A3' : 'A4', custom: o.custom ?? {}, created: now, updated: now,
+    ...rest, ...(progs.length ? { progs } : {}), id: uid(), name: String(o.name || 'Projet importé'), format: o.format === 'A3' ? 'A3' : 'A4', custom: o.custom ?? {}, created: now, updated: now,
     meta: { client: '', author: '', company: '', number: '', date: '', rev: 'A', ...meta }, opts: { nums: false, refs: true, terms: true, ...opts },
     folios: o.folios.map((f) => ({ id: f.id || uid(), title: String(f.title ?? ''), syms: f.syms, wires: f.wires.filter((w) => Array.isArray(w.pts) && wireValid(w)), texts: f.texts ?? [], frames: f.frames ?? [] })),
   };

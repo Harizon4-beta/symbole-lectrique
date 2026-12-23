@@ -18,8 +18,10 @@ export async function handOver(name: string, blob: Blob, format = 'A4') {
   const id = android!.begin(name), type = blob.type.split(';')[0] || 'application/octet-stream';
   if (!id) throw new Error('cache');
   for (let i = 0; i < blob.size; i += CHUNK) if (!android!.append(id, base64(new Uint8Array(await blob.slice(i, i + CHUNK).arrayBuffer())))) throw new Error('cache');
+  // Un croquis ou une source SCL s'ouvre comme un texte ; à l'enregistrement, ce type ferait ajouter « .txt » au nom.
+  const seen = /\.(ino|scl)$/.test(name) ? 'text/plain' : type;
   return async (action: Action): Promise<Answer> => {
-    const a = await new Promise<Answer>((done) => { waiting.set(id, done); android!.run(id, action, type, format); });
+    const a = await new Promise<Answer>((done) => { waiting.set(id, done); android!.run(id, action, action === 'save' ? type : seen, format); });
     if (a.error) toast(a.error);
     return a;
   };

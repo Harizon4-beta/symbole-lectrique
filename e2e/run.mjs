@@ -763,6 +763,23 @@ await scenario(u, 'simulation : le schéma et le Ladder se répondent, côte à 
   await page.tap('[data-testid=sim]');
 });
 
+await scenario(u, 'le programme s’exporte pour TIA Portal, sauf s’il contient des erreurs', async () => {
+  const lire = async (id) => { const [d] = await Promise.all([page.waitForEvent('download'), page.tap(`[data-export=${id}]`)]); return [d.suggestedFilename(), readFileSync(await d.path(), 'utf8')]; };
+  await page.tap('[data-testid=prog-export]'); await page.waitForSelector('[data-export=scl]');
+  await u.shot('75-export');
+  const [f1, scl] = await lire('scl'), [f2, xml] = await lire('var');
+  assert.deepEqual([f1, f2], ['convoyeur-s7-1200-a1.scl', 'convoyeur-s7-1200-a1-variables.xml']);
+  assert.match(scl, /^\ufeff.*[\s\S]*FUNCTION_BLOCK "Programme_A1"[\s\S]*END_ORGANIZATION_BLOCK/); assert.match(xml, /addr='%Q0\.0'>KM1</);
+  await page.tap('.modal [aria-label=Fermer]');
+  // Un compteur sans valeur : l'export mène au défaut.
+  await page.tap('[data-testid=add-rung]'); await page.tap('[data-insert=ctu]');
+  await page.tap('[data-testid=prog-export]'); await page.waitForSelector('[data-export=scl].bad');
+  assert.equal(await page.locator('[data-export=var]').count(), 0);
+  await page.tap('[data-export=scl]'); await page.waitForSelector('.selbar');
+  assert.match(await page.textContent('.selbar'), /C2/);
+  await page.tap('[data-testid=undo]'); await page.tap('[data-testid=undo]');
+});
+
 await scenario(u, 'simulation : un cycle GRAFCET complet avec les vérins', async () => {
   await page.tap('.home-b'); await page.waitForSelector('.home'); await page.tap('[data-template=s7-grafcet]'); await page.waitForSelector('.editor');
   await page.tap('[data-tab]'); await page.tap('[data-testid=sim]'); await page.waitForTimeout(300);

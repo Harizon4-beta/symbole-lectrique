@@ -26,8 +26,9 @@ export function evaluate(x: Ex, get: (a: string) => number): number {
       return Number({ '=': a === b, '<>': a !== b, '<': a < b, '>': a > b, '<=': a <= b, '>=': a >= b }[x.f]);
     }
     case 'ari': {
-      const a = ev(x.a), b = ev(x.b);
-      if (typeOfEx(x, true) === 'real') return Math.fround({ '+': a + b, '-': a - b, '*': a * b, '/': a / b, mod: 0 }[x.f]);
+      // Un grand entier perd des chiffres en devenant un réel de 32 bits : l'automate et la carte arrondissent avant de calculer.
+      const real = typeOfEx(x, true) === 'real', f = (v: number) => (real ? Math.fround(v) : v), a = f(ev(x.a)), b = f(ev(x.b));
+      if (real) return Math.fround({ '+': a + b, '-': a - b, '*': a * b, '/': a / b, mod: 0 }[x.f]);
       return { '+': (a + b) | 0, '-': (a - b) | 0, '*': Math.imul(a, b), '/': b ? Math.trunc(a / b) : 0, mod: b ? a % b : 0 }[x.f];
     }
     default: throw new Error('Expression non traduite');

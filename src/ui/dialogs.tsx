@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, FileImage, FileJson, FileText, LoaderCircle, Printer, Shapes, SquareTerminal, Table, TriangleAlert, X } from 'lucide-react';
+import { CircleAlert, CircleCheck, Cpu, FileImage, FileJson, FileText, LoaderCircle, Printer, Shapes, SquareTerminal, Table, Table2, TriangleAlert, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { check, isFluid, linkHint, linkTargets, partners, settingOf } from '../model/devices';
 import { LAMP_COLORS } from '../model/colors';
@@ -11,11 +11,12 @@ import { programIssues } from '../plc/context';
 import { adrOf, devices, isProgrammable, rangesOf } from '../plc/io';
 import { openPart, programOf } from '../store/prog';
 import { bomCsv, projectFile, saveFile, slug } from '../export/files';
+import { programFiles } from '../export/program';
 import { focusOn, patchFrame, patchParams, patchSyms, patchText, patchWires, renameSym, setValue, toast, useApp } from '../store/app';
 import { Field, Modal, Segmented, Switch } from './bits';
 
 export function ExportDialog({ p, folio, onClose }: { p: Project; folio: number; onClose: () => void }) {
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState(''), view = useApp((s) => s.view);
   const inHost = !!(globalThis as { claude?: unknown }).claude;
   const name = slug(p.name);
   const go = (id: string, fn: () => Promise<unknown>) => async () => {
@@ -32,15 +33,19 @@ export function ExportDialog({ p, folio, onClose }: { p: Project; folio: number;
     { id: 'json', icon: FileJson, t: 'Fichier projet', d: 'Sauvegarde à rouvrir sur une autre tablette', fn: () => saveFile(`${name}.schemelec.json`, projectFile(p), 'application/json') },
     ...(inHost ? [] : [{ id: 'print', icon: Printer, t: 'Imprimer', d: android ? 'Dossier complet, sur une imprimante reliée à la tablette' : 'Ouvre le PDF pour l’impression', fn: async () => { const b = await (await lib()).pdfBlob(p); if (android) { await (await handOver(`${name}.pdf`, b, p.format))('print'); return; } const u = URL.createObjectURL(b); if (!window.open(u, '_blank')) await saveFile(`${name}.pdf`, b); } }]),
   ];
+  // Le programme affiché passe devant le schéma.
+  const progs = useMemo(() => programFiles(p).sort((a, b) => Number(b.prog === view?.prog) - Number(a.prog === view?.prog)), [p, view]);
+  const button = (id: string, Icon: typeof FileText, t: string, d: string, onClick: () => void, bad = false) => (
+    <button key={id} data-export={id.replace(/-.*/, '')} className={bad ? 'bad' : undefined} disabled={!!busy} onClick={onClick}>
+      {busy === id ? <LoaderCircle className="turn" size={26} /> : <Icon size={26} />}<span><b>{t}</b><small>{d}</small></span>
+    </button>
+  );
+  const sheet = <div className="exports" key="s">{items.map((x) => button(x.id, x.icon, x.t, x.d, go(x.id, x.fn)))}</div>;
+  const code = <div className="exports" key="p">{progs.map((x) => button(x.id, !x.text ? CircleAlert : x.id.startsWith('var') ? Table2 : Cpu, x.t, x.d, x.text ? go(x.id, async () => saveFile(x.name, x.text!(), x.type)) : () => openPart(x.prog, x.at.part, x.at.id), !x.text))}</div>;
+  const title = (t: string) => <h3 key={t} className="ex-t">{t}</h3>, many = new Set(progs.map((x) => x.prog)).size > 1 ? 'Programmes' : 'Programme';
   return (
     <Modal title="Exporter" onClose={onClose}>
-      <div className="exports">
-        {items.map((x) => (
-          <button key={x.id} data-export={x.id} disabled={!!busy} onClick={go(x.id, x.fn)}>
-            {busy === x.id ? <LoaderCircle className="turn" size={26} /> : <x.icon size={26} />}<span><b>{x.t}</b><small>{x.d}</small></span>
-          </button>
-        ))}
-      </div>
+      {!progs.length ? sheet : view ? [title(many), code, title('Schéma'), sheet] : [title('Schéma'), sheet, title(many), code]}
     </Modal>
   );
 }
