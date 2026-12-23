@@ -143,7 +143,8 @@ export class Vm<H = unknown> {
   /* ── Messages ── */
   /** Ligne du croquis en cours, même au milieu d'une fonction de bibliothèque. */
   line(pc = this.pc): number { let l = this.b.lines[Math.max(0, pc - 1)] || this.b.lines[pc]; for (let i = this.calls.length - 3; !l && i >= 0; i -= 3) l = this.b.lines[Math.max(0, this.calls[i] - 1)]; return l || 0; }
-  hint(msg: string, line = this.line()) { const k = `${line}:${msg}`; if (this.hints.size < 20 && !this.hints.has(k)) this.hints.set(k, { msg, line }); }
+  /** Conseil, dit une seule fois par ligne même si les nombres qu'il cite changent. */
+  hint(msg: string, line = this.line()) { const k = `${line}:${msg.replace(/[-−]?\d+(?:[.,]\d+)?/g, '#')}`; if (this.hints.size < 20 && !this.hints.has(k)) this.hints.set(k, { msg, line }); }
 
   /* ── Exécution ── */
   /** Attend : l'exécution reprend `us` microsecondes plus tard. */

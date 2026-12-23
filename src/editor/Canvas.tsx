@@ -17,6 +17,8 @@ import { addFrame, addText, addWires, commitFolio, idsBox, insertAfterMove, patc
 import { buildWires, findAnchor, type Anchor } from './anchors';
 import type { Sim } from './useSim';
 import { SelectionBar } from './SelectionBar';
+import { Pad } from './Pad';
+import { screenAt } from './Screens';
 import { SimOverlay } from './SimOverlay';
 
 interface View { x: number; y: number; k: number }
@@ -179,6 +181,9 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
     if (b) fit(b, 1.6);
   }, [focus]); // eslint-disable-line
   useEffect(() => { setPend(null); setPreview(null); setMulti(false); }, [tool, index, simOn]);
+  /** Clavier dont les touches sont affichées pendant la simulation. */
+  const [pad, setPad] = useState<string | null>(null);
+  useEffect(() => setPad(null), [index, simOn]);
 
   const local = (e: { clientX: number; clientY: number }): Pt => { const r = host.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const world = (p: Pt): Pt => { const v = viewRef.current; return { x: (p.x - v.x) / v.k, y: (p.y - v.y) / v.k }; };
@@ -247,6 +252,8 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
       const id = hitSym(w, m);
       if (id && sim.usable(id)) {
         const s = folio.syms.find((x) => x.id === id)!, d = def(s.def);
+        // Un clavier montre ses touches ; un second toucher les referme.
+        if (d.sim?.by === 'pad') { setPad(pad === id ? null : id); return; }
         // Entrées et sorties d'un automate, broches d'une carte : la plus proche du doigt.
         const pins = sim.frame.pins.get(id), near = pins ? pins.map((q) => [q.i, q.i]) : d.sim?.by === 'multi' ? (d.sim.contacts ?? []).map((x) => [x.b, x.ch ?? 0]) : [];
         let ch = 0, bd = Infinity;
@@ -518,6 +525,7 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
   const f = sim.frame;
   const k = view.k;
   const single = sel.length === 1 ? folio.syms.find((s) => s.id === sel[0]) : undefined;
+  const keys = simOn && pad ? folio.syms.find((s) => s.id === pad) : undefined, onScreen = (b: Box): Box => ({ x: b.x * k + view.x, y: b.y * k + view.y, w: b.w * k, h: b.h * k });
   const ghostSym = ghost?.def && { id: 'ghost', def: ghost.def.id, x: ghost.x, y: ghost.y, rot: 0 as const, tag: '' };
 
   return (
@@ -556,7 +564,7 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
           {numbers && !busy && folio.wires.map((w) => numbers.has(w.id) && <WireNumber key={w.id} w={w} n={numbers.get(w.id)!} />)}
           {folio.texts.map((t) => <text key={t.id} x={t.x} y={t.y} fontSize={t.size} fontFamily={FONT} fontWeight={t.bold ? 700 : 500} fill={t.color ?? INK}>{t.s}</text>)}
 
-          {simOn && <SimOverlay folio={folio} def={def} frame={f} usable={sim.usable} />}
+          {simOn && <SimOverlay folio={folio} def={def} frame={f} usable={sim.usable} width={sheet.w} />}
 
           {/* Sélection */}
           {!simOn && whole && <SelRect b={whole} k={k} pad={10} />}
@@ -589,6 +597,10 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
         </g>
       </svg>
 
+      {keys && <Pad
+        key={keys.id} s={keys} d={def(keys.def)} at={onScreen(symBox(def(keys.def), keys))} room={size} sim={sim} onClose={() => setPad(null)}
+        avoid={folio.syms.flatMap((s) => { const e = f.screens.get(s.id); return [...(s.id === keys.id ? [] : [{ b: onScreen(symBox(def(s.def), s)), k: 0.5 }]), ...(e ? [{ b: onScreen(screenAt(e, def(s.def), s, sheet.w)), k: 12 }] : [])]; })}
+      />}
       {!simOn && !busy && !ghost && !renaming && tool === 'select' && sel.length > 0 && <SelectionBar multi={multi} onDone={() => { setMulti(false); select([]); }} />}
       {tool === 'wire' && !simOn && (
         <div className="hint" onPointerDown={(e) => e.stopPropagation()}>

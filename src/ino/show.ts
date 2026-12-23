@@ -7,13 +7,13 @@ import { answer, busOf, silent, type Fn, type M } from './i2c';
 class Hd {
   readonly dd = new Uint8Array(128).fill(32);
   readonly cg = new Uint8Array(64);
-  private at = 0; private draw = false; private up = true; private slide = false; private shift = 0; private on = false; private cur = 0;
+  private at = 0; private draw = false; private drawn = 0; private up = true; private slide = false; private shift = 0; private on = false; private cur = 0;
   light = false; cols = 16; rows = 2; part = '';
   reset(cols: number, rows: number) { this.cols = cols; this.rows = rows; this.command(1); this.on = true; this.cur = 0; this.up = true; this.slide = false; }
   private step(d: number) { const a = this.at + d; this.at = a === 0x28 ? 0x40 : a === 0x68 ? 0 : a === 0x3f ? 0x27 : a < 0 ? 0x67 : a & 127; }
   command(c: number) {
     if (c & 0x80) { this.at = c & 127; this.draw = false; }
-    else if (c & 0x40) { this.at = c & 63; this.draw = true; }
+    else if (c & 0x40) { this.at = c & 63; this.draw = true; this.drawn = 0; }
     else if (c & 0x20) return;
     else if (c & 0x10) { const right = c & 4; if (c & 8) this.shift = (this.shift + (right ? 39 : 1)) % 40; else this.step(right ? 1 : -1); }
     else if (c & 8) { this.on = !!(c & 4); this.cur = c & 3; }
@@ -22,11 +22,13 @@ class Hd {
     else if (c & 1) { this.dd.fill(32); this.at = this.shift = 0; this.draw = false; this.up = true; }
   }
   data(c: number) {
-    if (this.draw) { this.cg[this.at] = c; this.at = (this.at + 1) & 63; return; }
+    if (this.draw) { this.cg[this.at] = c; this.at = (this.at + 1) & 63; this.drawn++; return; }
     this.dd[this.at] = c;
     this.step(this.up ? 1 : -1);
     if (this.slide) this.shift = (this.shift + (this.up ? 1 : 39)) % 40;
   }
+  /** Un caractère se dessine en huit octets : la suite n'est plus un dessin, mais un texte écrit au mauvais endroit. */
+  get astray() { return this.draw && this.drawn > 8; }
   show(m: M) {
     if (!this.part) return;
     const { cols, rows, shift } = this, cells: number[] = [];
@@ -310,6 +312,7 @@ export const SHOW_NATIVES: Record<string, Fn> = {
     m.host.route(s[i], (q, t) => {
       if (/[\xc2-\xf4][\x80-\xbf]/.test(t)) q.hint('Un écran LCD ne connaît pas les lettres accentuées, et affiche d’autres signes à la place : écrivez le texte sans accents, et (char)223 pour le signe °');
       for (const c of t) h.data(c.charCodeAt(0));
+      if (h.astray) q.hint('Après createChar(), l’écran attend encore un dessin : ce texte ne s’affiche pas. Placez d’abord le curseur avec setCursor()');
       q.sleep(BYTE * t.length);
       h.show(q);
     });

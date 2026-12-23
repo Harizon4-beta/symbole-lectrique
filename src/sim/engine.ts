@@ -280,8 +280,9 @@ export class Engine {
     if (!this.wired(x, q.t)) return { id: q.id, ch: q.t };
     let w = this.hands.get(prog);
     if (!w) { w = new Map([...wiring(this.net, u.dev)].map(([k, v]) => [k, v.id])); this.hands.set(prog, w); }
-    const id = w.get(a);
-    return id && this.usable(id) && !this.net.syms.find((n) => n.s.id === id)!.def.sim!.plc ? { id, ch: 0 } : undefined;
+    const id = w.get(a), on = id && this.usable(id) ? this.net.syms.find((n) => n.s.id === id)!.def.sim! : undefined;
+    // Les touches d'un clavier se choisissent sur le schéma.
+    return id && on && !on.plc && on.by !== 'pad' ? { id, ch: 0 } : undefined;
   }
   /** Inverse un bit de mémoire d'un programme. */
   poke(prog: string, a: string) { if (this.prog?.poke(prog, a)) { this.stable = null; this.step(this.now); } }
@@ -401,8 +402,9 @@ export class Engine {
   }
 
   /** Avance la simulation jusqu'à l'instant `t` (ms). */
-  step(t: number): SimFrame {
-    const fl = this.fluid, pr = this.prog?.any ? this.prog : undefined, from = this.now;
+  /** Avance jusqu'à l'instant `t`. `limit` : temps de calcul à ne pas dépasser, en ms ; la simulation s'arrête alors avant, à l'instant `time`. */
+  step(t: number, limit = Infinity): SimFrame {
+    const fl = this.fluid, pr = this.prog?.any ? this.prog : undefined, from = this.now, start = limit < Infinity ? performance.now() : 0;
     if (!fl && !pr) { if (this.held.size) { this.now = t; this.fingers(); } return (this.frame = this.elec = this.run(t)); }
     // Les vérins avancent par petits pas : leurs capteurs doivent être vus à temps par le schéma électrique.
     // Un programme fait un cycle toutes les 10 ms, et au moins un à chaque appui, aussi bref soit-il.
@@ -414,6 +416,7 @@ export class Engine {
       // Un croquis peut commander une broche et lire aussitôt ce qui en résulte, comme pour un clavier : il attend alors le nouveau régime.
       if (pr) for (let more = pr.scan(this.now), k = 1; more; more = pr.resume(this.now, k++ >= SOLVES)) { this.stable = null; this.elec = e = this.run(this.now); }
       fl?.step((t - from) / n / 1000);
+      if (limit < Infinity && performance.now() - start > limit) break;
     }
     this.elec = e;
     const rev = pr?.rev ?? 0;
@@ -430,6 +433,7 @@ export class Engine {
   }
   private last?: SimFrame;
   private rev = 0;
+  get time() { return this.now; }
 
   /** Régime électrique à l'instant `t`. */
   private run(t: number): SimFrame {

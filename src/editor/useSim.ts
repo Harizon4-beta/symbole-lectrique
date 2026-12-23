@@ -2,19 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import type { Project } from '../model/types';
 import { EMPTY_FRAME, Engine, type SimFrame } from '../sim/engine';
 
-/** Plus long saut du temps simulé, en ms : au retour d'une page masquée, la simulation reprend où elle en était. */
-const LEAP = 500;
+/** Plus long saut du temps simulé, en ms : au retour d'une page masquée, la simulation reprend où elle en était. `WORK` : temps de calcul à chaque image ; un schéma trop lourd tourne au ralenti, sans bloquer l'écran. */
+const LEAP = 500, WORK = 30;
 
 /** Fait tourner la simulation tant que `active` est vrai. */
 export function useSim(project: Project | null, active: boolean) {
   const eng = useRef<Engine | null>(null);
   const [frame, setFrame] = useState<SimFrame>(EMPTY_FRAME);
   const clock = useRef({ real: 0, sim: 0 });
-  const tick = () => {
-    const c = clock.current, now = performance.now();
-    c.sim += Math.min(LEAP, now - c.real);
+  const go = (e: Engine) => {
+    const c = clock.current, now = performance.now(), f = e.step(c.sim + Math.min(LEAP, now - c.real), WORK);
+    c.sim = e.time;
     c.real = now;
-    return c.sim;
+    return f;
   };
   useEffect(() => {
     if (!active || !project) { eng.current = null; setFrame(EMPTY_FRAME); return; }
@@ -22,13 +22,13 @@ export function useSim(project: Project | null, active: boolean) {
     eng.current = e;
     clock.current = { real: performance.now(), sim: 0 };
     setFrame(e.frame);
-    const id = setInterval(() => setFrame(e.step(tick())), 50);
+    const id = setInterval(() => setFrame(go(e)), 50);
     return () => clearInterval(id);
   }, [active, project]);
   const act = (fn: (e: Engine) => void) => {
     const e = eng.current;
     if (!e) return;
-    e.step(tick());
+    go(e);
     fn(e);
     setFrame(e.frame);
   };

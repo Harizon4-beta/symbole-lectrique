@@ -1,8 +1,8 @@
 import {
   Cable, CircleHelp, CloudOff, Download, Files, Frame, Hand, House, ListChecks, LoaderCircle, Maximize, Minus, MousePointer2, PencilRuler, Play, Plus, Redo2, Settings2, Shapes, Square, SquareDashedMousePointer,
-  SquareTerminal, Table2, TriangleAlert, Type, Undo2, Zap, Check, RotateCcw,
+  SquareTerminal, Table2, TriangleAlert, Type, Undo2, X, Zap, Check, RotateCcw,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   addFolio, closeProject, copySel, duplicateSel, flush, hasClip, paste, patchProject, redo, removeSel, rotateSel, setFolio, undo, useApp, type Panel, type Tool,
 } from '../store/app';
@@ -49,9 +49,13 @@ function TopBar({ name }: { name: string }) {
   );
 }
 
+/** Messages montrés d'abord : le schéma reste visible. */
+const FEW = 2;
 /** État de la simulation : défauts et appareils en service sur tous les folios. */
 function SimBar({ sim, p, prog }: { sim: Sim; p: Project; /** programme affiché seul */ prog: boolean }) {
   const f = sim.frame, fluid = useMemo(() => allSyms(p).some((d) => isFluid(d.def)), [p]);
+  /** Conseils déjà lus et refermés ; `more` : tous montrés, au lieu des premiers. */
+  const [read, setRead] = useState<string[]>([]), [more, setMore] = useState(false), says = f.warnings.filter((w) => !read.includes(w)), few = more ? says : says.slice(0, FEW);
   const active = useMemo(() => {
     const out = new Map<string, string>();
     for (const { s, def } of allSyms(p)) {
@@ -68,7 +72,12 @@ function SimBar({ sim, p, prog }: { sim: Sim; p: Project; /** programme affiché
       ) : (
         <div className="live"><span className="chips">{active.length ? active.map(([t, c]) => <i key={t} className={`act ${c}`}>{t}</i>) : <span>{prog ? 'Touchez un contact du programme pour l’actionner' : `Touchez un bouton, un ${fluid ? 'distributeur ou une source' : 'capteur ou un disjoncteur'} pour l’actionner`}</span>}</span><button className="ico" onClick={sim.reset} aria-label="Remettre au repos" title="Remettre au repos"><RotateCcw size={18} /></button></div>
       )}
-      {!f.short && f.warnings.map((w) => <div key={w} className="warn"><TriangleAlert size={18} />{w}</div>)}
+      {!f.short && says.length > 0 && (
+        <div className="warns">
+          {few.map((w) => <div key={w} className="warn"><TriangleAlert size={18} /><span>{w}</span><button className="ico" aria-label="Masquer ce message" onClick={() => setRead([...read, w])}><X size={18} /></button></div>)}
+          {says.length > few.length && <button className="mini" onClick={() => setMore(true)}>{says.length - few.length === 1 ? 'Voir un autre message' : `Voir ${says.length - few.length} autres messages`}</button>}
+        </div>
+      )}
     </div>
   );
 }

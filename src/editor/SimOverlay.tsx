@@ -2,9 +2,10 @@ import type { Folio, SymbolDef } from '../model/types';
 import { symBox, termPositions, tf } from '../model/geom';
 import type { SimFrame } from '../sim/engine';
 import { FONT } from '../render/SymbolG';
+import { ScreenView, screenAt } from './Screens';
 
 /** Repères visuels de la simulation : organes manœuvrables, moteurs, mesures, décomptes. */
-export function SimOverlay({ folio, def, frame, usable }: { folio: Folio; def: (id: string) => SymbolDef; frame: SimFrame; usable: (id: string) => boolean }) {
+export function SimOverlay({ folio, def, frame, usable, width }: { folio: Folio; def: (id: string) => SymbolDef; frame: SimFrame; usable: (id: string) => boolean; width: number }) {
   return (
     <g>
       {folio.syms.map((s) => {
@@ -50,6 +51,8 @@ export function SimOverlay({ folio, def, frame, usable }: { folio: Folio; def: (
           const w = read.length * 7 + 14;
           out.push(<g key="r" transform={`translate(${b.x + b.w + 8} ${b.y + b.h / 2 + (frame.timers.has(s.id) ? 22 : 0)})`}><rect y={-11} width={w} height={20} rx={5} fill="#1b1f3b" /><text x={w / 2} y={4} textAnchor="middle" fontFamily={FONT} fontWeight={700} fontSize={13} fill="#fff">{read}</text></g>);
         }
+        const screen = frame.screens.get(s.id);
+        if (screen) { const z = screenAt(screen, d, s, width); out.push(<g key="e" data-screen={s.id} transform={`translate(${z.x} ${z.y})`}><ScreenView s={screen} /></g>); }
         return out.length ? <g key={s.id}>{out}</g> : null;
       })}
     </g>
