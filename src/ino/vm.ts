@@ -3,7 +3,6 @@ import { ADD, BACK, BIN, CALL, CMP, COPY, CST, CV, DUP, DivZero, GET, GETG, GETL
 import { I16, I32, isWide } from './types';
 
 /** Fonction écrite en TypeScript. `s[i]` est sa première valeur, `n` leur nombre. Rend sa valeur, ou `AGAIN` pour être rappelée quand la carte aura avancé. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Native = (m: Vm, s: any[], i: number, n: number) => Val | void | typeof AGAIN;
 export const AGAIN = Symbol('again');
 /** Arrêt du croquis, avec la raison à montrer. */

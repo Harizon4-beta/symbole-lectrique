@@ -16,7 +16,8 @@ export interface Ref extends Base { k: 'ref'; to: T }
 /** `n` : nombre de cases, -1 tant qu'il n'est pas connu ; `dim` : ce qui le donne. */
 export interface Arr extends Base { k: 'arr'; of: T; n: number; dim?: Ex }
 export interface FnT extends Base { k: 'fn'; ret: T; args: T[]; rest?: boolean }
-export interface Auto extends Base { k: 'auto' }
+/** `n` : type que choisit un modèle de fonction (template <typename T>). */
+export interface Auto extends Base { k: 'auto'; n?: string }
 export interface Field { n: string; t: T; off: number; init?: Init; p: Tok; priv?: boolean }
 /** Structure ou classe. Une bibliothèque simulée est une classe dont les fonctions sans corps sont écrites en TypeScript. */
 export interface Rec extends Base {
@@ -39,13 +40,17 @@ export interface Fn {
   inits: { n: string; l: Ex[]; p: Tok }[];
   /** Numéro de la fonction dans le code, et rang de la fonction interne qui la réalise. */
   id: number; nat?: number; end?: Tok;
+  /** Modèle de fonction : ses types à choisir, ce qui en écrit une version, et celles déjà écrites. */
+  tps?: string[]; make?: (l: T[]) => Fn; made?: { l: T[]; f: Fn }[];
+  /** Fonction anonyme : variables de la fonction qui l'entoure, qu'elle ne peut pas lire. */
+  sees?: Set<string>;
 }
 
 /* ── Expressions, instructions ── */
 export type Ex = { p: Tok } & (
   { k: 'num'; v: number | bigint; t: Num } | { k: 'str'; v: string; flash?: boolean } | { k: 'id'; n: string; glob?: boolean } | { k: 'scope'; c: string; n: string; t: T } | { k: 'this' } | { k: 'nil' }
   | { k: 'un'; f: string; x: Ex } | { k: 'post'; f: string; x: Ex } | { k: 'bin'; f: string; a: Ex; b: Ex } | { k: 'set'; f: string; a: Ex; b: Ex } | { k: 'if'; c: Ex; a: Ex; b: Ex }
-  | { k: 'call'; f: Ex; l: Ex[] } | { k: 'idx'; x: Ex; i: Ex } | { k: 'dot'; x: Ex; n: string; arrow: boolean }
+  | { k: 'call'; f: Ex; l: Ex[]; given?: T[] } | { k: 'idx'; x: Ex; i: Ex } | { k: 'dot'; x: Ex; n: string; arrow: boolean }
   | { k: 'cast'; t: T; x: Ex } | { k: 'make'; t: T; l: Ex[] } | { k: 'size'; t?: T; x?: Ex } | { k: 'new'; t: T; n?: Ex; l: Ex[] } | { k: 'del'; x: Ex }
   | { k: 'list'; l: { n?: string; x: Ex }[]; end: Tok } | { k: 'fn'; f: Fn });
 /** `= x`, `(a, b)` ou `{ … }`. */
@@ -109,6 +114,7 @@ export function show(t: T): string {
     case 'arr': return `${show(t.of)}[${t.n >= 0 ? t.n : ''}]`;
     case 'rec': return c + (t.n || 'struct');
     case 'fn': return `${show(t.ret)} (${t.args.map(show).join(', ')})`;
+    case 'auto': return c + (t.n ?? 'auto');
     default: return t.k;
   }
 }

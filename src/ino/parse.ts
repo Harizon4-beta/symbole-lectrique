@@ -304,7 +304,7 @@ export class Parser {
         if ((v.v === 'public' || v.v === 'private' || v.v === 'protected') && this.is(':', 1)) { priv = v.v !== 'public'; this.i += 2; continue; }
         if (this.eat(';')) continue;
         if (v.v === 'friend') { while (!this.is(';') && !this.is('{')) { if (this.tok.k === 'end') throw this.bad(); this.i++; } this.i++; continue; }
-        if (v.v === 'template') throw this.no(v, 'Modèle (template)');
+        if (v.v === 'template') { r.fns.push(this.model(r, priv)); continue; }
         if (v.v === 'using') { this.using(); continue; }
         this.member(r, priv);
       }
@@ -374,6 +374,41 @@ export class Parser {
     }
     if (this.is('{')) this.body(f); else if (!f.body || f.gone) this.need(';'); else this.eat(';');
   }
+  /** Noms des modèles de fonctions déjà lus. */
+  private models = new Set<string>();
+  /** Modèle de fonction, « template <typename T> … ». Il se relit avec les vrais types à chaque nouvel emploi. */
+  private model(rec?: Rec, priv = false): Fn {
+    const p = this.t[this.i++], tps: string[] = [];
+    this.need('<');
+    while (!this.is('>')) {
+      if (!(this.eat('typename') ?? this.eat('class'))) throw this.no(this.tok, 'Modèle (template) réglé par une valeur');
+      tps.push(this.name());
+      if (this.eat('=')) this.type();
+      if (!this.eat(',')) break;
+    }
+    this.need('>');
+    if (this.is('class') || this.is('struct')) throw this.no(p, 'Modèle de classe (template)');
+    const at = this.i, once = (l?: T[]): Fn => this.in(() => {
+      tps.forEach((n, i) => this.set(n, l?.[i] ?? { k: 'auto', n }));
+      const q = this.tok, s = this.spec();
+      if (!s.t) throw this.unknown() ?? this.bad(q);
+      const d = this.declarator(s.t);
+      if (d.c || !this.is('(')) throw this.no(q, 'Modèle (template)');
+      this.models.add(d.n);
+      const f = this.fn(d.n, d.t, d.p, rec, s, priv);
+      this.finish(f);
+      return f;
+    });
+    const f = once();
+    f.tps = tps;
+    f.make = (l) => {
+      const { i, scopes, rec: r, fnName, open, notes } = this;
+      this.i = at; this.scopes = [scopes[0]]; this.rec = rec; this.fnName = ''; this.open = [];
+      const n = notes.length;
+      try { return once(l); } finally { this.i = i; this.scopes = scopes; this.rec = r; this.fnName = fnName; this.open = open; notes.length = n; }
+    };
+    return f;
+  }
   private body(f: Fn) {
     const up = this.fnName, rec = this.rec;
     this.fnName = f.rec && f.n !== f.rec.n ? `${f.rec.n}::${f.n}` : f.n;
@@ -395,7 +430,7 @@ export class Parser {
       if (this.eat(';')) continue;
       if (this.is('}')) throw faultAt(p, 'Il y a une accolade } de trop, ou il manque une accolade { plus haut');
       if (this.is('using')) { this.using(); continue; }
-      if (this.is('template')) throw this.no(p, 'Modèle (template)');
+      if (this.is('template')) { out.push({ k: 'fn', f: this.model() }); continue; }
       if (this.is('namespace')) throw this.no(p, 'Espace de noms (namespace)');
       if (this.is('extern') && this.peek(1).k === 'str' && this.is('{', 2)) { this.i += 3; continue; }
       if (this.is('ISR') && this.is('(', 1)) throw this.no(p, 'Interruption écrite avec ISR(…)');
@@ -468,7 +503,7 @@ export class Parser {
   /** La parenthèse ouvre-t-elle une liste de paramètres, plutôt que les valeurs données à un constructeur ? */
   private isParams(t: T): boolean {
     if (t.k === 'void' || this.is(')', 1) || this.is('...', 1)) return true;
-    if (this.isType(1)) { const m = this.named(1), x = this.peek(1 + (m?.len ?? 1)); return !(x.v === '(' && !this.is('*', 2 + (m?.len ?? 1))); }
+    if (this.isType(1)) { const m = this.named(1), k = 1 + (m?.len ?? 1), x = this.peek(k); return x.v !== '::' && !(x.v === '(' && !this.is('*', k + 1)); }
     return this.after() === '{';
   }
   /** Ce qui suit la parenthèse fermante qui répond à la prochaine parenthèse ouvrante. */
@@ -716,7 +751,21 @@ export class Parser {
         if (q.k !== 'id') throw faultAt(p, `Il manque un nom après ${p.v === '.' ? 'le point' : 'la flèche'}`);
         this.i++;
         x = { k: 'dot', x, n: this.eat('::') ? this.name() : q.v, arrow: p.v === '->', p: q };
-      } else if (p.v === '++' || p.v === '--') { this.i++; x = { k: 'post', f: p.v, x, p }; } else return x;
+      } else if (p.v === '++' || p.v === '--') { this.i++; x = { k: 'post', f: p.v, x, p }; }
+      else if (p.v === '<' && x.k === 'dot' && x.n === 'addLeds') {
+        // Bibliothèque FastLED : les réglages entre < > sont des valeurs comme les autres.
+        const l: Ex[] = [];
+        this.i++;
+        do l.push(this.binary(7)); while (this.eat(','));
+        this.need('>'); this.need('(');
+        x = { k: 'call', f: x, l: [...l, ...this.args(')')], p: x.p };
+      } else if (p.v === '<' && (x.k === 'id' || x.k === 'dot') && this.models.has(x.n) && this.isType(1)) {
+        const given: T[] = [];
+        this.i++;
+        do given.push(this.type()); while (this.eat(','));
+        this.need('>'); this.need('(');
+        x = { k: 'call', f: x, l: this.args(')'), given, p: x.p };
+      } else return x;
       this.paren = false;
     }
   }

@@ -1,6 +1,7 @@
 import { MODELS, type Board, type Model } from './board';
 import { Checker, type Built } from './check';
 import { Fault, Pre, scan, type Note, type Tok } from './lex';
+import { LIB_NATIVES, library } from './libs';
 import { CORE_NATIVES } from './natives';
 import { Parser } from './parse';
 import { CORE, PINS } from './prelude';
@@ -11,7 +12,7 @@ import type { Native } from './vm';
 export interface Result { errors: Note[]; notes: Note[]; missing: { name: string; line: number }[]; code?: Built }
 
 /* Fonctions internes, dans un ordre fixe : le code traduit les désigne par leur rang. */
-const NATIVES: Record<string, Native> = { ...CORE_NATIVES } as unknown as Record<string, Native>;
+const NATIVES: Record<string, Native> = { ...CORE_NATIVES, ...LIB_NATIVES } as unknown as Record<string, Native>;
 const KEYS = Object.keys(NATIVES), RANK = new Map(KEYS.map((k, i) => [k, i]));
 export const natives: Native[] = KEYS.map((k) => NATIVES[k]);
 /** Fonction interne qui réalise `f`. */
@@ -25,13 +26,16 @@ let core: Tok[] | undefined;
 const headers = new Map<string, Tok[]>();
 /** Fichiers d'en-tête toujours présents : ce qu'ils apportent est déjà là. */
 const PLAIN = new Set(['Arduino.h', 'WProgram.h', 'stdint.h', 'stdlib.h', 'string.h', 'stdio.h', 'math.h', 'ctype.h', 'stdbool.h', 'stddef.h', 'limits.h', 'float.h', 'inttypes.h', 'avr/pgmspace.h', 'pgmspace.h', 'binary.h', 'WString.h', 'Print.h', 'Stream.h', 'HardwareSerial.h', 'cmath', 'cstdint', 'cstdlib', 'cstring', 'cstdio', 'algorithm', 'assert.h', 'math.hpp']);
-export const LIBS: Record<string, string> = {};
 
 export function build(text: string, model: Model): Result {
   const { esp } = MODELS[model], out: Result = { errors: [], notes: [], missing: [] };
   core ??= scan(CORE, 1);
-  const pre = new Pre((n) => { if (PLAIN.has(n)) return []; const s = LIBS[n]; if (s === undefined) return null; let t = headers.get(n); if (!t) headers.set(n, t = scan(s, 1)); return t; });
+  const pre = new Pre((n) => { if (PLAIN.has(n)) return []; const s = library(n); if (s === undefined) return null; let t = headers.get(n); if (!t) headers.set(n, t = scan(s, 1)); return t; });
   for (const [k, v] of esp ? [['ESP32', '1'], ['ARDUINO_ARCH_ESP32', '1'], [model === 'c3' ? 'ESP32C3' : 'ESP32S3', '1'], ['__cpu', model === 'c3' ? '160' : '240'], ['__chip', model === 'c3' ? '"ESP32-C3"' : '"ESP32-S3"']] : [['__AVR__', '1'], ['ARDUINO_ARCH_AVR', '1'], ['__AVR_ATmega328P__', '1'], [model === 'uno' ? 'ARDUINO_AVR_UNO' : 'ARDUINO_AVR_NANO', '1']]) pre.define(k, v);
+  // Date et heure de la traduction, comme les donne le compilateur : « Dec 25 2026 » et « 08:30:00 ».
+  const now = new Date(), two = (n: number) => String(n).padStart(2, '0');
+  pre.define('__DATE__', `"${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][now.getMonth()]} ${String(now.getDate()).padStart(2)} ${now.getFullYear()}"`);
+  pre.define('__TIME__', `"${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}"`);
   try {
     const toks = [...pre.run(core), ...pre.run(scan(PINS[esp ? (model === 'c3' ? 'c3' : 's3') : 'uno'], 1))], known = new Set(pre.macros.keys());
     toks.push(...pre.run(scan(text)));

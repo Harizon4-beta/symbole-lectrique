@@ -15,9 +15,9 @@ export const MODELS: Record<Model, Spec> = {
 
 /**
  * Appareil du schéma raccordé à une broche. `kind` : son symbole ; `n` : la borne raccordée ; `on` : il est alimenté ; `at`, `says` : réglage choisi au doigt,
- * par exemple 2 et « 25 °C · 60 % » ; `far` : une résistance les sépare.
+ * par exemple 2 et « 25 °C · 60 % » ; `far` : une résistance les sépare ; `volts(n)` : tension d'une de ses bornes ; `next(n)` : ce qui y est raccordé.
  */
-export interface Part { id: string; tag: string; kind: string; n: string; on: boolean; at: number; says: string; far: boolean; volts(n: string): number }
+export interface Part { id: string; tag: string; kind: string; n: string; on: boolean; at: number; says: string; far: boolean; volts(n: string): number; next(n: string): Part[] }
 /** Ce que le schéma offre à la carte. Les broches sont désignées par leur numéro dans le programme : A0 est la broche 14 d'un Arduino UNO. */
 export interface Wires {
   /** Niveau lu sur une broche : 0 ou 1. */
@@ -41,6 +41,7 @@ export interface Port { m: 'in' | 'up' | 'down' | 'out'; v: number; hz?: number;
 export type Screen =
   | { k: 'lcd'; cols: number; rows: number; cells: number[]; cg: number[]; light: boolean; cursor: number }
   | { k: 'dots'; w: number; h: number; bits: Uint8Array; invert: boolean }
+  | { k: 'pix'; w: number; h: number; px: Uint16Array; rot: number; n: number }
   | { k: 'digits'; segs: number[]; bright: number }
   | { k: 'leds'; rgb: string[] };
 interface Edge { t: number; v: number }
@@ -65,12 +66,18 @@ export class Board {
   adc: number;
   /** Suites de nombres au hasard : celle d'une carte Arduino, et celle d'un ESP32 après randomSeed(). */
   seed = 1; wide = 1n; seeded = false; dice = 1;
-  /** Écrans et bornes commandées à travers un module. `rev` change avec eux. */
+  /** Écrans, et bornes commandées à travers un module. `rev` change avec les premiers, `turned` dit que les secondes viennent de changer. */
   readonly screens = new Map<string, Screen>();
   readonly outs = new Map<string, Map<string, Port>>();
   rev = 0;
+  turned = false;
   /** Objets d'un croquis tenus par une bibliothèque : `at` est leur adresse. */
   readonly kept = new Map<string, unknown>();
+  /** Ce qui survit à une coupure de courant : mémoire EEPROM, heure d'une horloge à pile. */
+  private readonly saved = new Map<string, unknown>();
+  /** Heure de la tablette au début de la simulation, et instant de la mise sous tension, en ms. */
+  clock = Date.now() - new Date().getTimezoneOffset() * 60000;
+  t0 = 0;
   private edges = new Map<number, Edge[]>();
   private watched = new Map<number, Watch>();
   private uarts = new Map<number, Uart>();
@@ -81,7 +88,7 @@ export class Board {
   constructor(readonly model: Model, readonly wires: Wires = BARE) { this.spec = MODELS[model]; this.adc = this.spec.adcMax; }
   reset() {
     for (const l of [this.ports, this.shown, this.dirty, this.inputs, this.screens, this.outs, this.kept, this.edges, this.watched, this.uarts, this.sinks, this.queues, this.bits]) l.clear();
-    this.adc = this.spec.adcMax; this.seed = this.dice = 1; this.wide = 1n; this.seeded = this.calm = false; this.rev++;
+    this.adc = this.spec.adcMax; this.seed = this.dice = 1; this.wide = 1n; this.seeded = this.calm = this.turned = false; this.rev++;
   }
 
   /* ── Broches ── */
@@ -190,7 +197,8 @@ export class Board {
   /* ── Ce que voit le schéma ── */
   /** À la fin d'une tranche de temps. Vrai si le schéma doit être recalculé. */
   settle(m: M): boolean {
-    let moved = false;
+    let moved = this.turned;
+    this.turned = false;
     for (const [pin, p] of this.ports) if (p.end && m.us >= p.end) this.set(m, pin, { m: 'out', v: 0 });
     for (const pin of new Set([...this.dirty, ...this.edges.keys()])) {
       const p = this.waves(pin, m.us) ?? this.ports.get(pin)!;
@@ -262,6 +270,10 @@ export class Board {
   near(pin: number, ...kinds: string[]): Part | undefined { return this.wires.parts(pin).find((p) => kinds.includes(p.kind)); }
   /** Garde un objet d'une bibliothèque d'un appel à l'autre. */
   keep<T>(key: string, make: () => T): T { let v = this.kept.get(key) as T | undefined; if (v === undefined) this.kept.set(key, v = make()); return v; }
+  /** Garde une donnée même après une coupure de courant. */
+  last<T>(key: string, make: () => T): T { let v = this.saved.get(key) as T | undefined; if (v === undefined) this.saved.set(key, v = make()); return v; }
+  /** Heure et date, en ms comme Date.UTC. */
+  date(m: M) { return this.clock + this.t0 + m.us / 1000; }
   show(id: string, s: Screen) { this.screens.set(id, s); this.rev++; }
 }
 /** Nombres écrits dans le réglage d'un capteur : « 25 °C · 60 % » donne 25 et 60. */

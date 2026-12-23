@@ -163,6 +163,7 @@ unsigned long millis();
 unsigned long micros();
 void delay(unsigned long ms);
 void delayMicroseconds(unsigned int us);
+void __usleep(unsigned long us);
 void yield() {}
 unsigned long pulseIn(uint8_t pin, uint8_t state, unsigned long timeout = 1000000L);
 unsigned long pulseInLong(uint8_t pin, uint8_t state, unsigned long timeout = 1000000L) { return pulseIn(pin, state, timeout); }

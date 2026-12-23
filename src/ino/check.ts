@@ -202,6 +202,7 @@ export class Checker {
     this.seen.add(n);
     if (OBJECT[n] ?? homeOf(n)) return faultAt(p, `« ${n} » vient d’une bibliothèque : ajoutez #include <${OBJECT[n] ?? homeOf(n)}> en haut du croquis`);
     const all = new Set<string>([...this.scopes.flatMap((s) => [...s.m.keys()]), ...(this.fn?.rec ? [...this.fn.rec.fields, ...this.fn.rec.fns].map((f) => f.n) : []), ...[...this.glob.keys(), ...this.macros].filter((k) => !k.startsWith('_') && !k.includes('::'))]);
+    if (this.fn?.sees?.has(n)) return faultAt(p, `« ${n} » appartient à la fonction qui entoure celle-ci : l’application ne sait pas la lui transmettre. Déclarez « ${n} » en haut du croquis`);
     const near = nearest(n, [...all].filter((k) => { const s = this.local(k) ?? this.glob.get(k); return !s || !call || s.k === 'fn'; })) ?? nearest(n, all);
     const hint = near ? `. Vouliez-vous écrire « ${near} » ?` : '';
     return faultAt(p, call ? `La fonction « ${n} » n’existe pas${hint || ' : écrivez-la, ou ajoutez la bibliothèque (#include) qui l’apporte'}` : `« ${n} » n’est pas déclaré${hint || ' : ajoutez par exemple « int ' + n + ' = 0; » avant de l’utiliser'}`);
@@ -407,7 +408,39 @@ export class Checker {
     if (f.id < 0) { f.id = this.entries.length; this.entries.push({ name: f.rec && f.n !== f.rec.n ? `${f.rec.n}::${f.n}` : f.n, pc: -1, frame: 0, args: [], line: f.p.line, lib: f.lib }); this.queue.push(f); }
     return f.id;
   }
-  private pick(l: Fn[], args: V[], p: Tok, n: string, self?: V): Fn {
+  /** Modèles de fonctions : remplacés par leur version pour ces valeurs. */
+  private versions(l: Fn[], args: V[], given?: T[]): Fn[] { return l.some((f) => f.make) ? l.flatMap((f) => (f.make ? this.version(f, args, given) ?? [] : [f])) : l; }
+  private version(f: Fn, args: V[], given: T[] = []): Fn | undefined {
+    if (args.length > f.ps.length || args.length < f.ps.filter((q) => !q.def).length) return undefined;
+    const m = new Map<string, T>(), free = (t: T): boolean => (t.k === 'auto' ? !!t.n : t.k === 'ptr' || t.k === 'ref' ? free(t.to) : t.k === 'arr' && free(t.of));
+    f.tps!.forEach((n, i) => { if (given[i]) m.set(n, given[i]); });
+    const fit = (q: T, a: T): boolean => {
+      if (q.k === 'ptr') return a.k === 'ptr' && fit(q.to, a.to);
+      if (q.k === 'arr') return a.k === 'arr' && fit(q.of, a.of);
+      if (q.k !== 'auto') return true;
+      const t = q.cst ? plain(a) : a, was = m.get(q.n!);
+      if (!was) m.set(q.n!, t);
+      return !was || !!given.length || same(was, t);
+    };
+    for (const [i, a] of args.entries()) {
+      const q = f.ps[i].t;
+      if (!free(q)) continue;
+      if (a.list) return undefined;
+      const t: T = a.fns ? ptr(this.fnT(a.fns[0])) : a.t;
+      if (!(q.k === 'ref' ? fit(q.to, t) : fit(q, t.k === 'arr' ? ptr(t.of) : plain(t)))) return undefined;
+    }
+    const l = f.tps!.map((n) => m.get(n));
+    if (l.some((t) => !t || t.k === 'void')) return undefined;
+    const known = (f.made ??= []).find((x) => x.l.every((t, i) => same(t, l[i]!) && !t.cst === !l[i]!.cst));
+    if (known) return known.f;
+    const g = f.make!(l as T[]);
+    this.signature(g);
+    f.made.push({ l: l as T[], f: g });
+    return g;
+  }
+  private pick(from: Fn[], args: V[], p: Tok, n: string, self?: V, given?: T[]): Fn {
+    const l = this.versions(from, args, given);
+    if (!l.length) throw faultAt(p, `« ${n} » n’accepte pas ces valeurs (${args.map((a) => (a.list ? '{…}' : show(plain(a.t)))).join(', ')}) : ${this.forms(from)}`);
     const ok = l.filter((f) => !f.gone && args.length >= f.ps.filter((q) => !q.def).length && (f.rest || args.length <= f.ps.length));
     if (!ok.length) {
       const f = l[0], need = f.ps.filter((q) => !q.def).length, c = f.n === f.rec?.n;
@@ -643,7 +676,7 @@ export class Checker {
         l.push({ o: 'call', f: this.lib('free'), l: [at], p });
         return { t: VOID, lv: false, x: { o: 'seq', l }, p };
       }
-      case 'fn': { const f = e.f; this.signature(f); if (f.ret.k === 'auto') this.deduce(f); return { t: VOID, lv: false, x: num(0), p, fns: [f] }; }
+      case 'fn': { const f = e.f; f.sees ??= new Set(this.scopes.flatMap((s) => [...s.m.keys()])); this.signature(f); if (f.ret.k === 'auto') this.deduce(f); return { t: VOID, lv: false, x: num(0), p, fns: [f] }; }
     }
   }
   private lib(n: string): Fn { const s = this.glob.get(n); if (s?.k !== 'fn') throw new Error(n); return s.l.find((f) => f.lib) ?? s.l[0]; }
@@ -746,7 +779,7 @@ export class Checker {
   /** Opération entre objets, écrite dans leur classe ou à côté. */
   private overload(f: string, a: V, b: V, p: Tok): V | undefined {
     if (a.fns || b.fns || (a.t.k !== 'rec' && b.t.k !== 'rec')) return undefined;
-    const n = `operator${f}`, own = this.methods(a.t, n), s = this.glob.get(n), free = s?.k === 'fn' ? s.l : [];
+    const n = `operator${f}`, own = this.versions(this.methods(a.t, n), [b]), s = this.glob.get(n), free = s?.k === 'fn' ? this.versions(s.l, [a, b]) : [];
     if (!own.length && !free.length) return undefined;
     // Les fonctions de la classe se comparent aux autres comme si l'objet était leur première valeur.
     const score = (g: Fn, l: V[]) => l.map((x, i) => (g.ps[i] ? this.cost(x, g.ps[i].t) : Infinity));
@@ -868,7 +901,7 @@ export class Checker {
     if (g.k === 'id' && !this.local(g.n) && this.g.esp && (g.n === 'min' || g.n === 'max') && !(this.glob.get(g.n)?.k === 'fn' && (this.glob.get(g.n) as { l: Fn[] }).l.some((f) => !f.lib))) return this.least(e, g.n);
     const v = g.k === 'id' ? this.name(g.n, g.p, true, g.glob) : g.k === 'dot' ? this.callee(g) : this.ex(g), args = e.l.map((x) => this.ex(x));
     if (v.fns) {
-      const f = this.pick(v.fns, args, g.p, v.fns[0].n, v.self?.raw ? undefined : v.self);
+      const f = this.pick(v.fns, args, g.p, v.fns[0].n, v.self?.raw ? undefined : v.self, e.given);
       return this.invoke(f, v.self, args, g.k === 'dot' ? g.p : p);
     }
     if (v.t.k === 'rec') { const l = this.methods(v.t, 'operator()'); if (l.length) return this.invoke(this.pick(l, args, p, '( )', v), v, args, p); }
@@ -1212,7 +1245,9 @@ export class Checker {
     // Essai à blanc : la traduction est effacée ensuite, seul le type trouvé est gardé.
     const g = this.gen, was = { fn: this.fn, frame: this.frame, max: this.max, scopes: this.scopes, loops: this.loops, line: g.line }, n = g.code.length, id = f.id, el = this.errors.length, nl = this.notes.length;
     f.id = this.entries.push({ name: AUTO, pc: -1, frame: 0, args: [], line: 0, lib: true }) - 1;
-    try { this.body(f); } finally { this.entries.pop(); f.id = id; g.code.length = g.lines.length = n; Object.assign(this, was); g.line = was.line; this.errors.length = el; this.notes.length = nl; }
+    try { this.body(f); } finally { this.entries.pop(); f.id = id; g.code.length = g.lines.length = n; Object.assign(this, was); g.line = was.line; this.notes.length = nl; }
+    // Une erreur dans la fonction suffit : elle ne doit pas en provoquer une autre là où sa valeur sert.
+    if (this.errors.length > el) f.ret = this.num.int;
   }
 
   /* ── Croquis entier ── */
@@ -1244,8 +1279,8 @@ export class Checker {
       g.to(JMP, top);
     }
     this.entries[main].frame = this.up(frame, 8) + 8;
-    for (const s of this.glob.values()) if (s.k === 'fn') for (const f of s.l) if (!f.lib && f.body) this.use(f);
-    for (const r of this.recs) if (!r.lib) for (const f of r.fns) if (f.body) this.use(f);
+    for (const s of this.glob.values()) if (s.k === 'fn') for (const f of s.l) if (!f.lib && f.body && !f.make) this.use(f);
+    for (const r of this.recs) if (!r.lib) for (const f of r.fns) if (f.body && !f.make) this.use(f);
     for (let f = this.queue.shift(); f; f = this.queue.shift()) { const h = f; this.safe(() => (h.body ? this.body(h) : this.stub(h))); }
     g.stop();
     this.map.heap = this.up(this.ram, 8);

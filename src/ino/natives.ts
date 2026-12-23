@@ -6,7 +6,6 @@ import { AGAIN, Halt, type Vm } from './vm';
 /* Fonctions internes de la carte. La clé est le nom de la fonction, « Classe.fonction » pour un objet dont `s[i]` est l'adresse, et ses types s'il en faut. */
 
 type M = Vm<Board>;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Fn = (m: M, s: any[], i: number, n: number) => Val | void | typeof AGAIN;
 const bool = (b: boolean) => (b ? 1 : 0), single = (m: M) => !m.b.target.esp;
 const one = (f: (x: number) => number): Fn => (_m, s, i) => f(s[i]), pair = (f: (x: number, y: number) => number): Fn => (_m, s, i) => f(s[i], s[i + 1]);
@@ -27,7 +26,7 @@ export const CORE_NATIVES: Record<string, Fn> = {
   esp_timer_get_time: (m) => BigInt(Math.floor(m.us)),
   delay: (m, s, i) => m.sleep(s[i] * 1000),
   vTaskDelay: (m, s, i) => m.sleep(s[i] * 1000),
-  delayMicroseconds: (m, s, i) => m.sleep(s[i]),
+  delayMicroseconds: (m, s, i) => m.sleep(s[i]), __usleep: (m, s, i) => m.sleep(s[i]),
 
   /* ── Broches ── */
   pinMode: (m, s, i) => m.host.mode(m, s[i], s[i + 1]),

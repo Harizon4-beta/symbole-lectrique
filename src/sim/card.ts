@@ -77,7 +77,7 @@ export class Card {
 
   /** Avance jusqu'à l'instant `now` (ms). Vrai si le schéma doit être recalculé. */
   scan(now: number, on: boolean): boolean {
-    if (on !== this.run) { this.reset(); this.run = on; this.t0 = now; if (!on) return true; }
+    if (on !== this.run) { this.reset(); this.run = on; this.t0 = this.board.t0 = now; if (!on) return true; }
     if (!on || !this.vm) return false;
     this.board.calm = false;
     return this.go(now);

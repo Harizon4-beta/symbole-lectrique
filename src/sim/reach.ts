@@ -36,6 +36,7 @@ export class Reach {
           id: y.s.id, tag: y.s.tag || y.def.name, kind: y.def.id, n: y.def.terms[i].n, far,
           get on() { return state.on(y); }, get at() { return state.at(y); }, get says() { return state.says(y); },
           volts: (n) => { const j = y.def.terms.findIndex((q) => q.n === n); return j < 0 ? 0 : state.volts(y, j); },
+          next: (n) => { const j = y.def.terms.findIndex((q) => q.n === n); return j < 0 ? [] : this.parts(y, j); },
         });
       }
       ring = next;

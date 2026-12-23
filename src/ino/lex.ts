@@ -3,6 +3,8 @@
  * Un `char` est un octet : un texte littéral est donc gardé sous forme d'octets UTF-8, un par caractère.
  */
 
+import { readable } from './format';
+
 /** Défaut trouvé dans un croquis, avec l'endroit à montrer. */
 export class Fault extends Error {
   constructor(readonly msg: string, readonly line: number, readonly col = 1, readonly len = 1) { super(msg); }
@@ -115,6 +117,9 @@ export class Pre {
   /** Bibliothèques demandées qui ne sont pas simulées. */
   readonly missing: { name: string; p: Tok }[] = [];
 
+  /** Ligne #include du croquis en cours de lecture. */
+  private from?: Tok;
+
   constructor(private header: Header) {}
   define(name: string, value: string) { this.macros.set(name, { body: scan(value, 1) }); }
 
@@ -159,6 +164,7 @@ export class Pre {
         if (!s || (a.k !== 'str' && (a.v !== '<' || rest[rest.length - 1].v !== '>'))) throw faultAt(name, 'Écrivez #include <Nom.h>');
         if (this.included.has(s)) return;
         this.included.add(s);
+        if (!name.f) this.from = { ...a, len: rest.reduce((n, t) => n + t.len, 0) };
         const h = this.header(s);
         if (h) for (const t of this.run(h)) out.push(t); else this.missing.push({ name: s, p: { ...a, len: rest.reduce((n, t) => n + t.len, 0) } });
         return;
@@ -182,7 +188,7 @@ export class Pre {
         return;
       }
       case 'undef': if (a) this.macros.delete(a.v); return;
-      case 'error': throw faultAt(name, `#error ${rest.map((t) => t.v).join(' ')}`);
+      case 'error': throw faultAt(name.f ? this.from ?? name : name, a?.k === 'str' ? readable(a.v) : `#error ${rest.map((t) => t.v).join(' ')}`);
       case 'pragma': case 'warning': case 'line': return;
       default: throw faultAt(name, `La commande #${name.v} n’existe pas`);
     }
