@@ -1255,7 +1255,8 @@ export class Checker {
   }
 
   /* ── Croquis entier ── */
-  run(items: Item[]): Built {
+  /** `all` : traduit aussi les fonctions des bibliothèques dont le croquis ne se sert pas. */
+  run(items: Item[], all = false): Built {
     const g = this.gen;
     for (const i of items) if (i.k === 'rec') this.recs.push(i.r);
     // Les fonctions se connaissent toutes d'avance : l'ordre du croquis n'a pas d'importance.
@@ -1283,8 +1284,8 @@ export class Checker {
       g.to(JMP, top);
     }
     this.entries[main].frame = this.up(frame, 8) + 8;
-    for (const s of this.glob.values()) if (s.k === 'fn') for (const f of s.l) if (!f.lib && f.body && !f.make) this.use(f);
-    for (const r of this.recs) if (!r.lib) for (const f of r.fns) if (f.body && !f.make) this.use(f);
+    for (const s of this.glob.values()) if (s.k === 'fn') for (const f of s.l) if ((all || !f.lib) && f.body && !f.make) this.use(f);
+    for (const r of this.recs) if (all || !r.lib) for (const f of r.fns) if (f.body && !f.make) this.use(f);
     for (let f = this.queue.shift(); f; f = this.queue.shift()) { const h = f; this.safe(() => (h.body ? this.body(h) : this.stub(h))); }
     g.stop();
     this.map.heap = this.up(this.ram, 8);

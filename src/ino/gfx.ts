@@ -338,6 +338,7 @@ export const GFX_LIBS: Record<string, string> = {
   'Adafruit_GFX.h': GFX, 'gfxfont.h': '#include <Adafruit_GFX.h>', 'Adafruit_SSD1306.h': OLED, 'Adafruit_SH110X.h': SH,
   'Adafruit_ILI9341.h': TFT('Adafruit_ILI9341', 240, 320, `#define ILI9341_TFTWIDTH 240\n#define ILI9341_TFTHEIGHT 320\n${names('ILI9341', { NAVY: 0x000f, DARKGREEN: 0x03e0, DARKCYAN: 0x03ef, MAROON: 0x7800, PURPLE: 0x780f, OLIVE: 0x7be0, LIGHTGREY: 0xc618, DARKGREY: 0x7bef, GREENYELLOW: 0xafe5, PINK: 0xfc18 })}`, '  void begin(uint32_t freq = 0) { __start(); }\n  uint8_t readcommand8(uint8_t reg, uint8_t index = 0) { return 0; }'),
   'Adafruit_ST7735.h': TFT('Adafruit_ST7735', 128, 160, `#define INITR_GREENTAB 0x00\n#define INITR_REDTAB 0x01\n#define INITR_BLACKTAB 0x02\n#define ST7735_TFTWIDTH_128 128\n#define ST7735_TFTHEIGHT_160 160\n${names('ST77XX')}\n${names('ST7735')}`, '  void initR(uint8_t options = INITR_GREENTAB) { __start(); }\n  void initB() { __start(); }'),
+  'Adafruit_ST7789.h': TFT('Adafruit_ST7789', 240, 320, `${names('ST77XX')}`, '  void init(uint16_t w, uint16_t h, uint8_t mode = 0) { __open(w, h); __start(); }'),
 };
 /** Police fournie avec Adafruit_GFX : l'application n'en a pas les dessins, elle en garde la taille. */
 export function fontHeader(name: string): string | undefined {
@@ -416,5 +417,5 @@ export const GFX_NATIVES: Record<string, Fn> = {
     return v;
   },
   'Adafruit_SSD1306.getBuffer': (m, s, i) => pane(m, s[i]).buf,
-  'Adafruit_ILI9341.__open': openTft, 'Adafruit_ILI9341.__panel': panel, 'Adafruit_ST7735.__open': openTft, 'Adafruit_ST7735.__panel': panel,
+  'Adafruit_ILI9341.__open': openTft, 'Adafruit_ILI9341.__panel': panel, 'Adafruit_ST7735.__open': openTft, 'Adafruit_ST7735.__panel': panel, 'Adafruit_ST7789.__open': openTft, 'Adafruit_ST7789.__panel': panel,
 };

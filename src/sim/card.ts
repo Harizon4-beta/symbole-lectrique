@@ -20,14 +20,18 @@ export interface Bench {
   beat(id: string, t: number): Port | undefined;
 }
 export interface Say { msg: string; line: number }
+/** Liaison série : sa vitesse, et ce que le croquis y a écrit. `count` : nombre de caractères envoyés depuis le début. */
+export interface Wire { baud: number; text: string; count: number }
 /** Croquis en cours : ce que montre son éditeur. */
 export interface CodeLive {
   /** Ce qui l'a arrêté. */
   fault?: Say;
   hints: Say[];
-  serial?: { baud: number; text: string; count: number };
-  /** Envoie un texte au croquis par la liaison série. */
-  send(text: string): void;
+  serial?: Wire;
+  /** Autres liaisons série ouvertes par le croquis : module Bluetooth, RS485… */
+  links: (Wire & { id: number; name: string })[];
+  /** Envoie un texte au croquis par la liaison série, ou par l'une des autres. */
+  send(text: string, link?: number): void;
   /** Variables globales, avec leur valeur. */
   values(): { n: string; v: string }[];
 }
@@ -58,12 +62,18 @@ export class Card {
     this.board = new Board(model, wires);
     if (this.code.code) this.vm = new Vm(this.code.code, natives, this.board);
     const card = this;
-    let seen = { count: 0, text: '' };
+    // Un texte déjà mis en forme n'est pas refait à chaque image.
+    const seen = new Map<unknown, { count: number; text: string }>(), show = (u: { baud: number; count: number; log: string }): Wire => {
+      let s = seen.get(u);
+      if (s?.count !== u.count) seen.set(u, s = { count: u.count, text: u.count ? readable(u.log) : '' });
+      return { baud: u.baud, ...s! };
+    };
     this.live = {
       get fault() { return card.fault; },
       get hints() { return [...(card.vm ? card.code.missing.map((x) => ({ msg: `La bibliothèque ${x.name} n’est pas simulée`, line: x.line })) : []), ...(card.vm?.hints.values() ?? [])]; },
-      get serial() { const u = card.board.usb; if (u && seen.count !== u.count) seen = { count: u.count, text: readable(u.log) }; return u && { baud: u.baud, ...(u.count ? seen : { count: 0, text: '' }) }; },
-      send(text) { const u = card.board.usb; if (u) for (const c of new TextEncoder().encode(text)) u.input.push(c); },
+      get serial() { const u = card.board.usb; return u && show(u); },
+      get links() { return card.board.links.map((l) => ({ id: l.id, name: l.name, ...show(l.u) })); },
+      send(text, link) { const u = link === undefined ? card.board.usb : card.board.links.find((l) => l.id === link)?.u; if (u) for (const c of new TextEncoder().encode(text)) u.input.push(c); },
       values: () => (card.vm ? inspect(card.vm) : []),
     };
   }

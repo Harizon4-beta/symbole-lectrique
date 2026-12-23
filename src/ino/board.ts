@@ -308,8 +308,13 @@ export class Board {
   input(_m: M, at: number): number[] { return this.uarts.get(at)?.input ?? this.queues.get(at) ?? []; }
   /** Moniteur série : le port de la prise USB. */
   get usb(): Uart | undefined { for (const u of this.uarts.values()) if (!u.n) return u; return undefined; }
-  /** Autres liaisons série ouvertes, avec le module raccordé. */
-  get links() { return [...this.uarts].filter(([, u]) => u.n && u.baud).map(([id, u]) => { const p = [...this.wires.parts(u.tx), ...this.wires.parts(u.rx)].find((x) => /^(co|sn|mcu)-/.test(x.kind)); return { id, u, p, name: p ? p.tag : `${u.rx < 0 ? '–' : this.label(u.rx)}, ${u.tx < 0 ? '–' : this.label(u.tx)}` }; }); }
+  /** Autres liaisons série ouvertes, avec le nom du module raccordé : module Bluetooth, RS485, autre carte… Un récepteur GPS parle seul : il n'y a rien à y écrire. */
+  get links() {
+    return [...this.uarts].filter(([, u]) => u.n && u.baud).flatMap(([id, u]) => {
+      const p = [...this.wires.parts(u.tx), ...this.wires.parts(u.rx)].find((x) => /^(co|sn|mcu)-/.test(x.kind));
+      return p?.kind === 'sn-gps' ? [] : [{ id, u, name: p?.tag ?? `Broches ${this.label(u.rx)} et ${this.label(u.tx)}` }];
+    });
+  }
   typed() { return !!this.usb?.input.length; }
 
   /* ── Appareils raccordés ── */

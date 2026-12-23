@@ -555,9 +555,9 @@ const NEWPING = `
 class NewPing {
   uint8_t _t, _e; unsigned int _max;
 public:
-  NewPing(uint8_t trigger_pin, uint8_t echo_pin, unsigned int max_cm_distance = 500) { _t = trigger_pin; _e = echo_pin; _max = min(max_cm_distance + 1, 501) * US_ROUNDTRIP_CM; pinMode(_e, INPUT); pinMode(_t, OUTPUT); }
+  NewPing(uint8_t trigger_pin, uint8_t echo_pin, unsigned int max_cm_distance = 500) { _t = trigger_pin; _e = echo_pin; _max = min(max_cm_distance + 1, 501U) * US_ROUNDTRIP_CM; pinMode(_e, INPUT); pinMode(_t, OUTPUT); }
   unsigned int ping(unsigned int max_cm_distance = 0) {
-    unsigned int lim = max_cm_distance ? min(max_cm_distance + 1, 501) * US_ROUNDTRIP_CM : _max;
+    unsigned int lim = max_cm_distance ? min(max_cm_distance + 1, 501U) * US_ROUNDTRIP_CM : _max;
     digitalWrite(_t, LOW); delayMicroseconds(4); digitalWrite(_t, HIGH); delayMicroseconds(10); digitalWrite(_t, LOW);
     unsigned long us = pulseIn(_e, HIGH, lim);
     return us >= lim ? NO_ECHO : us;

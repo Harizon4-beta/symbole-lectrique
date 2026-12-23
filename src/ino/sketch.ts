@@ -13,7 +13,8 @@ export interface Result { errors: Note[]; notes: Note[]; missing: { name: string
 
 /* Fonctions internes, dans un ordre fixe : le code traduit les désigne par leur rang. */
 const NATIVES: Record<string, Native> = { ...CORE_NATIVES, ...LIB_NATIVES } as unknown as Record<string, Native>;
-const KEYS = Object.keys(NATIVES), RANK = new Map(KEYS.map((k, i) => [k, i]));
+export const KEYS = Object.keys(NATIVES);
+const RANK = new Map(KEYS.map((k, i) => [k, i]));
 export const natives: Native[] = KEYS.map((k) => NATIVES[k]);
 /** Fonction interne qui réalise `f`. */
 function rank(f: Fn): number {
@@ -27,7 +28,8 @@ const headers = new Map<string, Tok[]>();
 /** Fichiers d'en-tête toujours présents : ce qu'ils apportent est déjà là. */
 const PLAIN = new Set(['Arduino.h', 'WProgram.h', 'stdint.h', 'stdlib.h', 'string.h', 'stdio.h', 'math.h', 'ctype.h', 'stdbool.h', 'stddef.h', 'limits.h', 'float.h', 'inttypes.h', 'avr/pgmspace.h', 'pgmspace.h', 'binary.h', 'WString.h', 'Print.h', 'Stream.h', 'HardwareSerial.h', 'cmath', 'cstdint', 'cstdlib', 'cstring', 'cstdio', 'algorithm', 'assert.h', 'math.hpp', 'avr/interrupt.h', 'avr/io.h', 'util/delay.h', 'util/atomic.h', 'esp32-hal-ledc.h', 'esp32-hal-timer.h', 'esp_timer.h', 'driver/gpio.h', 'driver/adc.h', 'soc/soc.h', 'soc/rtc_cntl_reg.h', 'freertos/FreeRTOS.h', 'freertos/semphr.h', 'Adafruit_I2CDevice.h', 'Adafruit_SPIDevice.h', 'Adafruit_BusIO_Register.h']);
 
-export function build(text: string, model: Model): Result {
+/** `all` : vérifie aussi les fonctions des bibliothèques dont le croquis ne se sert pas. */
+export function build(text: string, model: Model, all = false): Result {
   const { esp } = MODELS[model], out: Result = { errors: [], notes: [], missing: [] };
   core ??= scan(CORE, 1);
   const pre = new Pre((n) => { if (PLAIN.has(n)) return []; const s = library(n); if (s === undefined) return null; let t = headers.get(n); if (!t) headers.set(n, t = scan(s, 1)); return t; });
@@ -41,7 +43,7 @@ export function build(text: string, model: Model): Result {
     toks.push(...pre.run(scan(text)));
     out.missing = pre.missing.map((x) => ({ name: x.name, line: x.p.line }));
     const lost = out.missing.map((x) => x.name), parser = new Parser(toks, targetOf(esp), lost), items = parser.items(), check = new Checker(parser.num, parser.g, rank, [...known].filter((k) => !k.startsWith('_')), lost);
-    const code = check.run(items);
+    const code = check.run(items, all);
     out.errors = check.errors; out.notes = [...pre.notes, ...parser.notes, ...check.notes];
     if (!out.errors.length) out.code = code;
   } catch (e) {
