@@ -74,20 +74,3 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: 'captures-android-${{ matrix.api }}', path: captures }
-  # Dépose l'APK et les captures dans une version « brouillon », visible des seuls collaborateurs du dépôt.
-  brouillon:
-    needs: [apk, essai]
-    if: ${{ !cancelled() && needs.apk.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with: { path: tout }
-      - name: Version brouillon
-        working-directory: tout
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for d in captures-*; do (cd "$d" && zip -qr "../$d.zip" .); done
-          gh release create "essai-$GITHUB_RUN_NUMBER" --repo "$GITHUB_REPOSITORY" --draft --title "Essai $GITHUB_RUN_NUMBER" --notes "APK d'essai construit depuis $GITHUB_SHA." apk/*.apk captures-*.zip

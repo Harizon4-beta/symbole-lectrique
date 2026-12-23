@@ -42,7 +42,7 @@ Google étend au monde entier, courant 2027, la [vérification des développeurs
 
 ### Construire l'APK
 
-GitHub Actions compile l'APK à chaque modification, puis l'essaie sur deux émulateurs : exécution **Application Android**, artefact **apk**. En local, avec le SDK Android :
+GitHub Actions compile l'APK à chaque modification, puis l'essaie sur trois émulateurs (Android 9, 12 et 16) : exécution **Application Android**, artefact **apk**. En local, avec le SDK Android :
 
 ```sh
 npm run build
