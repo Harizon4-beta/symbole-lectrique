@@ -1,7 +1,7 @@
 import type { Dir, Folio, Pt, Rot, SymbolDef, SymInst, Wire } from './types';
 import { onSeg, reorient, same, symBox, termPositions, type Box } from './geom';
 import { folioNets, type FolioNets } from './netlist';
-import { route, simplify, wireValid } from './routing';
+import { bridge, isStub, landing, route, simplify, wireValid } from './routing';
 
 const D = 10;
 const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
@@ -88,27 +88,17 @@ function search(a: Pt, b: Pt, da: Dir | undefined, db: Dir | undefined, o: Obsta
   const s = out(a, da), g = out(b, db), S = at(s), G = at(g), gx = G % W, gy = (G / W) | 0;
   node[at(a)] = s === a ? 0 : 5000; node[at(b)] = g === b ? 0 : 5000; node[S] = 0; node[G] = 0;
 
-  const cost = new Float64Array(N * 4).fill(Infinity), from = new Int32Array(N * 4).fill(-1);
-  const heap: [number, number][] = [];
-  const add = (k: number, v: number) => {
-    let i = heap.length;
-    heap.push([k, v]);
-    while (i && heap[(i - 1) >> 1][0] > heap[i][0]) { const p = (i - 1) >> 1; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; }
-  };
-  const take = () => {
-    const r = heap[0], l = heap.pop()!;
-    if (heap.length) {
-      heap[0] = l;
-      for (let i = 0; ;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= heap[i][0]) break; [heap[c], heap[i]] = [heap[i], heap[c]]; i = c; }
-    }
-    return r;
-  };
+  // Coûts entiers et croissants : une file par coût suffit, sans tri.
+  const cost = new Int32Array(N * 4).fill(1e9), from = new Int32Array(N * 4).fill(-1), queue: (number[] | undefined)[] = [];
+  let low = 0, left = 0;
+  const add = (f: number, st: number) => { (queue[f] ??= []).push(st); left++; if (f < low) low = f; };
+  const take = () => { while (!queue[low]?.length) low++; left--; return queue[low]!.pop()!; };
   const h = (n: number) => Math.abs((n % W) - gx) + Math.abs(((n / W) | 0) - gy);
   for (let d = 0; d < 4; d++) if (!da || d !== (DIR[da] + 2) % 4) { const c = da && d !== DIR[da] ? 6 : 0; cost[S * 4 + d] = c; add(c + h(S), S * 4 + d); }
   let end = -1;
-  while (heap.length) {
-    const [f, st] = take(), n = st >> 2, d = st & 3, c0 = cost[st];
-    if (f > c0 + h(n) + 1e-9) continue;
+  while (left) {
+    const st = take(), n = st >> 2, d = st & 3, c0 = cost[st];
+    if (low > c0 + h(n)) continue;
     if (n === G) { end = st; break; }
     const x = n % W, y = (n / W) | 0;
     for (let e = 0; e < 4; e++) {
@@ -239,10 +229,18 @@ function untangle(before: Folio, after: Folio, def: GetDef, nets: Nets): Folio {
   return f;
 }
 
+/** Nouvelles positions des bornes déplacées : `map` pour les fils qui les suivent, `jump` là où elles touchaient une borne immobile. */
+interface Moves { map: Map<string, Pt>; jump: Map<string, Pt> }
+function movesOf(f: Folio, def: GetDef, sel: Set<string>, to: (s: SymInst, i: number, p: Pt) => Pt): Moves {
+  const map = new Map<string, Pt>(), jump = new Map<string, Pt>(), still = new Set(f.syms.filter((s) => !sel.has(s.id)).flatMap((s) => termPositions(def(s.def), s).map(pin)));
+  for (const s of f.syms) if (sel.has(s.id)) for (const t of termPositions(def(s.def), s)) (still.has(pin(t)) ? jump : map).set(pin(t), to(s, t.i, t));
+  return { map, jump };
+}
+
 /** Amène les extrémités de fils vers leurs nouvelles positions, en gardant en place tout le reste du câblage. */
-function rewireAll(f: Folio, out: Folio, def: GetDef, nets: Nets, map: Map<string, Pt>, done: Set<string> = new Set()): Folio {
-  const dirs = dirsOf(out, def), ends = (w: Wire) => ({ a: map.get(pin(w.pts[0])), b: map.get(pin(w.pts[w.pts.length - 1])) });
-  const todo = f.wires.filter((w) => { const e = ends(w); return !done.has(w.id) && (e.a || e.b); });
+function rewireAll(f: Folio, out: Folio, def: GetDef, nets: Nets, { map, jump }: Moves, done: Set<string> = new Set()): Folio {
+  const dirs = dirsOf(out, def), ends = (w: Wire) => (isStub(w) ? { b: jump.get(pin(w.pts[0])) } : { a: map.get(pin(w.pts[0])), b: map.get(pin(w.pts[w.pts.length - 1])) });
+  const todo = f.wires.filter((w) => { const e: { a?: Pt; b?: Pt } = ends(w); return !done.has(w.id) && (e.a || e.b); });
   // Les fils à retracer ne se gênent pas entre eux tant qu'ils n'ont pas leur nouvelle forme.
   const pending = new Set(todo.map((w) => w.id));
   for (const w of todo) {
@@ -257,14 +255,13 @@ function rewireAll(f: Folio, out: Folio, def: GetDef, nets: Nets, map: Map<strin
  * Termine un déplacement. Si les fils étirés ne gênent rien, ils restent tels
  * quels ; sinon ils sont retracés pour ne créer aucune liaison ni traverser un appareil.
  */
-export function settle(before: Folio, after: Folio, def: GetDef, sel: Set<string>, dx: number, dy: number): Folio {
-  const nets = folioNets(def, before);
+export function settle(base: Folio, after: Folio, def: GetDef, sel: Set<string>, dx: number, dy: number): Folio {
+  const before = bridge(base, def, sel, landing(base, def, sel, dx, dy)), nets = folioNets(def, before);
   const score = (f: Folio) => faults(before, f, def, nets).score;
   if (!score(after)) return after;
   const tries = [untangle(before, after, def, nets)];
   if (before.syms.some((s) => sel.has(s.id)) && !before.wires.some((w) => sel.has(w.id))) {
-    const go = (p: Pt) => ({ x: p.x + dx, y: p.y + dy }), map = new Map<string, Pt>(), whole = new Set<string>();
-    for (const s of before.syms) if (sel.has(s.id)) for (const t of termPositions(def(s.def), s)) map.set(pin(t), go(t));
+    const go = (p: Pt) => ({ x: p.x + dx, y: p.y + dy }), moves = movesOf(before, def, sel, (_, __, p) => go(p)), { map } = moves, whole = new Set<string>();
     // Un fil dont les deux bouts bougent suit d'un bloc, avec ses dérivations.
     for (let n = -1; n !== whole.size;) {
       n = whole.size;
@@ -273,21 +270,17 @@ export function settle(before: Folio, after: Folio, def: GetDef, sel: Set<string
         for (const x of before.wires) for (const e of [x.pts[0], x.pts[x.pts.length - 1]]) if (x !== w && w.pts.some((p, i) => i < w.pts.length - 1 && onSeg(e, p, w.pts[i + 1]))) map.set(pin(e), go(e));
       }
     }
-    const base = { ...after, wires: before.wires.map((w) => (whole.has(w.id) ? { ...w, pts: w.pts.map(go) } : w)) };
-    tries.unshift(rewireAll(before, base, def, nets, map, whole));
+    const from = { ...after, wires: before.wires.map((w) => (whole.has(w.id) ? { ...w, pts: w.pts.map(go) } : w)) };
+    tries.unshift(rewireAll(before, from, def, nets, moves, whole));
   }
   tries.unshift(after);
   return tries.map((f) => ({ f, n: score(f) })).sort((a, b) => a.n - b.n)[0].f;
 }
 
 /** Pivote ou retourne des symboles ; les fils raccordés sont retracés jusqu'aux nouvelles positions des bornes. */
-export function orientSelection(f: Folio, def: GetDef, sel: Set<string>, fn: (s: SymInst) => { rot: Rot; flip: boolean }): Folio {
-  const map = new Map<string, Pt>(), nets = folioNets(def, f);
-  const syms = f.syms.map((s) => {
-    if (!sel.has(s.id)) return s;
-    const o = fn(s), n = reorient(def(s.def), s, o.rot, o.flip), after = termPositions(def(s.def), n);
-    termPositions(def(s.def), s).forEach((t, i) => map.set(pin(t), { x: after[i].x, y: after[i].y }));
-    return n;
-  });
-  return rewireAll(f, { ...f, syms }, def, nets, map);
+export function orientSelection(folio: Folio, def: GetDef, sel: Set<string>, fn: (s: SymInst) => { rot: Rot; flip: boolean }): Folio {
+  const at = new Map(folio.syms.filter((s) => sel.has(s.id)).map((s) => { const o = fn(s), n = reorient(def(s.def), s, o.rot, o.flip); return [s.id, { n, t: termPositions(def(s.def), n) }] as const; }));
+  const f = bridge(folio, def, sel, new Set([...at.values()].flatMap((x) => x.t.map(pin))));
+  const moves = movesOf(f, def, sel, (s, i) => { const { x, y } = at.get(s.id)!.t[i]; return { x, y }; });
+  return rewireAll(f, { ...f, syms: f.syms.map((s) => at.get(s.id)?.n ?? s) }, def, folioNets(def, f), moves);
 }

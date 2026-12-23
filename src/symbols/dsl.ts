@@ -1,9 +1,9 @@
-import type { Prim, PrimBase, SimContact, Term, Dir } from '../model/types';
+import type { Prim, PrimBase, SimContact, SymbolDef, Term, Dir } from '../model/types';
 
 export const P = (d: string, o: PrimBase & { x?: number; y?: number } = {}): Prim => ({ k: 'p', d, ...o });
 export const C = (x: number, y: number, r: number, o: PrimBase = {}): Prim => ({ k: 'c', x, y, r, ...o });
 export const R = (x: number, y: number, w2: number, h: number, o: PrimBase & { rx?: number } = {}): Prim => ({ k: 'r', x, y, w2, h, ...o });
-export const T = (x: number, y: number, s: string, size = 9, o: PrimBase & { bold?: boolean; anchor?: 'start' | 'middle' | 'end' } = {}): Prim =>
+export const T = (x: number, y: number, s: string, size = 9, o: PrimBase & { bold?: boolean; anchor?: 'start' | 'middle' | 'end'; turn?: boolean; pin?: number } = {}): Prim =>
   ({ k: 't', x, y, s, size, ...o });
 export const D = (d: string): Prim => P(d, { dash: true, w: 1 });
 
@@ -33,6 +33,10 @@ export const linkNC = (from: number, x = 0, y = 29): Prim[] => [D(`M${from} ${y}
 
 export const cNO = (a: number, b: number, o: Partial<SimContact> = {}): SimContact => ({ a, b, ...o });
 export const cNC = (a: number, b: number, o: Partial<SimContact> = {}): SimContact => ({ a, b, nc: true, ...o });
+
+/** Curseur ou sortie analogique `out` entre `v` et `g` : fraction de la tension à chaque cran. */
+export const analog = (out: number, v: number, g: number, part = [0, 0.25, 0.5, 0.75, 1], r = 10000): SimContact[] =>
+  part.flatMap((k, pos) => [{ a: out, b: v, z: Math.max(1, r * (1 - k)), pos }, { a: out, b: g, z: Math.max(1, r * k), pos }]);
 
 /** Demi-lune des pôles de contacteur. */
 export const moon = (x: number, y = 0) => P(`M${x} ${y + 10}a5 5 0 0 0 0 10`);
@@ -68,3 +72,29 @@ export const fuseOnBlade = (x: number): Prim[] => {
 export const box = (x: number, y: number, w: number, h: number) => R(x, y, w, h);
 /** Losange « sensible à une proximité ». */
 export const diamond = (x: number, y: number, r = 10) => P(`M${x - r} ${y}L${x} ${y - r}L${x + r} ${y}L${x} ${y + r}ZM${x - 2} ${y - 5}v10M${x + 2} ${y - 5}v10`);
+
+/** Pointe de flèche pleine, la pointe en `x`, `y`, dirigée selon `dx`, `dy`. */
+export const tip = (x: number, y: number, dx: number, dy: number, size = 6): Prim => {
+  const l = Math.hypot(dx, dy), u = dx / l, v = dy / l, bx = x - u * size, by = y - v * size, w = size * 0.42, f = (n: number) => Number(n.toFixed(1));
+  return P(`M${f(x)} ${f(y)}L${f(bx - v * w)} ${f(by + u * w)}L${f(bx + v * w)} ${f(by - u * w)}Z`, { fill: 'ink', w: 0.5 });
+};
+/** Le même dessin, déplacé. */
+export const shift = (prims: Prim[], dx: number, dy: number): Prim[] => prims.map((p) => ({ ...p, x: (p.x ?? 0) + dx, y: (p.y ?? 0) + dy }) as Prim);
+/** Borne facultative. */
+export const opt = (t: Term): Term => ({ ...t, opt: true });
+
+export type Extra = Partial<Omit<SymbolDef, 'id' | 'name' | 'prefix' | 'prims' | 'terms'>>;
+/** Bibliothèque en cours d'écriture : `group` ouvre une rubrique, `add` y range un symbole. */
+export function shelf(cat: string) {
+  const defs: SymbolDef[] = [];
+  let sub = '';
+  return {
+    defs,
+    group: (name: string) => { sub = name; },
+    add: (id: string, name: string, prefix: string, prims: Prim[], terms: Term[], x: Extra = {}): SymbolDef => {
+      const d: SymbolDef = { id, name, cat, sub, prefix, family: 'main', prims, terms, ...x };
+      defs.push(d);
+      return d;
+    },
+  };
+}

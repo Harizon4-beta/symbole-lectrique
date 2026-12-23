@@ -1,23 +1,25 @@
 import { memo, type ReactElement } from 'react';
 import type { LampColor, Prim, Rot, SymbolDef, SymInst } from '../model/types';
 import { LAMP_COLORS } from '../model/colors';
-import { symBox, termPositions, tf, tfAttr, unionBox, type Box, type Placed } from '../model/geom';
+import { symBox, termPositions, textWidth, tf, tfAttr, unionBox, type Box, type Placed } from '../model/geom';
 import { valueOf } from '../model/devices';
 
 export const INK = '#15171c';
 export const FONT = "'Roboto Condensed Draw', 'Roboto Condensed', 'Arial Narrow', sans-serif";
 export const BODY_W = 1.8;
 
+/** Voies indépendantes : `on` porte alors un bit par voie, sinon une position. */
+const byBit = (def: SymbolDef) => def.sim?.by === 'multi' || !!def.sim?.gates || def.sim?.role === 'led';
 /** Une primitive est-elle visible pour cet état ? */
 export function visible(p: Prim, def: SymbolDef, on: number): boolean {
   if (!p.st) return true;
-  const by = def.sim?.by;
-  const act = p.pos !== undefined && by === 'multi' ? ((on >> p.pos) & 1) === 1 : p.pos !== undefined ? on === p.pos : on > 0;
+  const act = p.pos === undefined ? on > 0 : byBit(def) ? ((on >> p.pos) & 1) === 1 : on === p.pos;
   return p.st === 'on' ? act : !act;
 }
 
-function shape(p: Prim, i: number, ink: string, lamp: string): ReactElement | null {
-  const fill = p.fill === 'ink' ? ink : p.fill === 'paper' ? (ink === INK ? '#ffffff' : 'var(--sym-paper, #ffffff)') : p.fill === 'lamp' ? lamp : 'none';
+function shape(p: Prim, i: number, ink: string, lamp: string, move = 0): ReactElement | null {
+  if (p.mv && move) return <g key={i} transform={`translate(${p.mv * move} 0)`}>{shape({ ...p, mv: undefined }, i, ink, lamp)}</g>;
+  const fill = p.fill === 'ink' ? ink : p.fill === 'paper' ? (ink === INK ? '#ffffff' : 'var(--sym-paper, #ffffff)') : p.fill === 'lamp' ? lamp : p.fill ?? 'none';
   const a = { stroke: ink, strokeWidth: p.w ?? BODY_W, strokeDasharray: p.dash ? '4 3' : undefined, fill, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   switch (p.k) {
     case 'p': return <path key={i} d={p.d} transform={p.x || p.y ? `translate(${p.x ?? 0} ${p.y ?? 0})` : undefined} {...a} />;
@@ -27,26 +29,29 @@ function shape(p: Prim, i: number, ink: string, lamp: string): ReactElement | nu
   }
 }
 
-export interface SymState { on?: number; lit?: number; ink?: string }
+type Letter = Omit<Extract<Prim, { k: 't' }>, 'k'>;
+const SWAP = { start: 'end', middle: 'middle', end: 'start' } as const;
+/** Place d'un texte : il reste droit, ou suit l'orientation du symbole (`turn`) en se lisant de gauche à droite ou de bas en haut. */
+function spot(at: Placed, p: Letter, move = 0) {
+  const o = tf(at, { x: 0, y: 0 }), e = tf(at, { x: 1, y: 0 }), dx = e.x - o.x, up = dx === 0;
+  // On déplace le centre du texte, pas sa ligne de base.
+  const mid = tf(at, { x: p.x + (p.mv ?? 0) * move, y: p.y - p.size * 0.36 }), a = p.anchor ?? 'middle';
+  return { ...mid, up: up && p.turn, an: dx < 0 || (up && p.turn && e.y > o.y) ? SWAP[a] : a };
+}
+const Letters = ({ at, p, move, ink = INK }: { at: Placed; p: Letter; move?: number; ink?: string }) => {
+  const t = spot(at, p, move);
+  return <text x={t.x} y={t.y + p.size * 0.36} transform={t.up ? `rotate(-90 ${t.x} ${t.y})` : undefined} textAnchor={t.an} fontSize={p.size} fontFamily={FONT} fontWeight={p.bold ? 700 : 500} fill={ink}>{p.s}</text>;
+};
 
-/** Dessin seul du symbole, sans étiquettes. */
-export function SymbolShape({ def, at, on = 0, lit = 0, lamp, ink = INK }: { def: SymbolDef; at: Placed; on?: number; lit?: number; lamp?: LampColor; ink?: string }) {
+/** Dessin seul du symbole, sans étiquettes. `move` : course de la partie mobile, de -1 à 1 ; `names` : bornes renommées. */
+export function SymbolShape({ def, at, on = 0, lit = 0, move = 0, lamp, names, ink = INK }: { def: SymbolDef; at: Placed; on?: number; lit?: number; move?: number; lamp?: LampColor; names?: SymInst['terms']; ink?: string }) {
   const color = LAMP_COLORS[lamp ?? def.defaults?.lamp ?? 'blanc'].hex;
   const lampFill = lit > 0 ? color : 'none';
   const vis = def.prims.filter((p) => visible(p, def, on));
   return (
     <>
-      <g transform={tfAttr(at)}>{vis.map((p, i) => shape(p, i, ink, lampFill))}</g>
-      {vis.map((p, i) => {
-        if (p.k !== 't' || !p.s) return null;
-        // Le texte reste droit quelle que soit l'orientation : on tourne son centre.
-        const mid = tf(at, { x: p.x, y: p.y - p.size * 0.36 });
-        const flipA = at.rot === 180 || (at.flip && at.rot === 0);
-        const an = p.anchor && p.anchor !== 'middle' && flipA ? (p.anchor === 'start' ? 'end' : 'start') : (p.anchor ?? 'middle');
-        return (
-          <text key={`t${i}`} x={mid.x} y={mid.y + p.size * 0.36} fontSize={p.size} fontFamily={FONT} fontWeight={p.bold ? 700 : 500} textAnchor={an} fill={ink}>{p.s}</text>
-        );
-      })}
+      <g transform={tfAttr(at)}>{vis.map((p, i) => shape(p, i, ink, lampFill, move))}</g>
+      {vis.map((p, i) => p.k === 't' && p.s && <Letters key={`t${i}`} at={at} p={p.pin !== undefined && names?.[p.pin] ? { ...p, s: names[p.pin] } : p} move={move} ink={ink} />)}
     </>
   );
 }
@@ -65,7 +70,7 @@ export function labelOf(def: SymbolDef, s: SymInst, ref?: string, more: string[]
   const h = lines.reduce((n, l) => n + l.size, 0);
   let x: number, y: number, anchor: LabelPos['anchor'];
   const t0 = def.terms.length === 1 ? termPositions(def, s)[0].dir : null;
-  const side = t0 ? { N: 'bottom', S: 'top', E: 'left', W: 'right' }[t0] : !def.terms.length || s.rot === 90 || s.rot === 270 ? 'top' : 'left';
+  const side = t0 ? { N: 'bottom', S: 'top', E: 'left', W: 'right' }[t0] : !def.terms.length || (def.tagSide === 'top') !== (s.rot === 90 || s.rot === 270) ? 'top' : 'left';
   if (side === 'top') { x = b.x + b.w / 2; y = b.y - 4 - h; anchor = 'middle'; }
   else if (side === 'bottom') { x = b.x + b.w / 2; y = b.y + b.h + 1; anchor = 'middle'; }
   else if (side === 'right') { x = b.x + b.w + 5; y = b.y + b.h / 2 - h / 2; anchor = 'start'; }
@@ -78,11 +83,18 @@ export function labelBox(l: LabelPos): Box {
   return { x: l.anchor === 'end' ? l.x - w : l.anchor === 'middle' ? l.x - w / 2 : l.x, y: l.y, w, h };
 }
 
+/** Repères des organes portés par le symbole : électroaimants d'un distributeur, capteurs d'un vérin… */
+const marksOf = (def: SymbolDef, s: SymInst): Letter[] => (def.marks ?? []).flatMap((m, i) => (s.params?.marks?.[i] ? [{ ...m, s: s.params.marks[i], size: 10, bold: true }] : []));
+
 /** Encombrement complet d'un symbole : dessin, étiquette et renvois. */
 export function fullBox(def: SymbolDef, s: SymInst, refs?: string[], coilRef?: string): Box {
   const b = symBox(def, s), side = refs?.length && def.sim?.coil, l = labelOf(def, s, coilRef, side ? undefined : refs);
   const more: Box[] = side ? [{ x: b.x, y: b.y + b.h / 2 - refs.length * 4.5, w: b.w + 6 + Math.max(...refs.map((r) => r.length)) * 4.5, h: refs.length * 9 }] : [];
-  return unionBox([b, ...(l.lines.length ? [labelBox(l)] : []), ...more]);
+  const marks = marksOf(def, s).map((m) => {
+    const t = spot(s, m), w = textWidth(m.s, m.size);
+    return { x: t.an === 'end' ? t.x - w : t.an === 'middle' ? t.x - w / 2 : t.x, y: t.y - 5, w, h: 10 };
+  });
+  return unionBox([b, ...(l.lines.length ? [labelBox(l)] : []), ...more, ...marks]);
 }
 
 export function Label({ l }: { l: LabelPos }) {
@@ -98,15 +110,16 @@ export function Label({ l }: { l: LabelPos }) {
 }
 
 export interface SymbolViewProps {
-  def: SymbolDef; s: SymInst; on?: number; lit?: number;
+  def: SymbolDef; s: SymInst; on?: number; lit?: number; move?: number;
   showTerms?: boolean; refs?: string[]; coilRef?: string;
 }
-export const SymbolView = memo(function SymbolView({ def, s, on = 0, lit = 0, showTerms = true, refs, coilRef }: SymbolViewProps) {
+export const SymbolView = memo(function SymbolView({ def, s, on = 0, lit = 0, move = 0, showTerms = true, refs, coilRef }: SymbolViewProps) {
   // Les renvois se placent à droite d'une bobine, sinon sous le repère.
   const b = refs?.length && def.sim?.coil ? symBox(def, s) : null;
   return (
     <g>
-      <SymbolShape def={def} at={s} on={on} lit={lit} lamp={s.params?.lamp} />
+      <SymbolShape def={def} at={s} on={on} lit={lit} move={move} lamp={s.params?.lamp} names={s.terms} />
+      {marksOf(def, s).map((m, i) => <Letters key={`m${i}`} at={s} p={m} />)}
       <Label l={labelOf(def, s, coilRef, b ? undefined : refs)} />
       {showTerms && termPositions(def, s).map((t) => {
         if (def.terms[t.i].hide || !t.n) return null;
@@ -120,14 +133,17 @@ export const SymbolView = memo(function SymbolView({ def, s, on = 0, lit = 0, sh
   );
 });
 
+const faces = new Map<string, SymbolDef>();
+/** Le symbole réduit à son dessin de vignette. */
+const faceOf = (d: SymbolDef) => { let f = faces.get(d.id); if (!f) { f = { ...d, prims: d.thumb!, terms: [] }; faces.set(d.id, f); } return f; };
 /** Vignette d'un symbole, cadrée automatiquement. */
 export const SymbolThumb = memo(function SymbolThumb({ def, size = 56, on = 0, max = 1.5 }: { def: SymbolDef; size?: number; on?: number; max?: number }) {
-  const at = { x: 0, y: 0, rot: 0 as Rot };
-  const b = symBox(def, at), pad = 5;
+  const at = { x: 0, y: 0, rot: 0 as Rot }, look = def.thumb ? faceOf(def) : def;
+  const b = symBox(look, at), pad = 5;
   const dim = Math.max(b.w, b.h) + pad * 2, view = Math.max(dim, size / max);
   return (
     <svg className="thumb" width={size} height={size} viewBox={`${b.x + b.w / 2 - view / 2} ${b.y + b.h / 2 - view / 2} ${view} ${view}`} aria-hidden="true">
-      <SymbolShape def={def} at={at} on={on} lit={def.sim?.role === 'lamp' ? 1 : 0} ink="var(--sym-ink, #15171c)" />
+      <SymbolShape def={look} at={at} on={on} lit={def.sim?.role === 'lamp' || def.sim?.role === 'led' ? 1 : 0} ink="var(--sym-ink, #15171c)" />
     </svg>
   );
 });

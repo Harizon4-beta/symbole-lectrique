@@ -7,7 +7,7 @@ import { bom, crossRefs } from '../model/devices';
 import { folioDots } from '../model/netlist';
 import { sheetOf } from '../model/sheet';
 import { BLOCK_CATS, blockOf, BLOCKS, drawn, type Block } from '../symbols/blocks';
-import { CATEGORIES, LIBRARY, LIB_BY_ID } from '../symbols/library';
+import { CATEGORIES, LIBRARY, LIB_BY_ID, sectionsOf } from '../symbols/library';
 import { getDef } from '../symbols/registry';
 import { SymbolThumb } from '../render/SymbolG';
 import { BlockThumb, FolioContent, SheetFrame } from '../render/FolioSvg';
@@ -90,6 +90,9 @@ const Blocks = ({ list, api }: { list: Block[]; api: RefObject<CanvasApi | null>
 });
 const blockIndex = new Map(BLOCKS.map((b) => [b.id, plain(`${b.name} ${b.hint} ${b.keys}`)]));
 
+/** Nom court d'une rubrique : « Capteurs : ambiance » devient « Ambiance ». */
+const chipName = (s: string) => { const t = s.split(' : ')[1]; return t ? t[0].toUpperCase() + t.slice(1) : s; };
+
 export function SymbolsPanel({ api }: { api: RefObject<CanvasApi | null> }) {
   const [q, setQ] = useState('');
   const [cat, setCat] = useState<string | null>(null);
@@ -104,7 +107,7 @@ export function SymbolsPanel({ api }: { api: RefObject<CanvasApi | null> }) {
     return all.filter((x) => words.every((w) => x.t.includes(w))).sort((a, b) => score(a) - score(b)).map((x) => x.d);
   }, [q, library]); // eslint-disable-line
   const c = CATEGORIES.find((x) => x.id === cat), bc = BLOCK_CATS.find((x) => x.id === cat), title = (c ?? bc)?.name;
-  const subs = c ? [...new Set(LIBRARY.filter((d) => d.cat === c.id).map((d) => d.sub!))] : [];
+  const sections = useMemo(() => (cat ? sectionsOf(cat) : []), [cat]);
   const mineIn = c ? library.filter((d) => d.cat === c.id) : [];
   const recents = recent.flatMap((id) => {
     const def = LIB_BY_ID[id] ?? library.find((d) => d.id === id), block = id.startsWith('blk:') ? blockOf(id.slice(4)) : undefined;
@@ -127,8 +130,9 @@ export function SymbolsPanel({ api }: { api: RefObject<CanvasApi | null> }) {
       ) : c ? (
         <>
           {mineIn.length > 0 && <><h3>Mes symboles</h3><div className="tiles">{mineIn.map((d) => <Tile key={d.id} def={d} api={api} />)}</div></>}
-          {subs.map((s) => (
-            <section key={s}><h3>{s}</h3><div className="tiles">{LIBRARY.filter((d) => d.cat === c.id && d.sub === s).map((d) => <Tile key={d.id} def={d} api={api} />)}</div></section>
+          {sections.length > 6 && <nav className="jump" aria-label="Rubriques">{sections.map((s, i) => <button key={s.name} className="chip" onClick={() => document.getElementById(`sub-${i}`)?.scrollIntoView({ behavior: 'smooth' })}>{chipName(s.name)}</button>)}</nav>}
+          {sections.map((s, i) => (
+            <section key={s.name} id={`sub-${i}`}><h3>{s.name}</h3><div className="tiles">{s.defs.map((d) => <Tile key={d.id} def={d} api={api} />)}</div></section>
           ))}
         </>
       ) : (

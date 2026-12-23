@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Folio, Pt, Wire } from '../src/model/types';
-import { dragSegment, healWires, insertInWires, moveSelection, route, simplify } from '../src/model/routing';
+import { dragSegment, healWires, insertInWires, moveSelection, onWire, route, simplify } from '../src/model/routing';
 import { clashes, connect, obstaclesOf, orientSelection, settle } from '../src/model/autoroute';
-import { defBox, onSeg, pathPoints, reorient, termPositions, uid } from '../src/model/geom';
+import { defBox, pathPoints, reorient, termPositions, uid } from '../src/model/geom';
 import { LIBRARY, LIB_BY_ID, CATEGORIES } from '../src/symbols/library';
 import { emptyFolio } from '../src/templates/builder';
 import { TEMPLATES } from '../src/templates';
@@ -111,18 +111,18 @@ const partition = (p: ReturnType<(typeof TEMPLATES)[number]['make']>) => {
   return [...g.values()].map((x) => x.sort().join(' ')).sort();
 };
 
-/** L'appareil déplacé a-t-il été posé, par son utilisateur, sur un fil ou une borne d'un autre potentiel ? */
+/** L'appareil déplacé a-t-il été posé, par son utilisateur, sur une borne d'un autre potentiel ou sur un fil resté en place à cet endroit ? */
 const landed = (a: Folio, b: Folio, id: string) => {
   const nets = folioNets(def, a), s = b.syms.find((x) => x.id === id)!, old = new Map(a.wires.map((w) => [w.id, w.pts]));
   return termPositions(def(s.def), s).some((t) => {
     const mine = nets.term.get(`${id}:${t.i}`);
-    return b.wires.some((w) => old.get(w.id) === w.pts && nets.wire.get(w.id) !== mine && w.pts.some((p, i) => i < w.pts.length - 1 && onSeg(t, p, w.pts[i + 1])))
+    return b.wires.some((w) => old.has(w.id) && nets.wire.get(w.id) !== mine && onWire(w.pts, t) && onWire(old.get(w.id)!, t))
       || b.syms.some((o) => o.id !== id && termPositions(def(o.def), o).some((q) => (q.x === t.x && q.y === t.y) && nets.term.get(`${o.id}:${q.i}`) !== mine));
   });
 };
 /** Aucun fil modifié ne touche un autre potentiel, même par un coude. */
 const clean = (a: Folio, b: Folio) => {
-  const nets = folioNets(def, a), old = new Map(a.wires.map((w) => [w.id, w.pts]));
+  const nets = folioNets(def, b), old = new Map(a.wires.map((w) => [w.id, w.pts]));
   return b.wires.filter((w) => old.get(w.id) !== w.pts && clashes(w.pts, obstaclesOf(b, def, nets, new Set([nets.wire.get(w.id)!]), new Set([w.id])), false)).length === 0;
 };
 
@@ -145,11 +145,30 @@ describe('tracé automatique', () => {
   it('pivoter ou retourner un appareil ne change aucune liaison', () => {
     const r = each((f, id) => ([[90, false], [180, false], [270, false], [0, true]] as const).map(([rot, flip]) => orientSelection(f, def, new Set([id]), () => ({ rot, flip }))));
     expect(r.log, `${r.n} essais, ${r.skipped} écartés`).toEqual([]);
-  });
+  }, 30000);
   it('déplacer un appareil n’en raccorde pas d’autres au passage', () => {
     const r = each((f, id) => [[0, 40], [40, 0], [-40, 30], [120, -20], [-80, 0]].map(([dx, dy]) => settle(f, moveSelection(f, def, new Set([id]), dx, dy), def, new Set([id]), dx, dy)));
-    // Restent les cas où la borne est lâchée sur une portion de fil qui porte des dérivations.
-    expect(r.log.length, r.log.join('\n')).toBeLessThanOrEqual(2);
+    expect(r.log, `${r.n} essais, ${r.skipped} écartés`).toEqual([]);
+    expect(r.skipped).toBeLessThan(r.n / 10);
+  }, 30000);
+  it('deux bornes posées l’une sur l’autre restent reliées quand on déplace ou pivote l’un des appareils', () => {
+    const f: Folio = { ...emptyFolio('t'), syms: [{ id: 'q', def: 'q-mt3', x: 200, y: 100, rot: 0, tag: 'Q1' }, { id: 'k', def: 'km-3p', x: 200, y: 180, rot: 0, tag: 'KM1' }, { id: 'g', def: 'pot-n', x: 200, y: 260, rot: 180, tag: 'N' }] };
+    const p = { ...TEMPLATES[0].make(), folios: [f] }, q = termPositions(def('q-mt3'), f.syms[0]), top = termPositions(def('km-3p'), f.syms[1]);
+    expect(q.slice(3).map(({ x, y }) => [x, y])).toEqual(top.slice(0, 3).map(({ x, y }) => [x, y]));
+    const ref = partition(p).join('|'), same_ = (n: Folio) => partition({ ...p, folios: [n] }).join('|') === ref;
+    for (const id of ['q', 'k', 'g']) for (const [dx, dy] of [[0, 40], [0, -40], [100, 20], [-60, 0], [0, 60], [0, -60]]) {
+      const sel = new Set([id]), n = settle(f, moveSelection(f, def, sel, dx, dy), def, sel, dx, dy);
+      expect(new Set(n.wires.map((w) => w.id)).size).toBe(n.wires.length);
+      if (landed(f, n, id)) continue;
+      expect(same_(n) && clean(f, n), `${id} ${dx},${dy}`).toBe(true);
+      // De retour au contact, plus aucun fil ne reste.
+      expect(settle(n, moveSelection(n, def, sel, -dx, -dy), def, sel, -dx, -dy).wires, `retour ${id} ${dx},${dy}`).toEqual([]);
+    }
+    for (const rot of [90, 180, 270] as const) expect(same_(orientSelection(f, def, new Set(['q']), () => ({ rot, flip: false }))), `rotation ${rot}`).toBe(true);
+    // Ensemble, ils se déplacent sans créer de fil ; une même borne déplacée deux fois garde un seul fil de liaison.
+    expect(moveSelection(f, def, new Set(['q', 'k', 'g']), 40, 40).wires).toEqual([]);
+    const once = moveSelection(f, def, new Set(['k', 'g']), 0, 40), twice = moveSelection(once, def, new Set(['k', 'g']), 40, 0);
+    expect([once.wires.length, twice.wires.length, same_(twice)]).toEqual([3, 3, true]);
   });
   it('relie trois pôles d’un geste, sans contact entre phases', () => {
     for (const [x, y] of [[200, 300], [280, 300], [120, 320], [240, 260], [200, 60], [520, 100]]) {

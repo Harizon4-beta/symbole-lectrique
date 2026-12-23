@@ -53,7 +53,7 @@ function SimBar({ sim, p }: { sim: Sim; p: Project }) {
     for (const { s, def } of allSyms(p)) {
       const m = f.motors.get(s.id);
       if (m && (m.dir || m.fault)) out.set(s.tag, m.fault ? 'bad' : 'mot');
-      else if (s.tag && f.lit.get(s.id) && def.sim?.role) out.set(s.tag, def.sim.role === 'lamp' ? 'lamp' : 'coil');
+      else if (s.tag && f.lit.get(s.id) && def.sim?.role && (def.sim.role !== 'servo' || f.readings.has(s.id))) out.set(s.tag, def.sim.role === 'lamp' || def.sim.role === 'led' ? 'lamp' : 'coil');
     }
     return [...out];
   }, [f, p]);

@@ -538,7 +538,7 @@ await u.ctx.close();
 async function modeles() {
 const u = await open(), { page } = u;
 await scenario(u, 'tous les modèles s’ouvrent, se vérifient et se simulent', async () => {
-  for (const id of ['direct', 'reverse', 'star', 'plc', 'twoway', 'building']) {
+  for (const id of ['direct', 'reverse', 'star', 'plc', 'arduino', 'esp32', 'twoway', 'building']) {
     await page.tap(`[data-template=${id}]`); await page.waitForSelector('.editor');
     await page.tap('[data-testid=check]'); await page.waitForSelector('.ok-box'); await page.tap('.modal [aria-label=Fermer]');
     await u.shot(`30-${id}`);
@@ -576,7 +576,7 @@ async function affichage([name, viewport, extra]) {
     assert.ok(wide <= 0, `débordement horizontal de ${wide} px`);
     const small = await v.page.$$eval('.top button, .rail button, .tools button, .zoom button', (e) => e.filter((x) => x.offsetParent && (x.getBoundingClientRect().height < 40 || x.getBoundingClientRect().right > innerWidth + 1 && !x.closest('.rail'))).map((x) => x.outerHTML.slice(0, 90)));
     assert.deepEqual(small, []);
-    for (const c of ['ens', 'bcmd']) {
+    for (const c of ['ens', 'bcmd', 'electro']) {
       await v.page.tap(`[data-cat=${c}]`); await v.shot(`41-${id}-${c}`);
       const cut = await v.page.$eval('.p-body', (e) => e.scrollWidth - e.clientWidth);
       assert.ok(cut <= 0, `bibliothèque ${c} trop large de ${cut} px`);

@@ -12,19 +12,24 @@ export interface PrimBase {
   pos?: number;
   dash?: boolean;
   w?: number;
-  fill?: 'ink' | 'paper' | 'lamp';
+  fill?: 'ink' | 'paper' | 'lamp' | `#${string}`;
   nostroke?: boolean;
+  /** Partie mobile (tiroir, tige de vérin) : déplacement vers la droite, en u, quand elle est à fond. */
+  mv?: number;
 }
 export type Prim =
   | ({ k: 'p'; d: string; x?: number; y?: number } & PrimBase)
   | ({ k: 'c'; x: number; y: number; r: number } & PrimBase)
   | ({ k: 'r'; x: number; y: number; w2: number; h: number; rx?: number } & PrimBase)
-  | ({ k: 't'; x: number; y: number; s: string; size: number; bold?: boolean; anchor?: 'start' | 'middle' | 'end' } & PrimBase);
+  /** `turn` : le texte suit l'orientation du symbole au lieu de rester horizontal ; `pin` : nom de cette borne, s'il a été modifié. */
+  | ({ k: 't'; x: number; y: number; s: string; size: number; bold?: boolean; anchor?: 'start' | 'middle' | 'end'; turn?: boolean; pin?: number } & PrimBase);
 
 export interface Term {
   x: number; y: number; n: string; dir: Dir; hide?: boolean;
   /** Borne facultative : laissée libre, elle n'est pas signalée par la vérification. */
   opt?: boolean;
+  /** Orifice hydraulique ou pneumatique : ligne principale, ou pilotage et drain (trait interrompu). */
+  fl?: 'main' | 'pilot';
 }
 
 export type Actuation =
@@ -35,25 +40,63 @@ export type Actuation =
   | 'multi'     // sorties indépendantes (automate)
   | 'thermal'   // relais thermique : un appui simule le déclenchement
   | 'drive'     // variateur, démarreur : obéit à son bornier de commande s'il est dessiné, sinon comme 'breaker'
+  | 'level'     // réglage par crans : potentiomètre, capteur analogique
+  | 'gpio'      // carte à microcontrôleur : chaque broche se règle au doigt
   | 'slave';    // suit l'appareil portant le même repère
 
 export type CoilType = 'coil' | 'latch' | 'min' | 'blink';
 export type LoadRole =
   | 'coil' | 'lamp' | 'motor3' | 'motor6' | 'motor2v' | 'motor1' | 'motordc'
-  | 'load' | 'sound' | 'volt' | 'amp' | 'outlet' | 'input' | 'passive';
+  | 'load' | 'sound' | 'volt' | 'amp' | 'outlet' | 'input' | 'passive'
+  | 'led' | 'servo' | 'stepper' | 'bldc';
 
 /** `rel` : relais de sortie d'un variateur ou d'un démarreur (1 : prêt et sans défaut, 2 : en marche, rampe terminée). */
-export interface SimContact { a: number; b: number; nc?: boolean; pos?: number; ch?: number; delay?: 'on' | 'off'; rel?: 1 | 2 }
+export interface SimContact {
+  a: number; b: number; nc?: boolean; pos?: number; ch?: number; delay?: 'on' | 'off'; rel?: 1 | 2;
+  /** Résistance du contact fermé, en ohms : une sortie `a` reliée à une alimentation `b`, sans les confondre. */
+  z?: number;
+  /** Entrées qui le ferment toutes ensemble : numéro de `gates` à partir de 1, négatif si l'entrée doit être inactive. */
+  when?: number[];
+}
+/**
+ * Source isolée entre `p` et `m`, active si son entrée `prim` reçoit au moins `min` volts (15 à défaut), ou `drop` volts de plus que sa sortie ;
+ * `usb` : ou par le port USB ; `when` : entrées de `gates` qui l'autorisent.
+ */
+export interface Source { prim: [number, number]; p: number; m: number; v: number; dc?: boolean; min?: number; drop?: number; usb?: boolean; when?: number[] }
+/** Entrée électronique : active quand V(a) − V(b) atteint `on` volts. `low` : couple lu si le module se déclenche au niveau bas. */
+export interface Gate { a: number; b: number; on: number; low?: [number, number] }
 export interface Sim {
   /** Potentiels imposés par rapport à la terre. */
   src?: { t: number; v: number; ph: number; dc?: boolean }[];
   /** Secondaire isolé, actif si le primaire est alimenté. */
-  sec?: { prim: [number, number]; p: number; m: number; v: number; dc?: boolean };
+  sec?: Source;
+  /** Sorties d'alimentation d'une carte ou d'un module. */
+  rails?: Source[];
   contacts?: SimContact[];
   by?: Actuation;
   coil?: { a: number; b: number; type: CoilType };
-  loads?: { a: number; b: number; z: number; diode?: boolean }[];
+  /** `vf` : seuil d'une diode ; `trig` : charge présente seulement pour ce niveau de déclenchement. */
+  loads?: { a: number; b: number; z: number; diode?: boolean; vf?: number; trig?: Trigger }[];
   role?: LoadRole;
+  /** Tension à partir de laquelle le récepteur ou la bobine réagit, si elle diffère du cas industriel. */
+  min?: number;
+  gates?: Gate[];
+  /** Alimentation d'un module électronique : bornes et tensions admises. */
+  feed?: { p: number; m: number; min: number; max: number };
+  /** Tensions à ne pas dépasser entre `t` et `m`. */
+  limits?: { t: number; m: number; max: number }[];
+  /** Entrées qui attendent des impulsions ou une liaison de données : STEP, signal d'un servomoteur… */
+  pulse?: number[];
+  /** Impulsions transmises d'une entrée vers des sorties. À défaut, elles passent par les contacts que l'entrée commande. */
+  beats?: { from: number; to: number[] }[];
+  /** La valeur saisie (« 4,7 kΩ ») règle la résistance. */
+  ohm?: boolean;
+  /** Broches d'un microcontrôleur. `hi`, `lo` : alimentation des sorties ; `max` : tension admise ; `ain` : celles qui ne sont que des entrées analogiques. */
+  gpio?: { pins: number[]; ain?: number[]; hi: number; lo: number; max: number };
+  /** Crans d'un réglage ('level') : nombre ou noms (en pour cent à défaut), et cran de départ. */
+  steps?: number | string[];
+  start?: number;
+  fluid?: Fluid;
   /** Liaison par nom : les symboles de même repère sont au même potentiel. */
   link?: boolean;
   /** Bornier de commande d'un variateur ou d'un démarreur : ordres de marche, chacun entre une entrée et le commun. */
@@ -62,7 +105,41 @@ export interface Sim {
   lock?: [Pt, Pt];
 }
 
+/**
+ * Passage entre deux orifices. `pos` : position du tiroir qui l'ouvre ; `one` : de `a` vers `b` seulement ; `slow` : étranglé ;
+ * `set` : pression réglée en aval (réducteur) ; `crack` : pression d'ouverture ; `pilot` : orifice dont la pression l'ouvre.
+ */
+export interface FluidPath { a: number; b: number; pos?: number; one?: boolean; slow?: boolean; set?: boolean; crack?: boolean; pilot?: number }
+/** Commande d'un côté de distributeur : électroaimant (numéro de `marks`), doigt, pression à un orifice, ou galet. */
+export interface FluidDrive { sol?: number; hand?: 'push' | 'toggle'; pilot?: number; roller?: boolean }
+export interface Fluid {
+  kind: 'air' | 'oil';
+  paths?: FluidPath[];
+  /** Source de pression à l'orifice `t`. `mot` : numéro de `marks` du moteur qui l'entraîne ; `vac` : source de vide alimentée par `from`. */
+  src?: { t: number; mot?: number; vac?: boolean; from?: number };
+  /** Orifices au réservoir ou à l'air libre. */
+  sink?: number[];
+  /** Orifices d'échappement : à l'air libre tant qu'ils ne sont pas raccordés. */
+  vent?: number[];
+  /** Distributeur : commande de la position 1 (à gauche) et de la position 2 (à droite, ou retour à 0). `hold` : garde sa dernière position. */
+  valve?: { l: FluidDrive; r?: FluidDrive; three?: boolean; hold?: boolean };
+  /** Sélecteur automatique : OU, ET, échappement rapide. */
+  auto?: 'or' | 'and' | 'quick';
+  /** Vérin : chambres, `ends` : numéros de `marks` des capteurs rentré et sorti ; `back` : ressort, `out` : ressort de sortie. */
+  cyl?: { a: number; b?: number; ends?: [number, number]; spring?: 'back' | 'out' };
+  /** Moteur ou vérin rotatif entre deux orifices. */
+  motor?: { a: number; b: number; both?: boolean };
+  /** Limiteur : la pression à l'orifice `t` ne dépasse pas la valeur réglée. */
+  limit?: { t: number; to: number };
+  /** Lecture de la pression : manomètre, pressostat, capteur ; `d` : second orifice d'une mesure différentielle. */
+  read?: { t: number; d?: number; sw?: boolean };
+}
+
 export type Family = 'main' | 'slave' | 'potential' | 'none';
+/** Niveau logique qui déclenche un module à relais. */
+export type Trigger = 'L' | 'H';
+/** Repère porté par un organe du symbole : bobine de distributeur, capteur de fin de course, moteur de pompe. */
+export interface Mark { x: number; y: number; pre: string; name: string; anchor?: 'start' | 'middle' | 'end' }
 
 export interface SymbolDef {
   id: string;
@@ -80,11 +157,15 @@ export interface SymbolDef {
   /** Repère imposé à la pose (L1, N, PE…). */
   tag?: string;
   /** Paramètres proposés dans la fiche. */
-  params?: ('delay' | 'un' | 'lamp' | 'usec')[];
+  params?: ('delay' | 'un' | 'lamp' | 'usec' | 'trig' | 'usb' | 'bar')[];
   defaults?: SymParams;
   tagSide?: 'left' | 'right' | 'top';
   /** Préfixes d'appareils auxquels un contact esclave peut être lié. */
   linkTo?: string[];
+  /** Organes repérés séparément, liés aux symboles électriques de même repère. */
+  marks?: Mark[];
+  /** Dessin simplifié pour la bibliothèque, quand le symbole est trop détaillé pour une vignette. */
+  thumb?: Prim[];
   custom?: boolean;
   /** Comportement choisi dans le créateur de symboles. */
   kind?: string;
@@ -103,7 +184,16 @@ export type Shape =
   | { id: string; t: 'term'; x: number; y: number; n: string; dir: Dir };
 
 export type LampColor = 'rouge' | 'vert' | 'jaune' | 'bleu' | 'blanc' | 'orange';
-export interface SymParams { delay?: number; un?: number; lamp?: LampColor; usec?: number }
+export interface SymParams {
+  delay?: number; un?: number; lamp?: LampColor; usec?: number;
+  trig?: Trigger;
+  /** Carte alimentée par son port USB. */
+  usb?: boolean;
+  /** Pression réglée ou fournie, en bar. */
+  bar?: number;
+  /** Repères des organes de `SymbolDef.marks`, dans le même ordre. */
+  marks?: string[];
+}
 
 export interface SymInst {
   id: string;
@@ -133,7 +223,8 @@ export interface SymInst {
 
 export type WireColor = 'rouge' | 'bleu' | 'noir' | 'vertjaune' | 'vert' | 'jaune' | 'marron' | 'gris' | 'orange' | 'violet';
 
-export interface Wire { id: string; pts: Pt[]; color: WireColor; section?: string; num?: string; grp?: string }
+/** `dash` : trait interrompu, pour une conduite de pilotage ou de drain. */
+export interface Wire { id: string; pts: Pt[]; color: WireColor; section?: string; num?: string; grp?: string; dash?: boolean }
 export interface TextItem { id: string; x: number; y: number; s: string; size: number; bold?: boolean; color?: string }
 export interface Frame { id: string; x: number; y: number; w: number; h: number; label: string }
 

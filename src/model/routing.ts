@@ -133,25 +133,50 @@ export function reattach(before: Wire[], after: Wire[], changed: Set<string>, he
   return wires.filter(wireValid);
 }
 
+/** Fil de longueur nulle : deux bornes posées l'une sur l'autre. */
+export const isStub = (w: Wire) => w.pts.length === 2 && same(w.pts[0], w.pts[1]);
+/**
+ * Ajoute un fil de longueur nulle là où un appareil sélectionné touche directement une borne
+ * qui ne bouge pas : il s'étirera pour garder la liaison. `lands` : points où arrivent les
+ * bornes déplacées ; le contact y demeure, sans fil.
+ */
+export function bridge(f: Folio, def: GetDef, sel: Set<string>, lands: Set<string>): Folio {
+  const fixed = new Set(f.syms.filter((s) => !sel.has(s.id)).flatMap((s) => termPositions(def(s.def), s).map(k))), ids = new Set(f.wires.map((w) => w.id));
+  const add: Wire[] = [];
+  for (const s of f.syms) if (sel.has(s.id)) for (const t of termPositions(def(s.def), s)) {
+    if (!fixed.delete(k(t)) || lands.has(k(t))) continue;
+    let id = `${s.id}-${t.i}`;
+    while (ids.has(id)) id += '-';
+    const p = { x: t.x, y: t.y };
+    add.push({ id, pts: [p, p], color: f.wires.find((w) => same(w.pts[0], p) || same(w.pts[w.pts.length - 1], p))?.color ?? 'noir' });
+  }
+  return add.length ? { ...f, wires: [...f.wires, ...add] } : f;
+}
+/** Points où arrivent les bornes d'une sélection déplacée. */
+export const landing = (f: Folio, def: GetDef, sel: Set<string>, dx: number, dy: number) =>
+  new Set(f.syms.filter((s) => sel.has(s.id)).flatMap((s) => termPositions(def(s.def), s).map((t) => k({ x: t.x + dx, y: t.y + dy }))));
+
 /** Déplace une sélection ; les fils raccordés suivent en restant orthogonaux. */
-export function moveSelection(f: Folio, def: GetDef, sel: Set<string>, dx: number, dy: number): Folio {
-  if (!dx && !dy) return f;
-  const moved = new Set<string>(), fixed = new Set<string>();
-  for (const s of f.syms) for (const t of termPositions(def(s.def), s)) (sel.has(s.id) ? moved : fixed).add(k(t));
+export function moveSelection(folio: Folio, def: GetDef, sel: Set<string>, dx: number, dy: number): Folio {
+  if (!dx && !dy) return folio;
+  const f = bridge(folio, def, sel, landing(folio, def, sel, dx, dy));
+  const moved = new Map<string, Dir>(), fixed = new Map<string, Dir>();
+  for (const s of f.syms) for (const t of termPositions(def(s.def), s)) (sel.has(s.id) ? moved : fixed).set(k(t), t.dir);
   const syms = f.syms.map((s) => (sel.has(s.id) ? { ...s, x: s.x + dx, y: s.y + dy } : s));
   const changed = new Set<string>();
   const wires = f.wires.map((w) => {
     const a = w.pts[0], b = w.pts[w.pts.length - 1];
-    // Un fil sélectionné suit, sauf s'il reste raccordé à un appareil immobile.
-    const hold = (p: Pt) => fixed.has(k(p)) && !moved.has(k(p));
-    const ma = moved.has(k(a)) || (sel.has(w.id) && !hold(a)), mb = moved.has(k(b)) || (sel.has(w.id) && !hold(b));
+    if (isStub(w)) { changed.add(w.id); return { ...w, pts: route(a, { x: a.x + dx, y: a.y + dy }, fixed.get(k(a)), moved.get(k(a))) }; }
+    // Un fil sélectionné suit, sauf s'il reste raccordé à un appareil immobile ; un autre ne suit que l'appareil auquel il est seul raccordé.
+    const goes = (p: Pt) => (moved.has(k(p)) ? sel.has(w.id) || !fixed.has(k(p)) : sel.has(w.id) && !fixed.has(k(p)));
+    const ma = goes(a), mb = goes(b);
     if (!ma && !mb) return w;
     changed.add(w.id);
     if (ma && mb) return { ...w, pts: shift(w.pts, dx, dy) };
     return { ...w, pts: ma ? moveStart(w.pts, { x: a.x + dx, y: a.y + dy }) : moveEnd(w.pts, { x: b.x + dx, y: b.y + dy }) };
   });
   const mv = <T extends { id: string; x: number; y: number }>(o: T): T => (sel.has(o.id) ? { ...o, x: o.x + dx, y: o.y + dy } : o);
-  return { ...f, syms, wires: reattach(f.wires, wires, changed, new Set([...moved, ...fixed]), dx, dy), texts: f.texts.map(mv), frames: f.frames.map(mv) };
+  return { ...f, syms, wires: reattach(f.wires, wires, changed, new Set([...moved.keys(), ...fixed.keys()]), dx, dy), texts: f.texts.map(mv), frames: f.frames.map(mv) };
 }
 
 /** Déplace un segment de fil ; les dérivations suivent, les bornes ne bougent pas. */

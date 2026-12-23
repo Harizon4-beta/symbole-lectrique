@@ -65,8 +65,8 @@ export const WireView = memo(function WireView({ w, dim, ink }: { w: Wire; dim?:
   const c = wireColor(w.color), d = pathOf(w.pts);
   return (
     <g opacity={dim ? 0.35 : undefined}>
-      <path d={d} fill="none" stroke={ink && w.color === 'noir' ? ink : c.hex} strokeWidth={c.stripe ? 3 : 2.2} strokeLinejoin="round" strokeLinecap="round" />
-      {c.stripe && <path d={d} fill="none" stroke={c.stripe} strokeWidth={3} strokeDasharray="7 7" strokeLinejoin="round" />}
+      <path d={d} fill="none" stroke={ink && w.color === 'noir' ? ink : c.hex} strokeWidth={c.stripe ? 3 : 2.2} strokeDasharray={w.dash ? '9 6' : undefined} strokeLinejoin="round" strokeLinecap={w.dash ? 'butt' : 'round'} />
+      {c.stripe && !w.dash && <path d={d} fill="none" stroke={c.stripe} strokeWidth={3} strokeDasharray="7 7" strokeLinejoin="round" />}
     </g>
   );
 });

@@ -130,7 +130,7 @@ export function nameNets(p: Project, net: Netlist): Map<number, string> {
   const root = (n: number) => net.uf.find(n);
   for (const { s, def, nodes, terms } of net.syms) {
     if (def.family === 'potential' && s.tag) nodes.forEach((n) => names.set(root(n), s.tag.trim()));
-    else if (def.family === 'none') terms.forEach((t, i) => names.set(root(nodes[i]), t.n));
+    else if (def.family === 'none' && def.sim?.src) terms.forEach((t, i) => names.set(root(nodes[i]), t.n));
   }
   const used = new Set<string>();
   for (const f of p.folios) for (const w of f.wires) if (w.num?.trim()) {

@@ -169,11 +169,59 @@ function plc(): Project {
   return b.p;
 }
 
+/** Carte UNO R3 : écran, capteur, bouton, LED et relais qui commande une lampe 230 V. */
+function arduino(): Project {
+  const b = new Builder('Arduino UNO et relais');
+  b.folio('Carte et modules');
+  const a = b.s('mcu-uno', 360, 200, 'A1'), p1 = b.s('ds-oled', 780, 160, 'P1'), b1 = b.s('sn-dht', 780, 320, 'B1'), k1 = b.s('el-rel1', 780, 460, 'K1', { params: { trig: 'H' } });
+  // Barres 5 V et GND
+  b.w('rouge', [a, 3], pt(740, 460), [320, 340], [320, 100], [740, 100]).w('noir', pt(720, 160), pt(200, 700), [720, 700]);
+  b.w('rouge', pt(740, 180), [p1, 1]).w('rouge', pt(740, 320), [b1, 0]).w('rouge', pt(740, 460), [k1, 0]);
+  b.w('noir', pt(720, 160), [p1, 0]).w('noir', [a, 16], pt(720, 260)).w('noir', pt(720, 380), [b1, 3]).w('noir', pt(720, 480), [k1, 1]);
+  b.w('vert', [a, 13], [p1, 2]).w('jaune', [a, 14], [p1, 3]).w('vert', [a, 20], [b1, 1]).w('vert', [a, 27], [k1, 2]);
+  const r1 = b.s('r-1', 680, 560, 'R1', { value: '220 Ω' }), v1 = b.s('el-led', 680, 630, 'V1', { params: { lamp: 'vert' } }), s1 = b.s('el-tact', 580, 580, 'S1');
+  b.w('vert', [a, 28], [s1, 0]).w('noir', [s1, 2], pt(580, 700));
+  b.w('vert', [a, 24], [r1, 0], [680, 440]).w('vert', [r1, 1], [v1, 0]).w('noir', [v1, 1], pt(680, 700));
+  const rp = b.s('r-pot3', 200, 430, 'RP1', { value: '10 kΩ' });
+  b.w('rouge', pt(320, 340), [rp, 0], [200, 340]).w('vert', [rp, 2], [a, 7]).w('noir', [rp, 1], pt(200, 700));
+  // Circuit 230 V
+  const src = b.s('src-1pn', 1000, 60, ''), q = b.s('q-mt1n', 1000, 140, 'Q1', { value: '10 A courbe C' }), e = b.s('t-lum', 1040, 400, 'E1', { rot: 180, params: { lamp: 'blanc' } });
+  b.w('rouge', [src, 0], [q, 0]).w('bleu', [src, 1], [q, 1]).w('rouge', [q, 2], [k1, 4], [1000, 480]).w('bleu', [q, 3], [e, 1]).w('noir', [k1, 3], [e, 0], [1040, 460]);
+  return b.p;
+}
+
+/** ESP32-C3 : deux moteurs par L298N, capteur de distance, batterie 12 V et convertisseur 5 V. */
+function esp32(): Project {
+  const b = new Builder('ESP32 et moteurs');
+  b.folio('Carte et moteurs');
+  const gnd = (x: number, y: number) => b.s('pot-gnd', x, y, '');
+  const a = b.s('mcu-c3', 440, 300, 'A1'), u = b.s('el-l298', 780, 340, 'U1'), g2 = b.s('g-buck', 860, 180, 'G2', { flip: true, value: '5 V' });
+  b.w('rouge', [g2, 2], [a, 8], [660, 180], [660, 300]).w('noir', [g2, 3], [a, 9], [680, 220], [680, 320]);
+  // GPIO2, GPIO8 et GPIO9 servent au démarrage de la carte : les moteurs ne sont pas dessus.
+  b.w('vert', [a, 11], [u, 1]).w('vert', [a, 12], [u, 2]).w('vert', [a, 14], [u, 3], [680, 420], [680, 400]).w('vert', [a, 15], [u, 4], [720, 440], [720, 420]);
+  // Capteur I2C en 3,3 V et bouton
+  const v3 = b.s('link', 300, 320, '3V3', { rot: 180 }), t = b.s('sn-tof', 280, 340, 'B1', { flip: true }), s2 = b.s('el-tact', 420, 480, 'S2', { label: 'Départ' });
+  b.s('link', 620, 340, '3V3', { rot: 270 });
+  b.w('rouge', [v3, 0], [t, 0], [300, 340]).w('vert', [t, 2], [a, 4]).w('jaune', [t, 3], [a, 3], [400, 400], [400, 360]);
+  b.w('noir', [t, 1], [gnd(330, 440), 0], [330, 360]).w('vert', [a, 5], [s2, 0], [420, 400]).w('noir', [s2, 2], [gnd(420, 560), 0]);
+  // Moteurs
+  const m1 = b.s('ac-dc', 1020, 260, 'M1', { label: 'Gauche' }), m2 = b.s('ac-dc', 1020, 400, 'M2', { label: 'Droite' });
+  b.w('noir', [u, 7], [m1, 0], [940, 340], [940, 240], [1020, 240]).w('noir', [u, 8], [m1, 1], [1020, 360]);
+  b.w('noir', [u, 9], [m2, 0], [1020, 380]).w('noir', [u, 10], [m2, 1], [960, 400], [960, 480], [1020, 480]);
+  // Batterie, fusible et interrupteur
+  const s1 = b.s('sa-2', 1120, 420, 'S1'), f1 = b.s('f-1', 1120, 510, 'F1', { value: '5 A' }), g1 = b.s('g-12v', 1120, 600, 'G1');
+  b.w('rouge', [g1, 0], [f1, 1]).w('rouge', [f1, 0], [s1, 1]).w('rouge', [s1, 0], [g2, 0], [1120, 180]).w('noir', [g1, 1], [gnd(1120, 680), 0]);
+  b.w('rouge', [u, 11], pt(1120, 380), [940, 440], [940, 540], [1050, 540], [1050, 380]).w('noir', [u, 12], [gnd(920, 480), 0], [920, 460]).w('noir', [g2, 1], [gnd(880, 240), 0], [880, 220]);
+  return b.p;
+}
+
 export const TEMPLATES: Template[] = [
   { id: 'direct', name: 'Démarrage direct', desc: 'Moteur triphasé, un sens de marche', tag: 'Industriel', folio: 1, make: direct },
   { id: 'reverse', name: 'Inversion de sens', desc: 'Deux contacteurs verrouillés', tag: 'Industriel', make: reverse },
   { id: 'star', name: 'Étoile-triangle', desc: 'Démarrage temporisé, moteur 6 bornes', tag: 'Industriel', make: starDelta },
   { id: 'plc', name: 'Automate 24 V DC', desc: 'Entrées et sorties TOR', tag: 'Industriel', make: plc },
+  { id: 'arduino', name: 'Arduino et relais', desc: 'Carte UNO, écran, capteur, lampe 230 V', tag: 'Électronique', make: arduino },
+  { id: 'esp32', name: 'ESP32 et moteurs', desc: 'Driver, capteur, batterie 12 V', tag: 'Électronique', make: esp32 },
   { id: 'twoway', name: 'Va-et-vient', desc: 'Éclairage commandé de deux points', tag: 'Tertiaire', make: twoWay },
   { id: 'building', name: 'Tableau tertiaire', desc: 'Télérupteur, prises, chauffe-eau', tag: 'Tertiaire', make: building },
 ];

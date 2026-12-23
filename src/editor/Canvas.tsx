@@ -231,12 +231,15 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
       const id = hitSym(w, m);
       if (id && sim.usable(id)) {
         const s = folio.syms.find((x) => x.id === id)!, d = def(s.def);
-        const c = d.sim?.contacts ?? [];
+        // Sorties d'automate, broches d'une carte : la plus proche du doigt.
+        const board = d.sim?.by === 'gpio', near = board ? (sim.frame.pins.get(id) ?? []).map((q) => [q.i, q.i]) : d.sim?.by === 'multi' ? (d.sim.contacts ?? []).map((x) => [x.b, x.ch ?? 0]) : [];
         let ch = 0, bd = Infinity;
-        if (d.sim?.by === 'multi') for (const x of c) { const t = tf(s, d.terms[x.b]), dist = Math.hypot(t.x - w.x, t.y - w.y); if (dist < bd) { bd = dist; ch = x.ch ?? 0; } }
-        pressed.current.set(e.pointerId, id);
-        sim.press(id, ch);
-        return;
+        for (const [i, n] of near) { const t = tf(s, d.terms[i]), dist = Math.hypot(t.x - w.x, t.y - w.y); if (dist < bd) { bd = dist; ch = n; } }
+        if (!board || bd < 40) {
+          pressed.current.set(e.pointerId, id);
+          sim.press(id, ch);
+          return;
+        }
       }
     }
     const down = [...ptrs.current].filter(([i]) => !pressed.current.has(i));
@@ -532,7 +535,7 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
           {simOn && folio.wires.map((w) => (f.wires.get(w.id) === 'live' ? <path key={w.id} d={pathOf(w.pts)} className="flow" /> : null))}
           <Dots dots={dots} />
           {folio.syms.map((s) => (
-            <SymbolView key={s.id} def={def(s.def)} s={s} on={simOn ? f.on.get(s.id) ?? 0 : 0} lit={simOn ? f.lit.get(s.id) ?? 0 : 0} showTerms={project.opts.terms} refs={refs?.contacts.get(s.id)} coilRef={refs?.coil.get(s.id)} />
+            <SymbolView key={s.id} def={def(s.def)} s={s} on={simOn ? f.on.get(s.id) ?? 0 : 0} lit={simOn ? f.lit.get(s.id) ?? 0 : 0} move={simOn ? f.moves.get(s.id) ?? 0 : 0} showTerms={project.opts.terms} refs={refs?.contacts.get(s.id)} coilRef={refs?.coil.get(s.id)} />
           ))}
           {numbers && !busy && folio.wires.map((w) => numbers.has(w.id) && <WireNumber key={w.id} w={w} n={numbers.get(w.id)!} />)}
           {folio.texts.map((t) => <text key={t.id} x={t.x} y={t.y} fontSize={t.size} fontFamily={FONT} fontWeight={t.bold ? 700 : 500} fill={t.color ?? INK}>{t.s}</text>)}

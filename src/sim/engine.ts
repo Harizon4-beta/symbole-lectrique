@@ -1,4 +1,4 @@
-import type { Project, SimContact } from '../model/types';
+import type { Gate, Project, Sim, SimContact, Source } from '../model/types';
 import { lockEnds } from '../model/devices';
 import { buildNetlist, normTag, type Netlist, type NetSym, type UnionFind } from '../model/netlist';
 
@@ -8,6 +8,8 @@ const mag = (c: Cx) => Math.hypot(c[0], c[1]);
 const sub = (a: Cx, b: Cx): Cx => [a[0] - b[0], a[1] - b[1]];
 
 export interface Motor { dir: -1 | 0 | 1; info: string; fault?: boolean }
+/** Broche raccordée d'une carte : niveau imposé (`out`) ou valeur lue. */
+export interface Pin { i: number; s: string; out: boolean; hi: boolean }
 export interface SimFrame {
   /** état des organes (0 = repos) par symbole */
   on: Map<string, number>;
@@ -21,8 +23,12 @@ export interface SimFrame {
   short: { msg: string; wires: Set<string> } | null;
   warnings: string[];
   timers: Map<string, number>;
+  /** broches des cartes à microcontrôleur */
+  pins: Map<string, Pin[]>;
+  /** course des organes mobiles (vérins, tiroirs), de -1 à 1 */
+  moves: Map<string, number>;
 }
-export const EMPTY_FRAME: SimFrame = { on: new Map(), lit: new Map(), motors: new Map(), readings: new Map(), wires: new Map(), short: null, warnings: [], timers: new Map() };
+export const EMPTY_FRAME: SimFrame = { on: new Map(), lit: new Map(), motors: new Map(), readings: new Map(), wires: new Map(), short: null, warnings: [], timers: new Map(), pins: new Map(), moves: new Map() };
 
 interface CoilState { live: boolean; tOn: number; tOff: number; latched: boolean }
 /** Variateur ou démarreur piloté par son bornier : sous tension, ordre de marche reçu, début de rampe. */
@@ -30,6 +36,23 @@ interface DriveState { ctl: NetSym; power?: NetSym; on: boolean; dir: 0 | 1 | 2;
 interface Volts { of: (n: number) => Cx; current: (a: number, b: number, z: number) => number }
 
 const G_LEAK = 1e-9;
+/** Résistance d'une sortie de microcontrôleur, courant qu'elle supporte, et rappel interne d'une entrée. */
+const R_PIN = 40, I_PIN = 0.04, R_PULL = 1e6;
+/** Courant à partir duquel une LED éclaire, et courant qui la détruit. */
+const I_LED = 5e-4, I_MAX = 0.03;
+
+const fr = (n: number, d: number) => String(Number(n.toFixed(d))).replace('.', ',');
+/** Tension en toutes lettres : « 3,3 V ». */
+const volts = (u: number) => `${fr(u, Math.abs(u) < 9.95 ? 1 : 0)} V`;
+const stepsOf = (sim: Sim) => (typeof sim.steps === 'number' ? sim.steps : sim.steps?.length ?? 5);
+const milli = (i: number) => (i < 1 ? `${fr(i * 1000, 0)} mA` : `${fr(i, 1)} A`);
+/** Résistance écrite dans une valeur : « 220 Ω », « 4,7 kΩ », « 4k7 », « 1M ». Une autre unité (« 100 W ») est ignorée. */
+export function ohms(value?: string): number | undefined {
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(?:([kKMR])(\d*)(?:\s*(?:Ω|[oO]hms?))?(?![\p{L}\d])|(?:Ω|[oO]hms?)(?!\p{L})|(?!\d|[.,]\d|\s*[\p{L}/%]))/u.exec(value ?? '');
+  if (!m) return undefined;
+  const n = Number((m[3] ? `${m[1]}.${m[3]}` : m[1]).replace(',', '.'));
+  return n * ({ k: 1e3, K: 1e3, M: 1e6 }[m[2] ?? ''] ?? 1) || undefined;
+}
 
 /**
  * Simulateur : à chaque pas, les contacts fermés fusionnent les nœuds, puis le
@@ -44,6 +67,19 @@ export class Engine {
   locks: [string, string][] = [];
   secOn = new Map<string, boolean>();
   diode = new Map<string, boolean>();
+  gate = new Map<string, boolean>();
+  /** Broches de carte réglées au doigt : 0 entrée, 1 sortie à 1, 2 sortie à 0, 3 impulsions. */
+  pins = new Map<string, number>();
+  /** Sources isolées : secondaires, sorties des cartes et des modules. */
+  private feeds: { x: NetSym; s: Source; k: string }[] = [];
+  /** Nœuds parcourus par des impulsions. */
+  private pulses = new Set<number>();
+  /** Rapport entre la résistance saisie et celle du symbole. */
+  private ratio = new Map<string, number>();
+  /** Montage électronique : 3,3 V y comptent comme une présence de tension. */
+  private low = false;
+  /** Cartes alimentées par leur port USB. */
+  private usb = new Set<string>();
   frame: SimFrame = EMPTY_FRAME;
   now = 0;
   private coilTags = new Set<string>();
@@ -62,9 +98,14 @@ export class Engine {
         this.delays.set(k, (x.s.params?.delay ?? x.def.defaults?.delay ?? 0) * 1000);
         if (!this.coils.has(k)) this.coils.set(k, { live: false, tOn: -1e9, tOff: -1e9, latched: false });
       }
-      if ((sim.by === 'breaker' || sim.by === 'drive') && !this.user.has(k)) this.user.set(k, 1);
+      if (!this.user.has(k)) this.rest(x);
+      [...(sim.sec ? [sim.sec] : []), ...(sim.rails ?? [])].forEach((s, i) => this.feeds.push({ x, s, k: `${x.s.id}:${i}` }));
+      if (sim.gpio || sim.feed || sim.role === 'led') this.low = true;
+      const r = sim.ohm && ohms(x.s.value);
+      if (r) this.ratio.set(x.s.id, r / (sim.contacts ? this.span(sim.contacts) : sim.loads![0].z));
       if (sim.drive && !this.drives.has(k)) this.drives.set(k, { ctl: x, on: false, dir: 0, t: -1e9, ramp: (x.s.params?.delay ?? x.def.defaults?.delay ?? 0) * 1000 });
     }
+    for (const { x, s } of this.feeds) if (s.usb && (x.s.params?.usb ?? !this.powered(x, s))) this.usb.add(x.s.id);
     for (const x of this.net.syms) {
       const d = x.def.sim?.by === 'drive' && this.drives.get(this.key(x));
       if (d) d.power ??= x;
@@ -76,6 +117,21 @@ export class Engine {
   }
 
   key(x: Pick<NetSym, 's'>) { return normTag(x.s.tag) || `#${x.s.id}`; }
+  /** Position d'un organe au lancement : protections fermées, réglages à mi-course. */
+  private rest(x: NetSym) {
+    const sim = x.def.sim!, { by } = sim;
+    const v = by === 'breaker' || by === 'drive' ? 1 : by === 'level' ? sim.start ?? stepsOf(sim) >> 1 : 0;
+    if (v) this.user.set(this.key(x), v);
+  }
+  /** Résistance totale d'un potentiomètre. */
+  private span(c: SimContact[]) { return Math.max(...c.map((d) => d.z ?? 0)); }
+  private wired(x: NetSym, t: number) { return (this.net.links.get(`${x.s.id}:${t}`) ?? 0) > 0; }
+  /** Une carte raccordée à une alimentation n'est pas supposée branchée en USB. */
+  private powered(x: NetSym, s: Source) {
+    if (s.prim[0] >= 0 && this.wired(x, s.prim[0])) return true;
+    const root = (o: NetSym, t: number) => this.net.uf.find(o.nodes[t]), n = root(x, s.p);
+    return this.feeds.some((f) => f.x !== x && root(f.x, f.s.p) === n) || this.net.syms.some((o) => o.def.sim?.src?.some((q) => q.v > 0 && root(o, q.t) === n));
+  }
 
   /** Appui sur un symbole. `ch` : voie touchée pour les appareils à sorties multiples. */
   press(id: string, ch = 0) {
@@ -83,7 +139,9 @@ export class Engine {
     const by = x?.def.sim?.by;
     if (!x || !by || this.led(x)) return;
     const k = this.key(x), v = this.user.get(k) ?? 0;
+    if (by === 'gpio') { this.turnPin(x, ch); return; }
     if (by === 'push') this.user.set(k, 1);
+    else if (by === 'level') this.user.set(k, (v + 1) % stepsOf(x.def.sim!));
     else if (by === 'pos3') this.user.set(k, (v + 1) % 3);
     else if (by === 'multi') this.user.set(k, v ^ (1 << ch));
     else this.user.set(k, v ? 0 : 1);
@@ -92,6 +150,26 @@ export class Engine {
   release(id: string) {
     const x = this.net.syms.find((n) => n.s.id === id);
     if (x?.def.sim?.by === 'push') { this.user.set(this.key(x), 0); this.step(this.now); }
+  }
+  /** Appareils qui réagissent à des impulsions envoyées par la broche `t` : moteur pas à pas, servomoteur… */
+  private beaten(x: NetSym, t: number) {
+    const uf = this.net.uf, out = this.beats(uf, uf.find(x.nodes[t]));
+    return this.net.syms.filter((o) => {
+      const sim = o.def.sim, has = (i: number) => out.has(uf.find(o.nodes[i]));
+      return !!sim && ((sim.role === 'stepper' && o.nodes.some((_, i) => has(i))) || !!sim.pulse?.some(has));
+    });
+  }
+  /** Une broche passe d'entrée à sortie à 1 (ou à impulsions, si l'appareil raccordé en attend), puis à 0. */
+  private turnPin(x: NetSym, t: number) {
+    const g = x.def.sim!.gpio!;
+    if (!g.pins.includes(t) || g.ain?.includes(t) || !this.wired(x, t)) return;
+    const k = (i: number) => `${x.s.id}:${i}`, v = this.pins.get(k(t)) ?? 0, on = this.beaten(x, t);
+    // Les broches qui alimentent les bobines d'un même moteur pas à pas sont commandées ensemble.
+    const mot = on.every((o) => o.def.sim!.role === 'stepper') ? on[0] : undefined;
+    const all = mot ? g.pins.filter((i) => this.wired(x, i) && this.beaten(x, i).some((o) => o.s.id === mot.s.id)) : [t];
+    for (const i of all) this.pins.set(k(i), v === 0 ? (on.length ? 3 : 1) : v === 2 ? 0 : 2);
+    this.stable = null;
+    this.step(this.now);
   }
   /** Le symbole réagit-il au toucher ? */
   usable(id: string) {
@@ -105,8 +183,8 @@ export class Engine {
   }
   reset() {
     this.tripped = null; this.stable = null;
-    this.user.forEach((_, k) => this.user.set(k, 0));
-    for (const x of this.net.syms) if (x.def.sim?.by === 'breaker' || x.def.sim?.by === 'drive') this.user.set(this.key(x), 1);
+    this.user.clear(); this.pins.clear(); this.gate.clear();
+    for (const x of this.net.syms) if (x.def.sim) this.rest(x);
     this.coils.forEach((c) => { c.live = false; c.latched = false; c.tOn = c.tOff = -1e9; });
     this.drives.forEach((d) => { d.on = false; d.dir = 0; });
     this.secOn.clear();
@@ -143,8 +221,14 @@ export class Engine {
     }
     return this.user.get(k) ?? 0;
   }
+  private gated(x: NetSym, when: number[]) { return when.every((w) => (this.gate.get(`${x.s.id}:${Math.abs(w) - 1}`) ?? false) === w > 0); }
   private closed(x: NetSym, c: SimContact): boolean {
     if (c.ch === -1) return true;
+    if (c.when) {
+      const on = this.gated(x, c.when);
+      if (c.pos === undefined) return c.nc ? !on : on;
+      if (!on) return false;
+    }
     const v = this.state(x, c);
     const act = c.pos !== undefined ? v === c.pos : c.ch !== undefined ? ((v >> c.ch) & 1) === 1 : v > 0;
     return c.nc ? !act : act;
@@ -171,7 +255,7 @@ export class Engine {
     let sig = '', chatter = false;
     for (let it = 0; it < 40; it++) {
       const uf = this.net.uf.clone();
-      for (const x of this.net.syms) for (const c of x.def.sim?.contacts ?? []) if (this.closed(x, c)) uf.union(x.nodes[c.a], x.nodes[c.b]);
+      for (const x of this.net.syms) for (const c of x.def.sim?.contacts ?? []) if (!c.z && this.closed(x, c)) uf.union(x.nodes[c.a], x.nodes[c.b]);
       const short = this.findShort(uf);
       if (short) {
         this.tripped = short;
@@ -182,7 +266,7 @@ export class Engine {
       }
       const volts = this.solve(uf);
       const changed = this.update(uf, volts);
-      const next = [...this.coils.values()].map((c) => (c.live ? 1 : 0)).join('') + [...this.secOn.values()].map(Number).join('') + [...this.diode.values()].map(Number).join('') + [...this.drives.values()].map((d) => `${Number(d.on)}${d.dir}`).join('');
+      const next = [...this.coils.values()].map((c) => (c.live ? 1 : 0)).join('') + [...this.secOn.values(), ...this.gate.values()].map(Number).join('') + [...this.diode.values()].map(Number).join('') + [...this.drives.values()].map((d) => `${Number(d.on)}${d.dir}`).join('');
       if (!changed && next === sig) {
         this.frame = this.render(uf, volts, false);
         this.stable = this.sign();
@@ -205,25 +289,30 @@ export class Engine {
         if (o && mag(sub(o.v, v)) > 1) return { msg: `Court-circuit entre ${o.name} et ${name}`, wires: wiresOf(r) };
         if (!o) pot.set(r, { v, name });
       }
-      const sec = x.def.sim?.sec;
-      if (sec && this.secActive(x) && uf.find(x.nodes[sec.p]) === uf.find(x.nodes[sec.m])) {
-        const r = uf.find(x.nodes[sec.p]);
-        return { msg: `Court-circuit au secondaire de ${x.s.tag || x.def.name}`, wires: wiresOf(r) };
-      }
+    }
+    for (const f of this.feeds) {
+      const { x, s } = f;
+      if (s.p < 0 || !this.active(f) || uf.find(x.nodes[s.p]) !== uf.find(x.nodes[s.m])) continue;
+      const who = x.s.tag || x.def.name, n = (t: number) => x.terms[t].n;
+      return { msg: x.def.sim!.sec === s ? `Court-circuit au secondaire de ${who}` : `Court-circuit entre ${n(s.p)} et ${n(s.m)} de ${who}`, wires: wiresOf(uf.find(x.nodes[s.p])) };
     }
     return null;
   }
-  private secActive(x: NetSym) {
+  /** La source débite-t-elle ? Une carte est alimentée par son port USB, sauf si une autre alimentation est raccordée. */
+  private active({ x, s, k }: Engine['feeds'][number]) {
     if (x.def.sim!.drive) return this.drives.get(this.key(x))!.on;
-    return x.def.sim!.sec!.prim[0] < 0 || (this.secOn.get(x.s.id) ?? false);
+    if (s.when && !this.gated(x, s.when)) return false;
+    if (s.usb && this.usb.has(x.s.id)) return true;
+    return s.prim[0] < 0 ? !s.usb : this.secOn.get(k) ?? false;
   }
+  private out(x: NetSym, s: Source) { return x.def.sim!.sec === s ? x.s.params?.usec ?? s.v : s.v; }
 
   /** Analyse nodale : potentiels complexes de tous les nœuds portant un récepteur. */
   private solve(uf: UnionFind): Volts {
     const fixed = new Map<number, Cx>();
     const idx = new Map<number, number>();
     const branches: { a: number; b: number; g: number }[] = [];
-    const injections: { a: number; b: number; g: number; v: Cx }[] = [];
+    const injections: { a: number; b: number; g: number; v: Cx; drop?: boolean }[] = [];
     let extra = -1;
     const internal = new Map<string, number>();
     for (const x of this.net.syms) {
@@ -236,14 +325,19 @@ export class Engine {
         if (!internal.has(k)) internal.set(k, extra--);
         return internal.get(k)!;
       };
+      const k = this.ratio.get(x.s.id) ?? 1;
       (sim.loads ?? []).forEach((l, i) => {
-        const g = l.diode ? (this.diode.get(`${x.s.id}:${i}`) ? 1 / Math.max(l.z, 0.1) : 1e-7) : 1 / l.z;
-        branches.push({ a: node(l.a), b: node(l.b), g });
+        if (l.trig && l.trig !== this.trig(x)) return;
+        const on = this.diode.get(`${x.s.id}:${i}`), g = l.diode ? (on ? 1 / Math.max(l.z, 0.1) : 1e-7) : 1 / (l.z * k);
+        if (l.vf && on) injections.push({ a: node(l.a), b: node(l.b), g, v: [l.vf, 0], drop: true });
+        else branches.push({ a: node(l.a), b: node(l.b), g });
       });
-      if (sim.sec && this.secActive(x)) {
-        const v = x.s.params?.usec ?? sim.sec.v;
-        injections.push({ a: node(sim.sec.p), b: node(sim.sec.m), g: 1e3, v: [v, 0] });
+      for (const c of sim.contacts ?? []) if (c.z && this.closed(x, c)) branches.push({ a: node(c.a), b: node(c.b), g: 1 / (c.z * k) });
+      for (const t of sim.gpio?.pins ?? []) if (this.wired(x, t)) {
+        const v = this.pins.get(`${x.s.id}:${t}`) ?? 0;
+        branches.push({ a: node(t), b: node(v === 2 ? sim.gpio!.lo : sim.gpio!.hi), g: 1 / (v ? R_PIN : R_PULL) });
       }
+      for (const f of this.feeds) if (f.x === x && this.active(f)) injections.push({ a: node(f.s.p), b: node(f.s.m), g: 1e3, v: [this.out(x, f.s), 0] });
     }
     const at = (n: number) => { if (fixed.has(n)) return -1; let i = idx.get(n); if (i === undefined) { i = idx.size; idx.set(n, i); } return i; };
     for (const b of [...branches, ...injections]) { at(b.a); at(b.b); }
@@ -251,7 +345,7 @@ export class Engine {
     const G = Array.from({ length: N }, () => new Float64Array(N + 2));
     for (let i = 0; i < N; i++) G[i][i] = G_LEAK;
     // Le commun d'un secondaire isolé sert de référence : on le ramène faiblement à la terre.
-    for (const s of injections) { const i = at(s.b); if (i >= 0) G[i][i] += 1e-6; }
+    for (const s of injections) { const i = at(s.b); if (i >= 0 && !s.drop) G[i][i] += 1e-6; }
     const add = (a: number, b: number, g: number) => {
       const i = at(a), j = at(b);
       if (i >= 0) { G[i][i] += g; if (j >= 0) G[i][j] -= g; else { const v = fixed.get(b)!; G[i][N] += g * v[0]; G[i][N + 1] += g * v[1]; } }
@@ -293,10 +387,31 @@ export class Engine {
   }
   private across(uf: UnionFind, v: Volts, x: NetSym, a: number, b: number): Cx { return sub(this.volt(uf, v, x, a), this.volt(uf, v, x, b)); }
 
-  private pulled(u: number, un?: number) { return un ? u >= 0.7 * un : u >= 15; }
+  /** Tension suffisante pour actionner une bobine ou un récepteur. */
+  private pulled(x: NetSym, u: number) {
+    const un = x.s.params?.un ?? x.def.defaults?.un;
+    return u >= (un ? 0.7 * un : x.def.sim!.min ?? 15);
+  }
+  private trig(x: NetSym) { return x.s.params?.trig ?? x.def.defaults?.trig ?? 'L'; }
+  private gateOf(x: NetSym, g: Gate): [number, number] { return g.low && this.trig(x) === 'L' ? g.low : [g.a, g.b]; }
+  /** Nœuds parcourus par des impulsions, depuis les broches des cartes jusqu'aux sorties qu'elles commandent. */
+  private beats(uf: UnionFind, from?: number) {
+    const out = new Set<number>(from === undefined ? [] : [from]), at = (x: NetSym, t: number) => uf.find(x.nodes[t]);
+    if (from === undefined) for (const x of this.net.syms) for (const t of x.def.sim?.gpio?.pins ?? []) if (this.pins.get(`${x.s.id}:${t}`) === 3) out.add(at(x, t));
+    for (let n = -1; n !== out.size;) {
+      n = out.size;
+      for (const x of this.net.syms) {
+        const sim = x.def.sim;
+        if (sim?.beats) { for (const b of sim.beats) if (out.has(at(x, b.from))) b.to.forEach((t) => out.add(at(x, t))); continue; }
+        for (const c of sim?.contacts ?? []) if (c.z && c.when?.some((w) => out.has(at(x, sim!.gates![Math.abs(w) - 1].a)))) out.add(at(x, c.a));
+      }
+    }
+    return out;
+  }
 
   private update(uf: UnionFind, v: Volts): boolean {
     let changed = false;
+    this.pulses = this.beats(uf);
     const live = new Map<string, boolean>();
     for (const x of this.net.syms) {
       const sim = x.def.sim;
@@ -304,17 +419,25 @@ export class Engine {
       if (sim.coil) {
         const u = mag(this.across(uf, v, x, sim.coil.a, sim.coil.b));
         const k = this.key(x);
-        live.set(k, (live.get(k) ?? false) || this.pulled(u, x.s.params?.un));
-      }
-      if (sim.sec && sim.sec.prim[0] >= 0) {
-        const on = mag(this.across(uf, v, x, sim.sec.prim[0], sim.sec.prim[1])) >= 15;
-        if ((this.secOn.get(x.s.id) ?? false) !== on) { this.secOn.set(x.s.id, on); changed = true; }
+        live.set(k, (live.get(k) ?? false) || this.pulled(x, u));
       }
       (sim.loads ?? []).forEach((l, i) => {
         if (!l.diode) return;
-        const k = `${x.s.id}:${i}`, on = this.across(uf, v, x, l.a, l.b)[0] > 1e-6;
+        const k = `${x.s.id}:${i}`, on = this.across(uf, v, x, l.a, l.b)[0] > (l.vf ?? 0) + 1e-6;
         if ((this.diode.get(k) ?? false) !== on) { this.diode.set(k, on); changed = true; }
       });
+      const fed = !sim.feed || this.across(uf, v, x, sim.feed.p, sim.feed.m)[0] >= sim.feed.min * 0.9;
+      sim.gates?.forEach((g, i) => {
+        const [a, b] = this.gateOf(x, g), k = `${x.s.id}:${i}`;
+        const on = fed && this.across(uf, v, x, a, b)[0] >= g.on && (!sim.pulse?.includes(g.a) || this.pulses.has(uf.find(x.nodes[g.a])));
+        if ((this.gate.get(k) ?? false) !== on) { this.gate.set(k, on); changed = true; }
+      });
+    }
+    for (const { x, s, k } of this.feeds) {
+      if (s.prim[0] < 0) continue;
+      const u = this.across(uf, v, x, s.prim[0], s.prim[1]), min = s.drop === undefined ? s.min : Math.max(s.min ?? 0, this.out(x, s) + s.drop);
+      const on = min ? u[0] >= min : mag(u) >= 15;
+      if ((this.secOn.get(k) ?? false) !== on) { this.secOn.set(k, on); changed = true; }
     }
     for (const d of this.drives.values()) {
       // Sans partie puissance au schéma, le bornier est supposé alimenté.
@@ -339,24 +462,36 @@ export class Engine {
   private states() {
     const on = new Map<string, number>();
     for (const x of this.net.syms) {
-      const c = x.def.sim?.contacts?.[0];
-      const v = this.state(x, c);
+      const all = x.def.sim?.contacts ?? [];
+      // Module à voies commandées : un bit par voie fermée.
+      const v = x.def.sim?.gates ? all.reduce((m, c) => (c.ch !== undefined && c.ch >= 0 && !c.nc && this.closed(x, c) ? m | (1 << c.ch) : m), 0) : this.state(x, all[0]);
       if (v) on.set(x.s.id, v);
     }
     return on;
   }
 
   private render(uf: UnionFind, v: Volts, chatter: boolean): SimFrame {
-    const lit = new Map<string, number>(), motors = new Map<string, Motor>(), readings = new Map<string, string>(), wires: SimFrame['wires'] = new Map();
+    const lit = new Map<string, number>(), leds = new Map<string, number>(), motors = new Map<string, Motor>(), readings = new Map<string, string>(), wires: SimFrame['wires'] = new Map();
     const warnings: string[] = chatter ? ['Oscillation : un relais coupe sa propre alimentation.'] : [];
-    const refs = new Set<number>();
+    const refs = new Set<number>(), pins: SimFrame['pins'] = new Map();
+    for (const f of this.feeds) if (f.s.m >= 0 && this.active(f)) refs.add(uf.find(f.x.nodes[f.s.m]));
     for (const x of this.net.syms) {
       const sim = x.def.sim;
       if (!sim) continue;
       for (const s of sim.src ?? []) if (!s.v) refs.add(uf.find(x.nodes[s.t]));
-      if (sim.sec && this.secActive(x)) refs.add(uf.find(x.nodes[sim.sec.m]));
       const name = x.s.tag || x.def.name;
       const u = (l: { a: number; b: number }) => this.across(uf, v, x, l.a, l.b);
+      const on = (i: number) => this.gate.get(`${x.s.id}:${i}`) ?? false;
+      if (sim.gpio) pins.set(x.s.id, this.readPins(x, uf, v, warnings));
+      if (sim.feed && this.wired(x, sim.feed.p) && this.wired(x, sim.feed.m)) {
+        const { p, m, min, max } = sim.feed, d = u({ a: p, b: m })[0];
+        if (d >= min * 0.9) lit.set(x.s.id, 1);
+        if (d > max) warnings.push(`${name} est alimenté en ${volts(d)} : ${volts(max)} au maximum.`);
+        else if (d < -0.5) warnings.push(`${name} : alimentation inversée.`);
+        else if (d > 0.5 && d < min * 0.9) warnings.push(`${name} ne reçoit que ${volts(d)} : il lui faut ${volts(min)}.`);
+      }
+      for (const l of sim.limits ?? []) { const d = u({ a: l.t, b: l.m })[0]; if (d > l.max) warnings.push(`${name} : ${volts(d)} sur la borne ${x.terms[l.t].n}, ${volts(l.max)} au maximum.`); }
+      if (sim.by === 'level') { const n = this.user.get(this.key(x)) ?? 0; readings.set(x.s.id, Array.isArray(sim.steps) ? sim.steps[n] : `${Math.round((100 * n) / (stepsOf(sim) - 1))} %`); }
       switch (sim.role) {
         case 'coil': { const k = this.key(x); if (this.coils.get(k)?.live) lit.set(x.s.id, 1); break; }
         case 'lamp': {
@@ -368,11 +503,36 @@ export class Engine {
         }
         case 'load': case 'sound': case 'outlet': case 'input': {
           const m = Math.max(...sim.loads!.map((l) => mag(u(l))));
-          if (m >= 15) lit.set(x.s.id, 1);
+          if (m >= (sim.min ?? 15)) lit.set(x.s.id, 1);
+          break;
+        }
+        case 'led': {
+          let bits = 0, most = 0;
+          sim.loads!.forEach((l, i) => {
+            const c = (u(l)[0] - (l.vf ?? 0)) / l.z;
+            if (c >= I_LED) bits |= 1 << i;
+            most = Math.max(most, c);
+          });
+          if (bits) { lit.set(x.s.id, Math.min(1, 0.35 + most / 0.02)); leds.set(x.s.id, bits); }
+          if (most > I_MAX) warnings.push(`${name} : ${milli(most)}, c'est trop pour une LED. Ajoutez une résistance en série.`);
+          break;
+        }
+        case 'servo': if (on(0)) readings.set(x.s.id, 'Angle réglé'); break;
+        case 'stepper': {
+          const c = sim.loads!.map((l) => u(l)[0]), live = c.filter((d) => Math.abs(d) >= 1).length;
+          if (live < 2) break;
+          const beat = sim.loads!.every((l) => [l.a, l.b].some((t) => this.pulses.has(uf.find(x.nodes[t]))));
+          const dir = !beat ? 0 : c.length === 2 && c[0] * c[1] < 0 ? -1 : 1;
+          motors.set(x.s.id, { dir, info: dir > 0 ? 'Sens 1' : dir ? 'Sens 2' : 'Maintien' });
+          break;
+        }
+        case 'bldc': {
+          const [p, q, r] = sim.loads!.map((l) => u(l)[0]), s = (p - q) * (q - r) * (r - p);
+          if (Math.max(Math.abs(p), Math.abs(q), Math.abs(r)) >= 1.5 && Math.abs(s) > 1) motors.set(x.s.id, { dir: s > 0 ? 1 : -1, info: s > 0 ? 'Sens 1' : 'Sens 2' });
           break;
         }
         case 'motor1': if (mag(u(sim.loads![0])) >= 100) motors.set(x.s.id, { dir: 1, info: 'En marche' }); break;
-        case 'motordc': { const d = u(sim.loads![0])[0]; if (Math.abs(d) >= 10) motors.set(x.s.id, { dir: d > 0 ? 1 : -1, info: d > 0 ? 'Sens 1' : 'Sens 2' }); break; }
+        case 'motordc': { const d = u(sim.loads![0])[0]; if (Math.abs(d) >= (sim.min ?? 2.5)) motors.set(x.s.id, { dir: d > 0 ? 1 : -1, info: d > 0 ? 'Sens 1' : 'Sens 2' }); break; }
         case 'motor3': case 'motor6': {
           const m = this.motor(sim.loads!.map(u), sim.role === 'motor6');
           if (m) { motors.set(x.s.id, m); if (m.fault) warnings.push(`${name} : ${m.info.toLowerCase()}.`); }
@@ -399,9 +559,29 @@ export class Engine {
     }
     for (const [id, n] of this.net.wires) {
       const r = uf.find(n), m = mag(v.of(r));
-      wires.set(id, refs.has(r) ? 'ref' : m >= 5 ? 'live' : 'off');
+      wires.set(id, refs.has(r) ? 'ref' : m >= (this.low ? 1.5 : 5) ? 'live' : 'off');
     }
-    return { on: this.states(), lit, motors, readings, wires, short: null, warnings, timers: this.countdown() };
+    const state = this.states();
+    leds.forEach((bits, id) => state.set(id, bits));
+    return { on: state, lit, motors, readings, wires, short: null, warnings: [...new Set(warnings)], timers: this.countdown(), pins, moves: new Map() };
+  }
+
+  /** Niveau de chaque broche raccordée, et alertes : tension ou courant hors limites. */
+  private readPins(x: NetSym, uf: UnionFind, v: Volts, warnings: string[]): Pin[] {
+    const { pins, ain, hi, lo, max } = x.def.sim!.gpio!, name = x.s.tag || x.def.name;
+    const at = (t: number) => sub(this.volt(uf, v, x, t), this.volt(uf, v, x, lo))[0], vcc = at(hi), out: Pin[] = [];
+    for (const i of [...pins, ...(ain ?? [])]) {
+      if (!this.wired(x, i)) continue;
+      const set = this.pins.get(`${x.s.id}:${i}`) ?? 0, d = at(i), n = x.terms[i].n;
+      if (d > max || d < -0.5) warnings.push(`${name} : ${volts(d)} sur la broche ${n}, ${d < 0 ? 'jamais de tension négative' : `${volts(max)} au maximum`}.`);
+      else if (vcc > 1 && set) {
+        const c = Math.abs(d - (set === 2 ? 0 : vcc)) / R_PIN;
+        if (c > I_PIN) warnings.push(`${name} : ${milli(c)} sur la broche ${n}, ${milli(I_PIN)} au maximum. Passez par un transistor ou un relais.`);
+      }
+      const hot = d >= vcc * 0.6;
+      out.push({ i, out: set > 0, hi: vcc > 1 && hot, s: vcc <= 1 ? '–' : set ? ['', '1', '0', '~'][set] : d >= vcc * 0.9 ? '1' : d <= vcc * 0.1 ? '0' : volts(d) });
+    }
+    return out;
   }
 
   private countdown() {

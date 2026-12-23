@@ -1,8 +1,9 @@
 import type { Prim, SimContact, SymbolDef, Term } from '../model/types';
 import {
-  bar, bladeNO, bot, box, C, cNC, cNO, cross, D, diamond, fuseOnBlade, linkNC, linkNO, moon, NC, NO, numIn, numOut, P, PH_IN, PH_OUT,
-  poles, polesSim, R, T, term, top, xs, zig,
+  analog, bar, bladeNO, bot, box, C, cNC, cNO, cross, D, diamond, fuseOnBlade, linkNC, linkNO, moon, NC, NO, numIn, numOut, opt, P, PH_IN, PH_OUT,
+  poles, polesSim, R, T, term, top, xs, zig, type Extra,
 } from './dsl';
+import { ELECTRONICS } from './electronics';
 
 export interface Category { id: string; name: string; hint: string; color: string; icon: string }
 
@@ -16,13 +17,13 @@ export const CATEGORIES: Category[] = [
   { id: 'sig', name: 'Signalisation', hint: 'Voyants, sonores', color: '#a87400', icon: 'h-lamp' },
   { id: 'tert', name: 'Tertiaire', hint: 'Éclairage, prises', color: '#d6336c', icon: 't-vv' },
   { id: 'elec', name: 'Automate et mesure', hint: 'API, appareils de mesure', color: '#5b6472', icon: 'p-volt' },
+  { id: 'electro', name: 'Électronique', hint: 'Arduino, ESP32, modules', color: '#00695c', icon: 'mcu-uno' },
   { id: 'plan', name: 'Implantation', hint: 'Plan architectural', color: '#00897b', icon: 'a-pc' },
 ];
 
 const defs: SymbolDef[] = [];
 let cat = '';
 let sub = '';
-type Extra = Partial<Omit<SymbolDef, 'id' | 'name' | 'prefix' | 'prims' | 'terms'>>;
 const add = (id: string, name: string, prefix: string, prims: Prim[], terms: Term[], x: Extra = {}) =>
   defs.push({ id, name, cat, sub, prefix, family: 'main', prims, terms, ...x });
 const group = (c: string, s: string) => { cat = c; sub = s; };
@@ -242,11 +243,10 @@ drive('u-var', 'Variateur de vitesse', [P('M-16 80L96 20'), T(14, 44, '3~', 13),
 drive('u-soft', 'Démarreur progressif', [P('M10 68H26L54 34H70'), T(12, 40, '3~', 12)], run(1, [0, 1, 2]), 'démarreur ralentisseur softstarter altistart puissance');
 add('k-ssr', 'Relais statique', 'KS', [P('M-60 0V20M-60 40V60M0 0V20M0 40V60'), box(-78, 14, 96, 32), P('M-68 24h16M-68 24l8 12l8-12M-68 36h16'), P('M-44 26l8 0M-44 32l8 0', { w: 1 }), P('M-8 24h16M-8 24l8 14l8-14M-8 38h16', { w: 1.4 }), P('M0 20v4M0 38v2')],
   [top(0, '1/L1'), bot(0, '2/T1'), top(-60, 'A1+'), bot(-60, 'A2−')], {
-    keys: 'ssr statique triac', params: ['un'], sim: { contacts: [cNO(0, 1)], by: 'slave', coil: { a: 2, b: 3, type: 'coil' }, loads: [{ a: 2, b: 3, z: 2000 }], role: 'coil' },
+    keys: 'ssr statique triac', params: ['un'], sim: { contacts: [cNO(0, 1)], by: 'slave', coil: { a: 2, b: 3, type: 'coil' }, loads: [{ a: 2, b: 3, z: 2000 }], role: 'coil', min: 3 },
   });
 
 group('pre', 'Variateur et démarreur : commande');
-const opt = (t: Term): Term => ({ ...t, opt: true });
 /** Alimentation interne 24 V d'un bornier de commande, entre les bornes p et m. */
 const inner24 = (p: number, m: number) => ({ prim: [-1, -1] as [number, number], p, m, v: 24, dc: true });
 add('u-var-c', 'Bornier de commande de variateur', 'U', [
@@ -296,11 +296,11 @@ ctl('au-no', "Arrêt d'urgence NO (signalisation)", false, [mush, latchTooth], -
 ctl('bp-mush', 'Coup de poing à impulsion NC', true, [mush], -32, 'push', 'coup de poing sans accrochage');
 group('cmd', 'Commutateurs et interrupteurs');
 const rotary = P('M-44 37h6V21h6');
-ctl('sa-2', 'Commutateur 2 positions', false, [rotary, latchTooth], -38, 'toggle', 'sélecteur tournant auto manu 0 1');
+ctl('sa-2', 'Commutateur 2 positions', false, [rotary, latchTooth], -38, 'toggle', 'sélecteur bouton tournant 2 positions auto manu marche arrêt 0 1');
 ctl('sa-2nc', 'Commutateur 2 positions NC', true, [rotary, latchTooth], -38, 'toggle', 'sélecteur tournant 0 1 ouverture');
 add('sa-3', 'Commutateur 3 positions 1-0-2', 'S', [
   ...NO(0, 0, { pos: 1 }), ...NO(40, 0, { pos: 2 }), rotary, D('M-38 29H34'), P('M-24 29l4 6l4-6M-16 29l4 6l4-6', { w: 1 }), T(-28, 17, '1', 8), T(-18, 17, '0', 8), T(-8, 11, '2', 8),
-], [top(0, '13'), bot(0, '14'), top(40, '23'), bot(40, '24')], { keys: 'sélecteur auto arrêt manu tournant', sim: { contacts: [cNO(0, 1, { pos: 1 }), cNO(2, 3, { pos: 2 })], by: 'pos3' } });
+], [top(0, '13'), bot(0, '14'), top(40, '23'), bot(40, '24')], { keys: 'sélecteur bouton tournant 3 positions auto arrêt manu', sim: { contacts: [cNO(0, 1, { pos: 1 }), cNO(2, 3, { pos: 2 })], by: 'pos3' } });
 ctl('sa-key', 'Commutateur à clé', false, [C(-40, 24, 4), P('M-42 28l-2 11h8l-2-11', { w: 1.2 }), latchTooth], -37, 'toggle', 'clef sélecteur clé');
 ctl('sa-man', 'Interrupteur à commande manuelle', false, [P('M-36 22v14'), latchTooth], -36, 'toggle', 'interrupteur manuel levier');
 ctl('bp-lum', 'Bouton lumineux NO', false, [push, C(-46, 29, 7), P('M-51 24l10 10M-41 24l-10 10', { w: 1 })], -36, 'push', 'bp voyant lumineux');
@@ -481,11 +481,11 @@ add('a-cpu', 'Automate (alimentation / UC)', 'A', [P('M0 0V20M40 0V20M80 0V20'),
   keys: 'api plc automate cpu alimentation', sim: { loads: [{ a: 0, b: 1, z: 200 }], role: 'input' },
 });
 const io = xs(8);
-add('a-in', 'Entrées automate 8 TOR', 'A', [...io.map((x) => P(`M${x} 0V20`)), P('M320 0V20'), box(-16, 20, 352, 44), T(152, 56, 'Entrées TOR 24 V DC', 10), ...io.flatMap((x, i) => [T(x, 34, `I0.${i}`, 9)]), T(320, 34, '0V', 9)], [...io.map((x, i) => ({ ...top(x, `I0.${i}`), hide: true })), { ...top(320, '0V'), hide: true }], {
+add('a-in', 'Entrées automate 8 TOR', 'A', [...io.map((x) => P(`M${x} 0V20`)), P('M320 0V20'), box(-16, 20, 352, 44), T(152, 56, 'Entrées TOR 24 V DC', 10), ...io.map((x, i) => T(x, 34, `I0.${i}`, 9, { pin: i })), T(320, 34, '0V', 9, { pin: 8 })], [...io.map((x, i) => ({ ...top(x, `I0.${i}`), hide: true })), { ...top(320, '0V'), hide: true }], {
   keys: 'api plc carte entrées input tor', sim: { loads: io.map((_, i) => ({ a: i, b: 8, z: 4000 })), role: 'input' },
 });
 add('a-out', 'Sorties automate 8 relais', 'A', [
-  P('M320 0V20'), ...io.map((x) => P(`M${x} 60V80`)), box(-16, 20, 352, 40), T(152, 34, 'Sorties TOR', 10), ...io.map((x, i) => T(x, 55, `Q0.${i}`, 9)), T(320, 34, 'L+', 9),
+  P('M320 0V20'), ...io.map((x) => P(`M${x} 60V80`)), box(-16, 20, 352, 40), T(152, 34, 'Sorties TOR', 10), ...io.map((x, i) => T(x, 55, `Q0.${i}`, 9, { pin: i + 1 })), T(320, 34, 'L+', 9, { pin: 0 }),
 ], [{ ...top(320, 'L+'), hide: true }, ...io.map((x, i) => ({ ...bot(x, `Q0.${i}`, 80), hide: true }))], {
   keys: 'api plc carte sorties output relais tor', sim: { contacts: io.map((_, i) => cNO(0, i + 1, { ch: i })), by: 'multi' },
 });
@@ -501,11 +501,11 @@ add('p-tc', "Transformateur d'intensité", 'T', [P('M0 0V60'), C(0, 30, 10), P('
 group('elec', 'Composants');
 const comp = (id: string, name: string, prefix: string, prims: Prim[], keys: string, sim?: SymbolDef['sim'], t: [string, string] = ['1', '2']) =>
   add(id, name, prefix, prims, [top(0, t[0]), bot(0, t[1])], { keys, sim });
-comp('r-1', 'Résistance', 'R', [P('M0 0V16M0 44V60'), R(-6, 16, 12, 28)], 'résistance ohm', { loads: [{ a: 0, b: 1, z: 500 }], role: 'passive' });
+comp('r-1', 'Résistance', 'R', [P('M0 0V16M0 44V60'), R(-6, 16, 12, 28)], 'résistance ohm', { loads: [{ a: 0, b: 1, z: 500 }], role: 'passive', ohm: true });
 add('r-pot3', 'Potentiomètre', 'RP', [P('M0 0V16M0 44V60M30 30H12'), R(-6, 16, 12, 28), P('M7 30l8-4v8z', { fill: 'ink', w: 0.5 })], [top(0, '1'), bot(0, '3'), term(30, 30, '2', 'E')], {
-  keys: 'réglage consigne vitesse variateur curseur', sim: { loads: [{ a: 0, b: 2, z: 900 }, { a: 2, b: 1, z: 1300 }], role: 'passive' },
+  keys: 'réglage consigne vitesse variateur curseur bouton rotatif', sim: { contacts: analog(2, 0, 1), by: 'level', ohm: true },
 });
-comp('r-pot', 'Résistance réglable', 'R', [P('M0 0V16M0 44V60'), R(-6, 16, 12, 28), P('M-22 44L20 18M20 18l-7 1M20 18l-3 6', { w: 1.2 })], 'rhéostat réglage variable potentiomètre', { loads: [{ a: 0, b: 1, z: 500 }], role: 'passive' });
+comp('r-pot', 'Résistance réglable', 'R', [P('M0 0V16M0 44V60'), R(-6, 16, 12, 28), P('M-22 44L20 18M20 18l-7 1M20 18l-3 6', { w: 1.2 })], 'rhéostat réglage variable potentiomètre', { contacts: [1, 125, 250, 375, 500].map((z, pos) => ({ a: 0, b: 1, z, pos })), by: 'level', ohm: true });
 comp('c-1', 'Condensateur', 'C', [P('M0 0V27M0 33V60M-12 27H12M-12 33H12')], 'capacité condensateur compensation');
 comp('d-1', 'Diode', 'V', [P('M0 0V60M-9 21H9L0 38ZM-9 38H9')], 'diode roue libre redressement', { loads: [{ a: 0, b: 1, z: 0.1, diode: true }], role: 'passive' }, ['A', 'K']);
 comp('d-led', 'LED', 'V', [P('M0 0V60M-9 21H9L0 38ZM-9 38H9'), P('M12 26l9-5M12 33l9-5', { w: 1.2 }), P('M21 21l-5 .2l2.4 4zM21 28l-5 .2l2.4 4z', { fill: 'ink', w: 0.5 })], 'diode électroluminescente', { loads: [{ a: 0, b: 1, z: 1500, diode: true }], role: 'passive' }, ['A', 'K']);
@@ -542,8 +542,25 @@ plan('a-box', 'Boîte de dérivation', 'XB', [C(0, 0, 8), C(0, 0, 2.5, { fill: '
 plan('a-mot', 'Moteur', 'M', [C(0, 0, 14), T(0, 5, 'M', 14, { bold: true })], 'moteur');
 plan('a-vmc', 'VMC', 'M', [C(0, 0, 14), P('M0 0a6 6 0 0 1 0-12M0 0a6 6 0 0 1 0 12M0 0a6 6 0 0 0 12 0M0 0a6 6 0 0 0 -12 0', { w: 1.2 })], 'ventilation');
 
-export const LIBRARY: SymbolDef[] = defs;
-export const LIB_BY_ID: Record<string, SymbolDef> = Object.fromEntries(defs.map((d) => [d.id, d]));
+export const LIBRARY: SymbolDef[] = [...defs, ...ELECTRONICS];
+export const LIB_BY_ID: Record<string, SymbolDef> = Object.fromEntries(LIBRARY.map((d) => [d.id, d]));
+
+/** Symboles d'une autre catégorie présentés aussi dans une rubrique : avant, puis après les siens. */
+const SHARED: Record<string, [string[], string[]?]> = {
+  'Boutons et commutateurs': [['bp-no', 'bp-nc', 'sa-2', 'sa-3', 'sa-key', 'au-nc']],
+  'Potentiomètres et saisie': [['r-pot3', 'r-pot']],
+  'Préactionneurs : relais': [[], ['k-ssr']],
+  'Préactionneurs : transistors et gradateurs': [[], ['u-var', 'u-var-c']],
+  'Diodes et composants passifs': [['r-1', 'c-1', 'l-1', 'd-1', 'v-bridge']],
+};
+/** Rubriques d'une catégorie, dans l'ordre de la bibliothèque. */
+export function sectionsOf(id: string): { name: string; defs: SymbolDef[] }[] {
+  const own = LIBRARY.filter((d) => d.cat === id);
+  return [...new Set(own.map((d) => d.sub!))].map((name) => {
+    const [before = [], after = []] = SHARED[name] ?? [], pick = (l: string[]) => l.map((x) => LIB_BY_ID[x]);
+    return { name, defs: [...pick(before), ...own.filter((d) => d.sub === name), ...pick(after)] };
+  });
+}
 
 const cut = new Map<string, SymbolDef>();
 /** Verrouillage mécanique à la longueur voulue : `km-vm@160`. */

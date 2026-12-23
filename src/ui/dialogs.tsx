@@ -69,6 +69,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
     ['Se déplacer', 'Un doigt dans le vide pour faire glisser le folio, deux doigts pour zoomer.'],
     ['Sélectionner plusieurs éléments', 'Appui long sur un élément puis touchez les autres, ou outil Zone.'],
     ['Simuler', 'Touchez les boutons, capteurs et disjoncteurs. Un poussoir reste actif tant que le doigt est posé.'],
+    ['Simuler une carte Arduino ou ESP32', 'Touchez une broche raccordée pour la mettre à 1, puis à 0. Reliée à un servomoteur ou à un driver pas à pas, elle envoie des impulsions. L’ordre des broches des modules change selon les fabricants : fiez-vous à leur nom.'],
   ];
   const keys: [string, string][] = [['Annuler, rétablir', 'Ctrl Z, Ctrl Y'], ['Copier, coller, dupliquer', 'Ctrl C, Ctrl V, Ctrl D'], ['Pivoter', 'R'], ['Fil, sélection', 'W, V'], ['Supprimer', 'Suppr'], ['Simuler', 'Espace']];
   return (
@@ -138,7 +139,13 @@ export function Inspector() {
             {par.includes('usec') && <Field id="i-usec" type="number" suffix="V" label="Tension de sortie" value={String(s.params?.usec ?? def.defaults?.usec ?? 24)} onSave={(v) => patchParams(s.id, { usec: num(v) })} />}
             {par.includes('un') && (
               <label className="field"><span>Tension de bobine (simulation)</span>
-                <select id="i-un" value={s.params?.un ?? ''} onChange={(e) => patchParams(s.id, { un: num(e.target.value) })}><option value="">Toute tension</option>{[24, 48, 110, 230, 400].map((v) => <option key={v} value={v}>{v} V</option>)}</select></label>
+                <select id="i-un" value={s.params?.un ?? def.defaults?.un ?? ''} onChange={(e) => patchParams(s.id, { un: num(e.target.value) })}>{!def.defaults?.un && <option value="">Toute tension</option>}{[5, 12, 24, 48, 110, 230, 400].map((v) => <option key={v} value={v}>{v} V</option>)}</select></label>
+            )}
+            {par.includes('trig') && (
+              <div className="field"><span>Déclenchement</span><Segmented label="Déclenchement" value={s.params?.trig ?? def.defaults?.trig ?? 'L'} onChange={(v) => patchParams(s.id, { trig: v })} options={[{ v: 'L', l: 'Niveau bas' }, { v: 'H', l: 'Niveau haut' }]} /></div>
+            )}
+            {par.includes('usb') && (
+              <div className="field"><span>Alimentation par le port USB (simulation)</span><Segmented label="Port USB" value={s.params?.usb === undefined ? 'auto' : s.params.usb ? 'oui' : 'non'} onChange={(v) => patchParams(s.id, { usb: v === 'auto' ? undefined : v === 'oui' })} options={[{ v: 'auto', l: 'Auto' }, { v: 'oui', l: 'Branché' }, { v: 'non', l: 'Débranché' }]} /></div>
             )}
             {par.includes('lamp') && (
               <div className="field"><span>Couleur du voyant</span><div className="lamps">{(Object.keys(LAMP_COLORS) as LampColor[]).map((c) => <button key={c} title={LAMP_COLORS[c].name} aria-label={LAMP_COLORS[c].name} aria-pressed={(s.params?.lamp ?? def.defaults?.lamp) === c} style={{ background: LAMP_COLORS[c].hex }} onClick={() => patchParams(s.id, { lamp: c })} />)}</div></div>
