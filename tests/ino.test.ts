@@ -82,8 +82,8 @@ describe('export Arduino', () => {
     expect(t).toContain('e_S1 = digitalRead(pin_S1) == LOW;');
     expect(t).toMatch(/s_H1 = etape_1;/);
   });
-  it('exécutés ici, les croquis font ce que montre la simulation', () => {
-    for (let i = 0; i < 60; i++) {
+  it.each([0, 10, 20, 30, 40, 50])('exécutés ici, les croquis font ce que montre la simulation (%i et suivants)', (from) => {
+    for (let i = from; i < from + 10; i++) {
       const j = expected(ctx(randomParts(dice(i + 1), UNO), i % 2 ? { D3: { up: true } } : {}), i + 1, 200), { errors, notes, code } = build(j.text, 'uno');
       expect([...errors, ...notes], `programme ${i + 1}`).toEqual([]);
       const level: number[] = Array.from({ length: 20 }, () => 0), b = new Board('uno', { ...BARE, level: (n) => level[n], volts: (n) => level[n] / 1023 }), m = new Vm(code!, natives, b), at = new Map(code!.globals.map((g) => [g.n, g])), mem = [...j.text.matchAll(/^(?:bool|int16_t|float) (m_\w+) = /gm)].map(([, n]) => at.get(n)!);

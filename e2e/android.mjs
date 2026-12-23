@@ -289,6 +289,60 @@ async function complet() {
     await start(); await until(() => box('.editor'), 'dernier projet rouvert');
     assert.deepEqual((await saved()).folios, a.folios);
   });
+  /** Enregistre un fichier du programme et le relit dans Téléchargements. */
+  const fichier = async (id, ext) => {
+    await tap(`[data-export=${id}]`);
+    const msg = await until(async () => { const t = await text('.toast span'); return t.includes(`.${ext} `) && t; }, `export ${ext}`);
+    assert.match(msg, new RegExp(`\\.${ext} enregistré dans Téléchargements$`));
+    adb('pull', `/sdcard/Download/${msg.replace(/ enregistré.*/, '')}`, join(shots, `programme.${ext}`));
+    return readFileSync(join(shots, `programme.${ext}`), 'utf8');
+  };
+  await scenario('écrire un croquis Arduino au clavier de la tablette, le simuler, l’exporter', async () => {
+    await tap('.home-b'); await tap('[data-testid=new-project]');
+    await tap('[data-panel=prog]'); await tap('.panel [data-sym="mcu-uno"]'); await tap('[data-new=code]'); await find('[data-testid=code]'); await sleep(500);
+    const code = () => js(() => document.querySelector('[data-testid=code]').value);
+    // Le doigt se pose au bout de « void loop() { » : le clavier s'ouvre, et la ligne reste visible.
+    const fin = await js(() => {
+      const t = document.querySelector('[data-testid=code]'), r = t.getBoundingClientRect(), c = getComputedStyle(t), l = t.value.split('\n'), n = l.findIndex((x) => x.startsWith('void loop()'));
+      return { x: r.x + parseFloat(c.paddingLeft) + (l[n].length + 3) * parseFloat(c.fontSize) * 0.6, y: r.y + parseFloat(c.paddingTop) + (n + 0.5) * parseFloat(c.lineHeight) };
+    });
+    const libre = await js(() => innerHeight);
+    sh(`input tap ${px(fin)}`); await sleep(1500); await key(66);
+    sh("input text 'Serial.printl'"); await tap('[data-word=println]'); sh("input text 'millis()'"); await tap('[data-move="10"]'); await tap('[data-move="10"]'); await key(66);
+    // Un clavier qui compose ses mots, comme Gboard : le mot choisi remplace celui qu'il est en train d'écrire.
+    for (const w of ['d', 'de', 'del']) await cdp.send('Input.imeSetComposition', { text: w, selectionStart: w.length, selectionEnd: w.length });
+    await tap('[data-word=delay]'); sh('input text 500'); await sleep(400);
+    assert.match(await code(), /\nvoid loop\(\) \{\n {2}Serial\.println\(millis\(\)\);\n {2}delay\(500\);\n {2}digitalWrite\(/);
+    const vu = await js(() => { const t = document.querySelector('[data-testid=code]'), b = t.closest('.prog-s').getBoundingClientRect(), n = t.value.slice(0, t.selectionEnd).split('\n').length, y = t.getBoundingClientRect().y + parseFloat(getComputedStyle(t).paddingTop) + n * parseFloat(getComputedStyle(t).lineHeight); return { y, haut: b.top, bas: b.bottom, h: innerHeight }; });
+    console.log(`   clavier : ${libre - vu.h} px sur ${libre} ; ligne tapée à ${Math.round(vu.y)}, entre ${Math.round(vu.haut)} et ${Math.round(vu.bas)}`);
+    assert.ok(vu.y > vu.haut && vu.y <= vu.bas, 'la ligne tapée est cachée');
+    await shot('13-croquis');
+    if (vu.h < libre) await key(4); // Retour range d'abord le clavier
+    assert.ok(await box('[data-testid=code]'), 'le croquis reste affiché');
+    await tap('[data-testid=sim]');
+    const t0 = Date.now(), dit = async () => (await text('[data-testid=serial]')).match(/\d+/g)?.map(Number) ?? [];
+    const l = await until(async () => { const n = await dit(); return n.length >= 6 && n; }, 'moniteur série', 30000);
+    console.log(`   moniteur : ${l.join(', ')} après ${Date.now() - t0} ms`);
+    assert.ok(l.slice(1).every((v, i) => v - l[i] >= 500 && v - l[i] < 510), 'une ligne toutes les 0,5 s de la carte');
+    await shot('14-moniteur');
+    await key(4); // Retour arrête la simulation
+    await tap('[data-testid=prog-export]');
+    assert.equal(await fichier('ino', 'ino'), await code());
+    await key(4);
+  });
+  await scenario('automate S7-1200 : le Ladder commande le schéma, et s’exporte pour TIA Portal', async () => {
+    await tap('.home-b'); await tap('[data-template=s7-ladder]'); await find('.canvas');
+    const f = (await saved()).folios[1], s = (t) => f.syms.find((x) => x.tag === t);
+    await tap('[data-testid=sim]'); await sleep(400);
+    await hold(s('S2').x, s('S2').y + 30, 400); assert.deepEqual(await active(), ['H1', 'KM1', 'M1'], 'marche');
+    await tap('[data-tab]'); await find('.rungs'); await shot('15-ladder');
+    await tap('.tabs [role=tab]', 'Automate'); await find('.canvas');
+    await hold(s('S1').x, s('S1').y + 30, 400); assert.deepEqual(await active(), [], 'arrêt');
+    await key(4);
+    await tap('[data-testid=export]');
+    assert.match(await fichier('scl', 'scl'), /FUNCTION_BLOCK "Programme_A1"[^]*END_ORGANIZATION_BLOCK/); assert.match(await fichier('var', 'xml'), /addr='%Q0\.0'>KM1</);
+    await key(4);
+  });
 }
 
 /* ── Tablette ancienne : message clair, et enregistrement par le sélecteur d'Android 9 et moins ── */
@@ -337,10 +391,11 @@ await scenario('aucun plantage dans le journal de la tablette', async () => {
 if (moderne) await scenario('plantage de l’affichage : l’accueil s’ouvre, projets intacts', async () => {
   const pid = sh(`pidof ${PKG}`);
   assert.ok(await box('.editor'), 'un projet est ouvert');
+  const n = await js(async () => { const db = await new Promise((r) => { const q = indexedDB.open('schemelec'); q.onsuccess = () => r(q.result); }), k = await new Promise((r) => { const q = db.transaction('projects').objectStore('projects').count(); q.onsuccess = () => r(q.result); }); db.close(); return k; });
   cdp.send('Page.crash').catch(() => undefined); await sleep(2500); cdp.close();
   await attach(); await until(() => box('.home'), 'accueil');
   assert.equal(sh(`pidof ${PKG}`), pid, 'l’application a survécu');
-  assert.equal(await js(() => document.querySelectorAll('.card[data-project]').length), 2);
+  assert.equal(await js(() => document.querySelectorAll('.card[data-project]').length), n);
 });
 if (final) await scenario('l’APK à distribuer s’installe et s’ouvre', async () => {
   cdp?.close(); adb('uninstall', PKG); sh('logcat -c');

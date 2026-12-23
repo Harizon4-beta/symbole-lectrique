@@ -49,6 +49,8 @@ describe('Mots proposés', () => {
   it('fonctions d’un objet', () => {
     expect(names('lcd.set')).toEqual(['setCursor', 'setBacklight']); expect(names('lcd.')).toContain('print'); expect(names('texte.toI')).toEqual(['toInt']); expect(names('ici.')).toEqual(['x']); expect(names('AccelStepper::HALF')).toEqual(['HALF3WIRE', 'HALF4WIRE']);
     expect(names('Serial.printf')).toEqual([]); expect(names('Serial.print', true)).toContain('printf'); expect(names('inconnu.')).toEqual([]);
+    // Les plus employées d'abord ; println() attend une valeur, comme print().
+    expect(names('Serial.').slice(0, 3)).toEqual(['println', 'print', 'begin']); expect(at('Serial.println').list).toEqual([]); expect(at('Serial.printl').list[0].ps).toEqual(at('Serial.prin').list[1].ps); expect(at('Serial.printl').list[0].ps).toHaveLength(2);
   });
   it('paramètre en cours, et ses valeurs habituelles', () => {
     expect(at('pinMode(')).toMatchObject({ call: { n: 'pinMode', i: 0 } }); expect(names('pinMode(')).toEqual(['bouton_S1', 'led_H1']); expect(names('pinMode(led_H1, ')).toEqual(['OUTPUT', 'INPUT_PULLUP', 'INPUT']); expect(at('lcd.setCursor(0, ').call).toEqual({ n: 'setCursor', ps: ['col', 'row'], i: 1 });

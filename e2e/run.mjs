@@ -818,6 +818,9 @@ await scenario(u, 'un croquis écrit au doigt : retraits, mots proposés, touche
   await u.shot('80-croquis-erreur');
   await page.tap('[data-line="2"]'); await page.waitForSelector('[data-testid=code-msg]', { state: 'detached' });
   assert.match((await garde()).text, /\n {2}\/\/ \{a\};\n\}$/);
+  // Le clavier s'ouvre et réduit la page : la ligne du curseur reste visible.
+  const visible = () => page.evaluate(() => { const t = document.querySelector('[data-testid=code]'), c = getComputedStyle(t), b = t.closest('.prog-s').getBoundingClientRect(), y = t.getBoundingClientRect().y + parseFloat(c.paddingTop) + t.value.slice(0, t.selectionEnd).split('\n').length * parseFloat(c.lineHeight); return y > b.top && y <= b.bottom; });
+  await page.setViewportSize({ width: 1180, height: 300 }); await page.waitForTimeout(200); assert.ok(await visible(), 'ligne cachée par le clavier'); await page.setViewportSize({ width: 1180, height: 820 });
   await page.tap('[aria-label="Annuler"]'); assert.match(await texte(), /const int led = 13;/, 'une frappe continue s’annule d’un coup');
   await page.tap('[aria-label="Rétablir"]'); assert.match(await texte(), /\/\/ \{a\};/);
 });

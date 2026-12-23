@@ -28,9 +28,17 @@ jobs:
             keytool -genkeypair -keystore "$cle" -alias schemelec -keyalg RSA -keysize 2048 -validity 30 -dname CN=Provisoire -storepass "$CLE_MOT_DE_PASSE"
           fi
           { echo "CLE_FICHIER=$cle"; echo "CLE_MOT_DE_PASSE=$CLE_MOT_DE_PASSE"; echo "SUFFIXE=$suffixe"; } >> "$GITHUB_ENV"
+      # Bibliothèques Android gardées d'une construction à l'autre : leur dépôt public refuse parfois les téléchargements.
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21, cache: gradle }
       - name: Construction
         working-directory: android
-        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon assembleRelease assembleDebug
+        run: |
+          for n in 1 2 3; do
+            if ./gradlew --no-daemon assembleRelease assembleDebug; then exit 0; fi
+            echo "Construction $n en échec"; sleep 45
+          done
+          exit 1
       - name: Nommage
         run: |
           v=$(node -p "require('./package.json').version"); mkdir apk

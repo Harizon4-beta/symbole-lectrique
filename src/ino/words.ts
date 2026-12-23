@@ -56,6 +56,8 @@ export function index(src: string, esp = false): Index {
       const f = fn(s);
       if (f) { if (f.type) more(k.has, f.n, f.ps); } else if (!/[()]|^(friend|typedef|using|class|struct)\b/.test(s)) for (const x of s.replace(/^[\w ]*?\w[\s*&]+(?=\w)/, '').split(',')) { const n = /^\W*([A-Za-z_]\w*)/.exec(x)?.[1]; if (n) more(k.has, n); }
     }
+    // println() s'écrit comme print() : ses variantes viennent d'une macro.
+    if (k.has.get('println')?.length === 0) k.has.set('println', k.has.get('print'));
     out.kinds.set(m[1], k);
     t = t.slice(0, m.index) + ' '.repeat(j + 1 - m.index) + t.slice(j + 1);
   }
@@ -83,6 +85,8 @@ const USUAL = dict<string[]>({
   attachInterrupt: ['', '', 'FALLING RISING CHANGE'], digitalPinToInterrupt: ['pin'], shiftOut: ['pin', 'pin', 'MSBFIRST LSBFIRST'], attach: ['pin'],
 });
 const COMMON = 'digitalWrite digitalRead pinMode analogRead analogWrite delay millis Serial HIGH LOW INPUT_PULLUP OUTPUT INPUT map constrain attachInterrupt tone noTone'.split(' ');
+/** Fonctions les plus employées d'un objet : elles passent devant les autres. */
+const OFTEN = 'beginTransmission requestFrom endTransmission println print begin available attach write read setCursor clear clearDisplay display setTextSize setTextColor setPixelColor show Color getKey readString parseInt'.split(' ');
 const MANY = 14;
 
 /** Mots qui conviennent à l'endroit du curseur. */
@@ -116,7 +120,7 @@ export function hints(text: string, at: number, esp = false): Hints {
     return undefined;
   })();
   const dot = /([A-Za-z_]\w*)\s*(?:\[[^\]\n]*\]\s*)?(\.|->|::)\s*$/.exec(m.slice(0, from));
-  if (dot) return { from, list: [...members(dot[2] === '::' ? dot[1] : kindOf(dot[1]))].filter(([n]) => fits(n)).slice(0, 60).map(([n, ps]) => word(n, ps)) };
+  if (dot) { const rank = (n: string) => (OFTEN.indexOf(n) + 1 || 99); return { from, list: [...members(dot[2] === '::' ? dot[1] : kindOf(dot[1]))].filter(([n]) => fits(n)).sort(([a], [b]) => rank(a) - rank(b)).slice(0, 60).map(([n, ps]) => word(n, ps)) }; }
   const seen = new Set<string>(), list: Word[] = [], put = (n: string, ps?: string[]) => { if (!seen.has(n) && fits(n)) { seen.add(n); list.push(word(n, ps)); } };
   const usual = call && USUAL[call.n]?.[call.i];
   if (usual) { if (usual === 'pin') for (const d of m.matchAll(/\bconst\s+(?:int|byte|uint8_t)\s+([A-Za-z_]\w*)\s*=\s*(?:A?\d+)\s*[;,]/g)) put(d[1]); else usual.split(' ').forEach((n) => put(n)); }

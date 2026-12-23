@@ -127,6 +127,14 @@ export function CodeEditor({ ctx, part, zoom, body }: { ctx: Ctx; part: CodePart
     return () => { t.removeEventListener('beforeinput', before); document.removeEventListener('selectionchange', track); };
   }, [f]);
   useEffect(() => () => f.save(), [f]);
+  // La place se réduit quand le clavier s'ouvre ou qu'un message apparaît : la ligne que l'on tape reste visible.
+  useEffect(() => {
+    const b = body.current!;
+    let h = b.clientHeight;
+    const o = new ResizeObserver(() => { const less = b.clientHeight < h, t = box.current; h = b.clientHeight; if (less && t && document.activeElement === t) reveal(b, t.value, t.selectionEnd); });
+    o.observe(b);
+    return () => o.disconnect();
+  }, [body]);
   // Sur iPad, le clavier recouvre la page sans la réduire.
   useEffect(() => {
     const v = window.visualViewport, e = body.current!.parentElement!;
@@ -164,9 +172,6 @@ export function CodeEditor({ ctx, part, zoom, body }: { ctx: Ctx; part: CodePart
     return [...out.values()];
   }, [ctx.issues, text, part.text, part.id]);
   const cur = at < 0 ? -1 : lineAt(text, at), note = marks.find((m) => m.line === cur) ?? marks.find((m) => m.level === 'error') ?? marks[0];
-  // Le message qui apparaît ne cache pas la ligne que l'on tape.
-  const noted = !!note;
-  useLayoutEffect(() => { const t = box.current; if (noted && t && document.activeElement === t) reveal(body.current!, t.value, t.selectionEnd); }, [noted, body]);
   return (
     <>
       <div className="prog-s code" ref={body}>
