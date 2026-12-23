@@ -36,8 +36,8 @@ const del = async (n: StoreName, k: string) => { mem[n].delete(k); await run(n, 
 
 /* ── Copie en ligne (artefact claude.ai uniquement) ── */
 interface Snap { id: string; data(): Record<string, unknown> | undefined }
-interface Coll { get(): Promise<{ docs: Snap[] }> }
-interface DocRef { set(v: unknown): Promise<void>; delete(): Promise<void> }
+interface Coll { get(): Promise<{ docs: Snap[]; metadata?: { fromCache?: boolean } }> }
+interface DocRef { set(v: unknown): Promise<void> }
 interface Cloud { coll(n: 'projects' | 'symbols'): Coll; doc(n: 'projects' | 'symbols', id: string): DocRef }
 let cloud: Cloud | null = null;
 const queue = new Map<string, Promise<unknown>>();
@@ -47,6 +47,9 @@ const chain = (k: string, fn: () => Promise<unknown>) => {
   return p;
 };
 const up = (n: 'projects' | 'symbols', id: string, v: { updated?: number }) => cloud && chain(n + id, () => cloud!.doc(n, id).set({ json: JSON.stringify(v), updated: v.updated ?? 0 }));
+
+/** La suppression laisse une trace, sinon un autre appareil renverrait sa copie. */
+const bury = (n: 'projects' | 'symbols', id: string) => cloud && chain(n + id, () => cloud!.doc(n, id).set({ deleted: true, updated: Date.now() }));
 
 /** Fusionne la copie en ligne et la copie locale : la version la plus récente gagne. */
 export async function connectCloud(onChange: () => void) {
@@ -64,15 +67,17 @@ export async function connectCloud(onChange: () => void) {
       const [snap, local] = [await cloud.coll(n).get(), await all<{ id: string; updated?: number }>(n)];
       const mine = new Map(local.map((x) => [x.id, x]));
       for (const d of snap.docs) {
-        const raw = d.data(), j = raw?.json;
-        if (typeof j !== 'string') continue;
-        if (gone.has(d.id)) { void cloud.doc(n, d.id).delete(); continue; }
-        const l = mine.get(d.id);
+        const raw = d.data(), l = mine.get(d.id);
         mine.delete(d.id);
-        const v = JSON.parse(j) as { id: string; updated?: number };
+        // Supprimé depuis un autre appareil.
+        if (raw?.deleted) { if (l) { await del(n, d.id); changed = true; } continue; }
+        if (gone.has(d.id)) { bury(n, d.id); continue; }
+        let v: { id: string; updated?: number };
+        try { v = JSON.parse(String(raw?.json)); } catch { continue; }
         if (!l || (v.updated ?? 0) > (l.updated ?? 0)) { await put(n, d.id, v); changed = true; } else if ((l.updated ?? 0) > (v.updated ?? 0)) up(n, l.id, l);
       }
-      for (const l of mine.values()) up(n, l.id, l);
+      // Une réponse tirée du cache ne prouve pas qu'un projet manque en ligne : on n'écrase rien.
+      if (!snap.metadata?.fromCache) for (const l of mine.values()) up(n, l.id, l);
     }
     if (changed) onChange();
   } catch { /* hors ligne ou refusé : la copie locale suffit */ }
@@ -85,7 +90,7 @@ export const saveSymbol = async (d: SymbolDef) => { await put('symbols', d.id, d
 async function forget(n: 'projects' | 'symbols', id: string) {
   await del(n, id);
   await setKv('deleted', [...((await getKv<string[]>('deleted')) ?? []).slice(-200), id]);
-  if (cloud) void chain(n + id, () => cloud!.doc(n, id).delete());
+  bury(n, id);
 }
 export const deleteProject = (id: string) => forget('projects', id);
 export const deleteSymbol = (id: string) => forget('symbols', id);

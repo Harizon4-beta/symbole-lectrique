@@ -204,30 +204,35 @@ function rewire(w: Wire, f: Folio, dirs: Map<string, Dir>, o: Obstacles, to: { a
 }
 
 type Nets = FolioNets;
-/** Fils modifiés qui touchent un autre potentiel. */
+/** Nombre de corps d'appareils traversés par un tracé. */
+const crossed = (pts: Pt[], f: Folio, def: GetDef) => f.syms.filter((s) => { const b = symBox(def(s.def), s); return pts.some((p, i) => i < pts.length - 1 && through(p, pts[i + 1], b)); }).length;
+/** Fils modifiés qui touchent un autre potentiel, ou qui passent désormais à travers un appareil. */
 const faults = (before: Folio, f: Folio, def: GetDef, nets: Nets) => {
   const old = new Map(before.wires.map((w) => [w.id, w.pts]));
-  return f.wires.filter((w) => old.has(w.id) && old.get(w.id) !== w.pts && clashes(w.pts, obstaclesOf(f, def, nets, new Set([nets.wire.get(w.id)!]), new Set([w.id])), false));
+  const mod = f.wires.filter((w) => old.has(w.id) && old.get(w.id) !== w.pts);
+  const touch = mod.filter((w) => clashes(w.pts, obstaclesOf(f, def, nets, new Set([nets.wire.get(w.id)!]), new Set([w.id])), false));
+  const over = mod.filter((w) => !touch.includes(w) && crossed(w.pts, f, def) > crossed(old.get(w.id)!, before, def));
+  return { bad: [...touch, ...over], score: touch.length * 1000 + over.length };
 };
 
 /** Extrémités des fils en attente de tracé qui, elles, ne bougeront plus. */
 const waiting = (f: Folio, nets: Nets, id: string, pending: Set<string>, map?: Map<string, Pt>) =>
   f.wires.filter((w) => w.id !== id && pending.has(w.id) && nets.wire.get(w.id) !== nets.wire.get(id)).flatMap((w) => [w.pts[0], w.pts[w.pts.length - 1]]).filter((p) => !map?.has(pin(p)));
 
-/** Retrace, un par un, les fils modifiés qui touchent un autre potentiel. */
+/** Retrace, un par un, les fils modifiés mal placés. */
 function untangle(before: Folio, after: Folio, def: GetDef, nets: Nets): Folio {
   const dirs = dirsOf(after, def), terms = new Set(dirs.keys());
   let f = after;
   for (let pass = 0; pass < 3; pass++) {
-    const bad = faults(before, f, def, nets);
+    const { bad } = faults(before, f, def, nets);
     if (!bad.length) break;
     const pending = new Set(bad.map((w) => w.id));
     for (const { id } of bad) {
       const o = obstaclesOf(f, def, nets, new Set([nets.wire.get(id)!]), pending, waiting(f, nets, id, pending)), w = f.wires.find((x) => x.id === id)!;
       pending.delete(id);
-      if (!clashes(w.pts, o, false)) continue;
+      if (!clashes(w.pts, o)) continue;
       const cut = portions(w, f, terms), a = w.pts[0], b = w.pts[w.pts.length - 1];
-      const pts = rewire(w, f, dirs, o, { a: !cut || clashes(cut.head, o, false) ? a : undefined, b: !cut || clashes(cut.tail, o, false) ? b : undefined });
+      const pts = rewire(w, f, dirs, o, { a: !cut || clashes(cut.head, o) ? a : undefined, b: !cut || clashes(cut.tail, o) ? b : undefined });
       f = { ...f, wires: f.wires.map((x) => (x.id === id ? { ...x, pts } : x)) };
     }
   }
@@ -249,12 +254,13 @@ function rewireAll(f: Folio, out: Folio, def: GetDef, nets: Nets, map: Map<strin
 }
 
 /**
- * Termine un déplacement. Si les fils étirés ne touchent rien, ils restent tels
- * quels ; sinon ils sont retracés pour qu'un geste ne crée jamais de liaison imprévue.
+ * Termine un déplacement. Si les fils étirés ne gênent rien, ils restent tels
+ * quels ; sinon ils sont retracés pour ne créer aucune liaison ni traverser un appareil.
  */
 export function settle(before: Folio, after: Folio, def: GetDef, sel: Set<string>, dx: number, dy: number): Folio {
   const nets = folioNets(def, before);
-  if (!faults(before, after, def, nets).length) return after;
+  const score = (f: Folio) => faults(before, f, def, nets).score;
+  if (!score(after)) return after;
   const tries = [untangle(before, after, def, nets)];
   if (before.syms.some((s) => sel.has(s.id)) && !before.wires.some((w) => sel.has(w.id))) {
     const go = (p: Pt) => ({ x: p.x + dx, y: p.y + dy }), map = new Map<string, Pt>(), whole = new Set<string>();
@@ -270,7 +276,7 @@ export function settle(before: Folio, after: Folio, def: GetDef, sel: Set<string
     const base = { ...after, wires: before.wires.map((w) => (whole.has(w.id) ? { ...w, pts: w.pts.map(go) } : w)) };
     tries.unshift(rewireAll(before, base, def, nets, map, whole));
   }
-  const score = (f: Folio) => faults(before, f, def, nets).length;
+  tries.unshift(after);
   return tries.map((f) => ({ f, n: score(f) })).sort((a, b) => a.n - b.n)[0].f;
 }
 

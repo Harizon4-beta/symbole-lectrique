@@ -162,6 +162,15 @@ describe('tracé automatique', () => {
       expect(new Set(['2/T1', '4/T2', '6/T3'].map((t) => net('q', t))).size).toBe(3);
     }
   });
+  it('descendre un voyant ne fait pas passer son fil à travers lui', () => {
+    const f: Folio = { ...emptyFolio('t'), syms: [{ id: 'k', def: 'km-coil', x: 100, y: 100, rot: 0, tag: 'KM1' }, { id: 'h', def: 'h-lamp', x: 400, y: 100, rot: 0, tag: 'H1' }], wires: [wire('w', P(100, 160), P(100, 200), P(400, 200), P(400, 160))] };
+    for (let dy = 0; dy <= 160; dy += 10) {
+      const sel = new Set(['h']), n = settle(f, moveSelection(f, def, sel, 0, dy), def, sel, 0, dy), w = n.wires[0].pts;
+      expect(ortho(w)).toBe(true);
+      expect(clashes(w, obstaclesOf(n, def, folioNets(def, f), new Set([folioNets(def, f).wire.get('w')!]), new Set(['w']))), `descente de ${dy}`).toBe(false);
+      expect(w.at(-1)).toEqual(P(400, 160 + dy));
+    }
+  });
   it('contourne les bornes, les appareils et les fils', () => {
     const f: Folio = { ...emptyFolio('t'), syms: [{ id: 'a', def: 'bp-no', x: 100, y: 100, rot: 0, tag: 'S1' }, { id: 'b', def: 'km-coil', x: 100, y: 240, rot: 0, tag: 'KM1' }, { id: 'c', def: 'h-lamp', x: 300, y: 400, rot: 0, tag: 'H1' }], wires: [wire('w', P(100, 160), P(100, 240))] };
     const o = obstaclesOf(f, def, folioNets(def, f), new Set()), r = connect(P(100, 100), P(300, 460), 'N', 'S', o);

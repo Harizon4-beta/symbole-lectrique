@@ -295,3 +295,4 @@ input[type=search]::-webkit-search-cancel-button{display:none}
   .selbar .ico{width:38px}.selbar{padding:4px 2px}.sw{width:33px;padding:9px 3px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:0s!important;animation-iteration-count:1!important;transition:none!important}}
+@media (max-width:1000px){.stage:has(.inspector) .selbar{display:none}}
