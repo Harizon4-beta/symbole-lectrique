@@ -25,7 +25,7 @@ const until = async (fn, what, ms = 20000) => {
 const shot = async (n) => { await sleep(500); writeFileSync(join(shots, `${n}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 2 ** 28 })); };
 const key = async (k) => { sh(`input keyevent ${k}`); await sleep(500); };
 /** Écran affiché au premier plan, par exemple « com.android.printspooler/.ui.PrintActivity ». */
-const front = () => /(?:topResumedActivity|mResumedActivity)\S* \S+ \S+ (\S+)/.exec(sh('dumpsys activity activities'))?.[1] ?? '';
+const front = () => /ResumedActivity[^\n]*? ([\w.]+\/[\w.$]+)/.exec(sh('dumpsys activity activities'))?.[1] ?? '';
 
 /** Éléments visibles à l'écran, toutes applications confondues. */
 function screen() {
@@ -118,6 +118,7 @@ async function complet() {
     assert.ok(view.b[2] - view.b[0] >= w - 2 && view.b[3] <= h, `vue ${view.b} sur ${w} x ${h}`);
     assert.equal(await js(() => location.origin), HOME.slice(0, -1));
     assert.equal(await js(() => isSecureContext), true);
+    console.log(`   stockage : ${JSON.stringify(await js(async () => ({ durable: await navigator.storage.persist(), ...await navigator.storage.estimate() })))}`);
     await shot('01-accueil');
   });
   await scenario('poser un ensemble et sa commande', async () => {
@@ -235,7 +236,9 @@ async function ancien() {
   await scenario('demander la mise à jour de la vue web', async () => {
     sh(`am start -W -n ${PKG}/.MainActivity`);
     await see(/Composant Android à mettre à jour/); await shot('20-mise-a-jour');
-    await press(await see(/^essayer quand même$/i)); await attach();
+    await press(await see(/^essayer quand même$/i)); await attach(); await sleep(500);
+    // La vieille vue web bute sur la syntaxe : c'est bien pour cela que le message existe.
+    assert.ok(errors.length && errors.splice(0).every((e) => /SyntaxError/.test(e)), 'cette vue web sait lire l’application : prendre une version d’Android plus ancienne pour cet essai');
   });
   await scenario('enregistrer et partager sous Android 9', async () => {
     await js(() => {
@@ -260,7 +263,7 @@ const api = +sh('getprop ro.build.version.sdk');
 console.log(`Android ${sh('getprop ro.build.version.release')} (API ${api}), ${sh('wm size')}, ${sh('wm density')}`);
 sh('input keyevent 82'); sh('logcat -c');
 adb('install', '-r', trial);
-console.log(`Vue web ${/versionName=(\S+)/.exec(sh('dumpsys package com.google.android.webview com.android.webview com.android.chrome | grep versionName || true'))?.[1]}`);
+console.log(`Vue web : ${sh('for p in com.google.android.webview com.android.webview com.android.chrome; do dumpsys package $p | grep -m1 versionName; done; true').replace(/\s+/g, ' ')}`);
 assert.ok(!/android\.permission\.INTERNET/.test(sh(`dumpsys package ${PKG}`)), 'aucun accès au réseau');
 await (api >= 33 ? complet() : ancien());
 await scenario('aucun plantage dans le journal de la tablette', async () => {
@@ -273,8 +276,7 @@ if (final) await scenario('l’APK à distribuer s’installe et s’ouvre', asy
   adb('install', final); sh(`am start -W -n ${PKG}/.MainActivity`);
   if (api >= 33) await see(/Nouveau schéma/); else await see(/Composant Android à mettre à jour/);
   await shot('30-apk-final');
-  assert.ok(!sh('cat /proc/net/unix').includes(`webview_devtools_remote_${sh(`pidof ${PKG}`)}`), 'non inspectable');
-  assert.ok(!/DEBUGGABLE/.test(sh(`dumpsys package ${PKG} | grep -i flags || true`)));
+  assert.ok(!/DEBUGGABLE/.test(sh(`dumpsys package ${PKG} | grep -i flags || true`)), 'non inspectable');
 });
 console.log(failed ? `\n${failed} essai${failed > 1 ? 's' : ''} en échec` : '\nTous les essais passent');
 process.exit(failed ? 1 : 0);

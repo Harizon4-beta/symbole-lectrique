@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "node e2e/run.mjs",
-    "e2e:single": "node e2e/single.mjs"
+    "e2e:single": "node e2e/single.mjs",
+    "e2e:android": "node e2e/android.mjs"
   },
   "dependencies": {
     "@fontsource/figtree": "^5.3.1",

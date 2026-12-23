@@ -10,8 +10,9 @@ import assert from 'node:assert/strict';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const shots = process.env.SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
-const server = process.env.URL ? null : await preview({ preview: { port: 4179, strictPort: true }, logLevel: 'silent' });
-const URL_ = process.env.URL ?? 'http://localhost:4179/';
+// Le port suivant est pris si celui-ci est occupé : plusieurs groupes peuvent tourner en même temps.
+const server = process.env.URL ? null : await preview({ preview: { port: 4179 }, logLevel: 'silent' });
+const URL_ = process.env.URL ?? server.resolvedUrls.local[0];
 
 const browser = await chromium.launch();
 let failed = 0;

@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
     /** Nom réservé par Android aux contenus embarqués : aucune requête ne quitte la tablette. */
     private static final String HOST = "appassets.androidplatform.net";
     /** En dessous de cette version, la vue web du système ne sait pas lire l'application. */
-    private static final int WEBVIEW_MIN = 100;
+    private static final int WEBVIEW_MIN = 105;
     private static final int OPEN = 1;
 
     private LinearLayout root;
@@ -142,7 +142,7 @@ public final class MainActivity extends Activity {
 
     /** L'application suit le thème clair ou sombre de la tablette, même s'il change en cours de route. */
     private void theme() {
-        web.evaluateJavascript("document.documentElement.dataset.theme='" + (dark() ? "dark" : "light") + "'", null);
+        web.evaluateJavascript("if(document.documentElement)document.documentElement.dataset.theme='" + (dark() ? "dark" : "light") + "'", null);
     }
 
     @Override
