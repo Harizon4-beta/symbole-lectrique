@@ -10,12 +10,15 @@ export interface PrimBase {
   st?: 'off' | 'on';
   /** Pour les commutateurs : position concernée (avec st). */
   pos?: number;
-  dash?: boolean;
+  /** Trait interrompu, ou mixte (`mix`) pour l'enveloppe d'un ensemble. */
+  dash?: boolean | 'mix';
   w?: number;
   fill?: 'ink' | 'paper' | 'lamp' | `#${string}`;
   nostroke?: boolean;
   /** Partie mobile (tiroir, tige de vérin) : déplacement vers la droite, en u, quand elle est à fond. */
   mv?: number;
+  /** Avec `mv` : abscisse qui ne bouge pas. Le tracé (commandes M, L, H et V) s'allonge ou se comprime : ressort, conduite de pilotage. */
+  fix?: number;
 }
 export type Prim =
   | ({ k: 'p'; d: string; x?: number; y?: number } & PrimBase)
@@ -107,39 +110,53 @@ export interface Sim {
 
 /**
  * Passage entre deux orifices. `pos` : position du tiroir qui l'ouvre ; `one` : de `a` vers `b` seulement ; `slow` : étranglé ;
- * `set` : pression réglée en aval (réducteur) ; `crack` : pression d'ouverture ; `pilot` : orifice dont la pression l'ouvre.
+ * `pilot` : orifice dont la pression ouvre le passage.
  */
-export interface FluidPath { a: number; b: number; pos?: number; one?: boolean; slow?: boolean; set?: boolean; crack?: boolean; pilot?: number }
-/** Commande d'un côté de distributeur : électroaimant (numéro de `marks`), doigt, pression à un orifice, ou galet. */
-export interface FluidDrive { sol?: number; hand?: 'push' | 'toggle'; pilot?: number; roller?: boolean }
+export interface FluidPath { a: number; b: number; pos?: number; one?: boolean; slow?: boolean; pilot?: number }
+/** Commande d'un côté de distributeur : électroaimant (numéro de `marks`) ou pression à un orifice. */
+export interface FluidDrive { sol?: number; pilot?: number }
 export interface Fluid {
-  kind: 'air' | 'oil';
+  /** Fluide, quand l'appareil n'en admet qu'un. */
+  kind?: 'air' | 'oil';
   paths?: FluidPath[];
-  /** Source de pression à l'orifice `t`. `mot` : numéro de `marks` du moteur qui l'entraîne ; `vac` : source de vide alimentée par `from`. */
-  src?: { t: number; mot?: number; vac?: boolean; from?: number };
+  /**
+   * Source de pression à l'orifice `t`. `in` : aspiration, à relier au réservoir ; `mot` : numéro de `marks` du moteur qui l'entraîne ; `fixed` : pompe à cylindrée fixe,
+   * à protéger par un limiteur ; `spin` : machine tournante ; `vac` : elle fait le vide, `from` : si cet orifice est sous pression.
+   */
+  src?: { t: number; in?: number; mot?: number; fixed?: boolean; spin?: boolean; vac?: boolean; from?: number };
   /** Orifices au réservoir ou à l'air libre. */
   sink?: number[];
   /** Orifices d'échappement : à l'air libre tant qu'ils ne sont pas raccordés. */
   vent?: number[];
-  /** Distributeur : commande de la position 1 (à gauche) et de la position 2 (à droite, ou retour à 0). `hold` : garde sa dernière position. */
-  valve?: { l: FluidDrive; r?: FluidDrive; three?: boolean; hold?: boolean };
-  /** Sélecteur automatique : OU, ET, échappement rapide. */
-  auto?: 'or' | 'and' | 'quick';
-  /** Vérin : chambres, `ends` : numéros de `marks` des capteurs rentré et sorti ; `back` : ressort, `out` : ressort de sortie. */
-  cyl?: { a: number; b?: number; ends?: [number, number]; spring?: 'back' | 'out' };
-  /** Moteur ou vérin rotatif entre deux orifices. */
+  /**
+   * Distributeur. Position 1 : commande `l`, à gauche ; position 2 (ou 0 s'il n'en a que deux) : commande `r`, à droite.
+   * `three` : trois positions ; `hold` : garde la dernière ; `roller` : suit le capteur de même repère ; `delay` : pilotage temporisé. Sans commande, le doigt l'actionne.
+   */
+  valve?: { l?: FluidDrive; r?: FluidDrive; three?: boolean; hold?: boolean; roller?: boolean; delay?: boolean };
+  /** Trois orifices : deux entrées et une sortie (OU, ET), ou alimentation, sortie et échappement (échappement rapide). */
+  auto?: { is: 'or' | 'and' | 'quick'; t: [number, number, number] };
+  /**
+   * Appareil de pression réglé en bar, de `a` vers `b`. limit : s'ouvre au-dessus, `b` s'y oppose ; seq : s'ouvre au-dessus, `b` ne s'y oppose pas ;
+   * reduce : maintient `b` à la valeur réglée, `spill` : excédent évacué par cet orifice, -1 à l'air libre. `sol` : seulement si cet électroaimant est alimenté.
+   */
+  set?: { is: 'limit' | 'seq' | 'reduce'; a: number; b: number; spill?: number; sol?: number };
+  /** Vérin : `a` fait sortir la tige, `b` la rentre. `ends` : numéros de `marks` des capteurs rentré et sorti ; `spring` : ressort ou charge ; `even` : sections égales ; `turn` : course angulaire en degrés. */
+  cyl?: { a?: number; b?: number; ends?: [number, number]; spring?: 'back' | 'out'; even?: boolean; turn?: number };
+  /** Moteur entre deux orifices. */
   motor?: { a: number; b: number; both?: boolean };
-  /** Limiteur : la pression à l'orifice `t` ne dépasse pas la valeur réglée. */
-  limit?: { t: number; to: number };
-  /** Lecture de la pression : manomètre, pressostat, capteur ; `d` : second orifice d'une mesure différentielle. */
-  read?: { t: number; d?: number; sw?: boolean };
+  /** Réserve de pression : accumulateur, réservoir d'air. */
+  store?: number;
+  /** Mesure à l'orifice `t`, ou entre `t` et `d`. `sw` : contact électrique de même repère, au-dessus de la valeur réglée ; `cup` : ventouse. */
+  read?: { t: number; d?: number; sw?: boolean; cup?: boolean };
+  /** Mots affichés à l'arrêt et en marche, ou tige rentrée et tige sortie. */
+  info?: [string, string];
 }
 
 export type Family = 'main' | 'slave' | 'potential' | 'none';
 /** Niveau logique qui déclenche un module à relais. */
 export type Trigger = 'L' | 'H';
 /** Repère porté par un organe du symbole : bobine de distributeur, capteur de fin de course, moteur de pompe. */
-export interface Mark { x: number; y: number; pre: string; name: string; anchor?: 'start' | 'middle' | 'end' }
+export interface Mark { x: number; y: number; pre: string; name: string; anchor?: 'start' | 'middle' | 'end'; mv?: number }
 
 export interface SymbolDef {
   id: string;
@@ -160,6 +177,8 @@ export interface SymbolDef {
   params?: ('delay' | 'un' | 'lamp' | 'usec' | 'trig' | 'usb' | 'bar')[];
   defaults?: SymParams;
   tagSide?: 'left' | 'right' | 'top';
+  /** Zone près de laquelle s'écrit le repère, quand ce n'est pas l'encombrement du symbole. */
+  tagBox?: { x: number; y: number; w: number; h: number };
   /** Préfixes d'appareils auxquels un contact esclave peut être lié. */
   linkTo?: string[];
   /** Organes repérés séparément, liés aux symboles électriques de même repère. */

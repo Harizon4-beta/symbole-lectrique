@@ -4,6 +4,7 @@ import {
   poles, polesSim, R, T, term, top, xs, zig, type Extra,
 } from './dsl';
 import { ELECTRONICS } from './electronics';
+import { FLUID } from './fluid';
 
 export interface Category { id: string; name: string; hint: string; color: string; icon: string }
 
@@ -18,6 +19,7 @@ export const CATEGORIES: Category[] = [
   { id: 'tert', name: 'Tertiaire', hint: 'Éclairage, prises', color: '#d6336c', icon: 't-vv' },
   { id: 'elec', name: 'Automate et mesure', hint: 'API, appareils de mesure', color: '#5b6472', icon: 'p-volt' },
   { id: 'electro', name: 'Électronique', hint: 'Arduino, ESP32, modules', color: '#00695c', icon: 'mcu-uno' },
+  { id: 'fluid', name: 'Hydraulique / Pneumatique', hint: 'Vérins, distributeurs, pompes', color: '#0d47a1', icon: 'fl-cyl2' },
   { id: 'plan', name: 'Implantation', hint: 'Plan architectural', color: '#00897b', icon: 'a-pc' },
 ];
 
@@ -542,7 +544,7 @@ plan('a-box', 'Boîte de dérivation', 'XB', [C(0, 0, 8), C(0, 0, 2.5, { fill: '
 plan('a-mot', 'Moteur', 'M', [C(0, 0, 14), T(0, 5, 'M', 14, { bold: true })], 'moteur');
 plan('a-vmc', 'VMC', 'M', [C(0, 0, 14), P('M0 0a6 6 0 0 1 0-12M0 0a6 6 0 0 1 0 12M0 0a6 6 0 0 0 12 0M0 0a6 6 0 0 0 -12 0', { w: 1.2 })], 'ventilation');
 
-export const LIBRARY: SymbolDef[] = [...defs, ...ELECTRONICS];
+export const LIBRARY: SymbolDef[] = [...defs, ...ELECTRONICS, ...FLUID];
 export const LIB_BY_ID: Record<string, SymbolDef> = Object.fromEntries(LIBRARY.map((d) => [d.id, d]));
 
 /** Symboles d'une autre catégorie présentés aussi dans une rubrique : avant, puis après les siens. */

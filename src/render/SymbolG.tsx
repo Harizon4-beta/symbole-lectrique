@@ -1,7 +1,7 @@
 import { memo, type ReactElement } from 'react';
 import type { LampColor, Prim, Rot, SymbolDef, SymInst } from '../model/types';
 import { LAMP_COLORS } from '../model/colors';
-import { symBox, termPositions, textWidth, tf, tfAttr, unionBox, type Box, type Placed } from '../model/geom';
+import { boxOf, pathPoints, symBox, termPositions, textWidth, tf, tfAttr, unionBox, type Box, type Placed } from '../model/geom';
 import { valueOf } from '../model/devices';
 
 export const INK = '#15171c';
@@ -17,10 +17,18 @@ export function visible(p: Prim, def: SymbolDef, on: number): boolean {
   return p.st === 'on' ? act : !act;
 }
 
+/** Allonge ou comprime un tracé : `fix` reste en place, l'autre bout avance de `by`. */
+export function stretch(d: string, fix: number, by: number) {
+  const far = pathPoints(d).reduce((m, q) => (Math.abs(q.x - fix) > Math.abs(m - fix) ? q.x : m), fix), k = far === fix ? 1 : (far + by - fix) / (far - fix);
+  return d.replace(/([MLH])(-?[\d.]+)/g, (_, c: string, x: string) => `${c}${Number((fix + (Number(x) - fix) * k).toFixed(2))}`);
+}
 function shape(p: Prim, i: number, ink: string, lamp: string, move = 0): ReactElement | null {
-  if (p.mv && move) return <g key={i} transform={`translate(${p.mv * move} 0)`}>{shape({ ...p, mv: undefined }, i, ink, lamp)}</g>;
+  if (p.mv && move) {
+    const by = p.mv * move, still = { ...p, mv: undefined };
+    return p.k === 'p' && p.fix !== undefined ? shape({ ...still, d: stretch(p.d, p.fix, by) } as Prim, i, ink, lamp) : <g key={i} transform={`translate(${by} 0)`}>{shape(still, i, ink, lamp)}</g>;
+  }
   const fill = p.fill === 'ink' ? ink : p.fill === 'paper' ? (ink === INK ? '#ffffff' : 'var(--sym-paper, #ffffff)') : p.fill === 'lamp' ? lamp : p.fill ?? 'none';
-  const a = { stroke: ink, strokeWidth: p.w ?? BODY_W, strokeDasharray: p.dash ? '4 3' : undefined, fill, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  const a = { stroke: ink, strokeWidth: p.w ?? BODY_W, strokeDasharray: p.dash === 'mix' ? '10 3 1.5 3' : p.dash ? '4 3' : undefined, fill, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   switch (p.k) {
     case 'p': return <path key={i} d={p.d} transform={p.x || p.y ? `translate(${p.x ?? 0} ${p.y ?? 0})` : undefined} {...a} />;
     case 'c': return <circle key={i} cx={p.x} cy={p.y} r={p.r} {...a} />;
@@ -66,7 +74,7 @@ export function labelOf(def: SymbolDef, s: SymInst, ref?: string, more: string[]
   const v = valueOf(def, s);
   if (v) lines.push({ s: v, size: 10 });
   for (const r of ref ? [ref, ...more] : more) lines.push({ s: r, size: 8.5, color: '#5b6472' });
-  const b = symBox(def, s);
+  const z = s.rot % 180 ? undefined : def.tagBox, b = z ? boxOf([tf(s, z), tf(s, { x: z.x + z.w, y: z.y + z.h })]) : symBox(def, s);
   const h = lines.reduce((n, l) => n + l.size, 0);
   let x: number, y: number, anchor: LabelPos['anchor'];
   const t0 = def.terms.length === 1 ? termPositions(def, s)[0].dir : null;
@@ -119,7 +127,7 @@ export const SymbolView = memo(function SymbolView({ def, s, on = 0, lit = 0, mo
   return (
     <g>
       <SymbolShape def={def} at={s} on={on} lit={lit} move={move} lamp={s.params?.lamp} names={s.terms} />
-      {marksOf(def, s).map((m, i) => <Letters key={`m${i}`} at={s} p={m} />)}
+      {marksOf(def, s).map((m, i) => <Letters key={`m${i}`} at={s} p={m} move={move} />)}
       <Label l={labelOf(def, s, coilRef, b ? undefined : refs)} />
       {showTerms && termPositions(def, s).map((t) => {
         if (def.terms[t.i].hide || !t.n) return null;

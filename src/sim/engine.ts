@@ -1,6 +1,7 @@
 import type { Gate, Project, Sim, SimContact, Source } from '../model/types';
 import { lockEnds } from '../model/devices';
 import { buildNetlist, normTag, type Netlist, type NetSym, type UnionFind } from '../model/netlist';
+import { FluidSim, type FluidFrame } from './fluid';
 
 type Cx = [number, number];
 const polar = (v: number, deg: number): Cx => [v * Math.cos((deg * Math.PI) / 180), v * Math.sin((deg * Math.PI) / 180)];
@@ -81,6 +82,10 @@ export class Engine {
   /** Cartes alimentées par leur port USB. */
   private usb = new Set<string>();
   frame: SimFrame = EMPTY_FRAME;
+  /** Partie électrique de l'image, et circuits d'air et d'huile s'il y en a. */
+  private elec: SimFrame = EMPTY_FRAME;
+  private fluid?: FluidSim;
+  private flow?: FluidFrame;
   now = 0;
   private coilTags = new Set<string>();
   private delays = new Map<string, number>();
@@ -113,7 +118,20 @@ export class Engine {
       const [a, b] = lockEnds(this.net.syms, x).map((d) => d && this.key(d));
       if (a && b && a !== b && this.coilTags.has(a) && this.coilTags.has(b)) this.locks.push([a, b]);
     }
+    if (this.net.syms.some((x) => x.def.sim?.fluid)) this.plumb();
     this.step(0);
+  }
+  /** Relie les circuits de fluide au schéma électrique : bobines, moteurs et doigt. */
+  private plumb() {
+    const by = new Map<string, NetSym[]>();
+    for (const x of this.net.syms) if (x.def.sim && !x.def.sim.fluid && x.s.tag) by.set(this.key(x), [...(by.get(this.key(x)) ?? []), x]);
+    const of = (tag: string, ok: (sim: Sim) => unknown) => (tag ? (by.get(tag) ?? []).filter((x) => ok(x.def.sim!)) : []);
+    this.elec = this.run(0);
+    this.fluid = new FluidSim(this.net, {
+      touch: (x) => this.user.get(this.key(x)) ?? 0,
+      coil: (tag) => { const l = of(tag, (sim) => sim.role === 'load' || sim.coil); return l.length ? l.some((x) => this.elec.lit.has(x.s.id) || !!(x.def.sim!.coil && this.coils.get(tag)?.live)) : undefined; },
+      motor: (tag) => { const l = of(tag, (sim) => sim.role?.startsWith('motor')); return l.length ? l.map((x) => this.elec.motors.get(x.s.id)?.dir ?? 0).find(Boolean) ?? 0 : undefined; },
+    });
   }
 
   key(x: Pick<NetSym, 's'>) { return normTag(x.s.tag) || `#${x.s.id}`; }
@@ -179,6 +197,7 @@ export class Engine {
   /** Organe commandé par une bobine ou par un bornier : le toucher ne l'actionne pas. */
   private led(x: NetSym) {
     const by = x.def.sim?.by, k = this.key(x);
+    if (this.fluid && (x.def.sim?.fluid ? this.fluid.led(x.s.id) : this.fluid.sense.has(k))) return true;
     return (by === 'slave' && this.coilTags.has(k)) || ((by === 'slave' || by === 'drive') && this.drives.has(k));
   }
   reset() {
@@ -188,6 +207,8 @@ export class Engine {
     this.coils.forEach((c) => { c.live = false; c.latched = false; c.tOn = c.tOff = -1e9; });
     this.drives.forEach((d) => { d.on = false; d.dir = 0; });
     this.secOn.clear();
+    this.elec = this.run(this.now);
+    this.fluid?.reset();
     this.step(this.now);
   }
 
@@ -204,7 +225,8 @@ export class Engine {
 
   /** État d'un organe : 0 au repos, 1 (ou position / masque) sinon. */
   private state(x: NetSym, c?: SimContact): number {
-    const k = this.key(x), coil = this.coils.get(k), drive = this.drives.get(k);
+    const k = this.key(x), coil = this.coils.get(k), drive = this.drives.get(k), felt = x.def.sim?.fluid ? undefined : this.fluid?.sense.get(k);
+    if (felt !== undefined) return felt;
     if (x.def.sim?.by === 'drive' && drive) return drive.dir;
     if (c?.rel && drive) return (c.rel === 1 ? drive.on : this.ramped(drive)) ? 1 : 0;
     if (x.def.sim?.by === 'slave' && coil) {
@@ -240,20 +262,32 @@ export class Engine {
 
   /** Avance la simulation jusqu'à l'instant `t` (ms). */
   step(t: number): SimFrame {
+    const fl = this.fluid, from = this.now;
+    if (!fl) return (this.frame = this.elec = this.run(t));
+    // Les vérins avancent par petits pas : leurs capteurs doivent être vus à temps par le schéma électrique.
+    const n = Math.min(400, Math.ceil((t - from) / 50));
+    let e = n > 0 ? this.elec : this.run(t);
+    for (let i = 1; i <= n; i++) { this.elec = e = this.run(from + ((t - from) * i) / n); fl.step((t - from) / n / 1000); }
+    if (e === this.last && fl.frame === this.flow) return this.frame;
+    this.elec = this.last = e; this.flow = fl.frame;
+    const q = fl.frame, both = <V>(a: Map<string, V>, b: Map<string, V>) => new Map([...a, ...b]);
+    this.frame = { ...e, wires: both(e.wires, q.wires), motors: both(e.motors, q.motors), readings: both(e.readings, q.readings), timers: both(e.timers, q.timers), moves: q.moves, warnings: [...e.warnings, ...q.warnings] };
+    return this.frame;
+  }
+  private last?: SimFrame;
+
+  /** Régime électrique à l'instant `t`. */
+  private run(t: number): SimFrame {
     this.now = t;
-    if (this.tripped) {
-      this.frame = { ...EMPTY_FRAME, on: this.states(), short: this.tripped };
-      return this.frame;
-    }
+    if (this.tripped) return { ...EMPTY_FRAME, on: this.states(), short: this.tripped };
     if (this.stable !== null && this.stable === this.sign()) {
       // Aucun contact n'a changé : le régime électrique est identique, seuls les décomptes avancent.
       const timers = this.countdown();
-      if (timers.size || this.frame.timers.size) this.frame = { ...this.frame, timers };
-      return this.frame;
+      return timers.size || this.elec.timers.size ? { ...this.elec, timers } : this.elec;
     }
     this.stable = null;
-    let sig = '', chatter = false;
-    for (let it = 0; it < 40; it++) {
+    let sig = '';
+    for (let it = 0; ; it++) {
       const uf = this.net.uf.clone();
       for (const x of this.net.syms) for (const c of x.def.sim?.contacts ?? []) if (!c.z && this.closed(x, c)) uf.union(x.nodes[c.a], x.nodes[c.b]);
       const short = this.findShort(uf);
@@ -261,22 +295,19 @@ export class Engine {
         this.tripped = short;
         this.coils.forEach((c) => { if (c.live) { c.live = false; c.tOff = t; } });
         this.drives.forEach((d) => { d.on = false; d.dir = 0; });
-        this.frame = { ...EMPTY_FRAME, on: this.states(), short };
-        return this.frame;
+        return { ...EMPTY_FRAME, on: this.states(), short };
       }
       const volts = this.solve(uf);
       const changed = this.update(uf, volts);
       const next = [...this.coils.values()].map((c) => (c.live ? 1 : 0)).join('') + [...this.secOn.values(), ...this.gate.values()].map(Number).join('') + [...this.diode.values()].map(Number).join('') + [...this.drives.values()].map((d) => `${Number(d.on)}${d.dir}`).join('');
       if (!changed && next === sig) {
-        this.frame = this.render(uf, volts, false);
+        const frame = this.render(uf, volts, false);
         this.stable = this.sign();
-        return this.frame;
+        return frame;
       }
       sig = next;
-      chatter = it === 39;
-      if (chatter) this.frame = this.render(uf, volts, true);
+      if (it === 39) return this.render(uf, volts, true);
     }
-    return this.frame;
   }
 
   private findShort(uf: UnionFind): SimFrame['short'] {

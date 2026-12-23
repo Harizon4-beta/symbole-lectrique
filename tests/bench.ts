@@ -5,7 +5,7 @@ import { getDef } from '../src/symbols/registry';
 import { emptyFolio, emptyProject } from '../src/templates/builder';
 
 const POT: Record<string, string> = {
-  L1: 'pot-l1', L2: 'pot-l2', L3: 'pot-l3', N: 'pot-n', '+24V': 'pot-24', '0V': 'pot-0', '+5V': 'pot-5', '+3V3': 'pot-33', '+12V': 'pot-12', GND: 'pot-gnd',
+  L1: 'pot-l1', L2: 'pot-l2', L3: 'pot-l3', N: 'pot-n', '+24V': 'pot-24', '0V': 'pot-0', '+5V': 'pot-5', '+3V3': 'pot-33', '+12V': 'pot-12', GND: 'pot-gnd', AIR: 'pn-src', P: 'hy-src',
 };
 /** Symbole, liaisons « borne : nom du fil » (« GND#1 » pour la deuxième borne GND), réglages. */
 type Part = [def: string, nets: Record<string, string>, more?: Partial<SymInst>];
