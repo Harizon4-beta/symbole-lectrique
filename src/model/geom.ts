@@ -139,9 +139,16 @@ export function symBox(def: SymbolDef, s: Placed): Box {
   return boxOf([tf(s, { x: b.x, y: b.y }), tf(s, { x: b.x + b.w, y: b.y + b.h })]);
 }
 
+/** Nom d'une borne : celui que l'on a saisi, sinon celui du symbole. Les adresses d'un module d'automate (I8.0…) partent de son premier octet. */
+export function termName(def: SymbolDef, s: Pick<SymInst, 'terms' | 'params'>, i: number): string {
+  const n = s.terms?.[i] ?? def.terms[i].n, by = s.params?.adr === undefined || s.terms?.[i] ? 0 : s.params.adr - (def.defaults?.adr ?? 0);
+  return by ? n.replace(/^([IQ])(\d+)(?=\.\d$)/, (_, l: string, b: string) => `${l}${Number(b) + by}`) : n;
+}
+/** Bornes dont le nom n'est pas celui du symbole. */
+export const termNames = (def: SymbolDef, s: SymInst): SymInst['terms'] => (s.params?.adr === undefined ? s.terms : Object.fromEntries(def.terms.map((_, i) => [i, termName(def, s, i)])));
 export interface TermPos extends Pt { i: number; dir: Dir; n: string }
 export const termPositions = (def: SymbolDef, s: SymInst): TermPos[] =>
-  def.terms.map((t, i) => ({ i, ...tf(s, t), dir: tfDir(s, t.dir), n: s.terms?.[i] ?? t.n }));
+  def.terms.map((t, i) => ({ i, ...tf(s, t), dir: tfDir(s, t.dir), n: termName(def, s, i) }));
 
 /** Tourne ou retourne un symbole autour de son centre, en restant sur la grille. */
 export function reorient(def: SymbolDef, s: SymInst, rot: Rot, flip: boolean): SymInst {

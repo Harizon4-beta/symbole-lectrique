@@ -1,3 +1,5 @@
+import type { Program } from '../plc/types';
+
 /** Unité de dessin : 1 u = 0,25 mm. Le pas de grille est de 10 u (2,5 mm). */
 export const STEP = 10;
 
@@ -65,7 +67,13 @@ export interface SimContact {
  * Source isolée entre `p` et `m`, active si son entrée `prim` reçoit au moins `min` volts (15 à défaut), ou `drop` volts de plus que sa sortie ;
  * `usb` : ou par le port USB ; `when` : entrées de `gates` qui l'autorisent.
  */
-export interface Source { prim: [number, number]; p: number; m: number; v: number; dc?: boolean; min?: number; drop?: number; usb?: boolean; when?: number[] }
+export interface Source {
+  prim: [number, number]; p: number; m: number; v: number; dc?: boolean; min?: number; drop?: number; usb?: boolean; when?: number[];
+  /** `min` se compare à une tension alternative. */
+  ac?: boolean;
+  /** Tension réglée par le cran de l'appareil, de 0 à `v`. */
+  lvl?: boolean;
+}
 /** Entrée électronique : active quand V(a) − V(b) atteint `on` volts. `low` : couple lu si le module se déclenche au niveau bas. */
 export interface Gate { a: number; b: number; on: number; low?: [number, number] }
 export interface Sim {
@@ -84,8 +92,11 @@ export interface Sim {
   /** Tension à partir de laquelle le récepteur ou la bobine réagit, si elle diffère du cas industriel. */
   min?: number;
   gates?: Gate[];
-  /** Alimentation d'un module électronique : bornes et tensions admises. */
-  feed?: { p: number; m: number; min: number; max: number };
+  /** Alimentation d'un module électronique ou d'un automate : bornes et tensions admises. */
+  feed?: { p: number; m: number; min: number; max: number; ac?: boolean };
+  plc?: Plc;
+  /** Transmetteur 4-20 mA à 2 fils : il fixe le courant qui le traverse, de `p` vers `m`, tant qu'il lui reste `u` volts. */
+  loop?: { p: number; m: number; u: number };
   /** Tensions à ne pas dépasser entre `t` et `m`. */
   limits?: { t: number; m: number; max: number }[];
   /** Entrées qui attendent des impulsions ou une liaison de données : STEP, signal d'un servomoteur… */
@@ -106,6 +117,22 @@ export interface Sim {
   drive?: { fwd: [number, number]; rev?: [number, number] };
   /** Verrouillage mécanique : les deux points du symbole posés sur les contacteurs liés. */
   lock?: [Pt, Pt];
+}
+
+/** Automate programmable ou module d'entrées-sorties. Les adresses TOR se lisent dans le nom des bornes : I0.0, Q0.3. */
+export interface Plc {
+  /** Unité centrale : elle porte le programme. Les modules se rattachent à elle. */
+  cpu?: boolean;
+  /** Partie d'une unité centrale répartie sur plusieurs folios : même repère que son alimentation. */
+  part?: boolean;
+  /** Entrées TOR : borne et commun. */
+  di?: [t: number, m: number][];
+  /** Sorties TOR : borne et voie (`ch`) dans `contacts`. */
+  dq?: [t: number, ch: number][];
+  /** Entrées analogiques : borne et commun. */
+  ai?: [t: number, m: number][];
+  /** Sorties analogiques ; `ma` : 0-20 mA seulement. */
+  aq?: { t: number; m: number; ma?: boolean }[];
 }
 
 /**
@@ -171,10 +198,12 @@ export interface SymbolDef {
   sim?: Sim;
   /** Mots-clés de recherche supplémentaires. */
   keys?: string;
+  /** Référence du fabricant, quand le symbole représente un modèle précis. */
+  ref?: string;
   /** Repère imposé à la pose (L1, N, PE…). */
   tag?: string;
   /** Paramètres proposés dans la fiche. */
-  params?: ('delay' | 'un' | 'lamp' | 'usec' | 'trig' | 'usb' | 'bar')[];
+  params?: ('delay' | 'un' | 'lamp' | 'usec' | 'trig' | 'usb' | 'bar' | 'adr' | 'ai' | 'aq')[];
   defaults?: SymParams;
   tagSide?: 'left' | 'right' | 'top';
   /** Zone près de laquelle s'écrit le repère, quand ce n'est pas l'encombrement du symbole. */
@@ -202,6 +231,8 @@ export type Shape =
   | { id: string; t: 'prim'; x: number; y: number; prim: Prim }
   | { id: string; t: 'term'; x: number; y: number; n: string; dir: Dir };
 
+/** Voie analogique : tension (±10 V ou 0-10 V), 0-20 mA ou 4-20 mA. */
+export type Range = 'U' | 'I' | 'I4';
 export type LampColor = 'rouge' | 'vert' | 'jaune' | 'bleu' | 'blanc' | 'orange';
 export interface SymParams {
   delay?: number; un?: number; lamp?: LampColor; usec?: number;
@@ -212,6 +243,8 @@ export interface SymParams {
   bar?: number;
   /** Repères des organes de `SymbolDef.marks`, dans le même ordre. */
   marks?: string[];
+  /** Module d'automate : premier octet de ses adresses, gamme de ses voies analogiques, et repère de l'unité centrale s'il y en a plusieurs. */
+  adr?: number; ai?: Range; aq?: Range; cpu?: string;
 }
 
 export interface SymInst {
@@ -261,6 +294,8 @@ export interface Project {
   folios: Folio[];
   /** Copie des symboles personnalisés utilisés, pour que le fichier soit autonome. */
   custom: Record<string, SymbolDef>;
+  /** Programmes des automates et des cartes. */
+  progs?: Program[];
   created: number;
   updated: number;
 }

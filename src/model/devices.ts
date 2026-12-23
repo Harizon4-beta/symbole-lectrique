@@ -3,6 +3,7 @@ import { inBox, symBox, termPositions, tf } from './geom';
 import { buildNetlist, normTag, type Netlist, type NetSym } from './netlist';
 import { location } from './sheet';
 import { getDef } from '../symbols/registry';
+import { devices, isS7 } from '../plc/io';
 
 export interface Placed { s: SymInst; def: SymbolDef; folio: number }
 export const allSyms = (p: Project): Placed[] => p.folios.flatMap((f, folio) => f.syms.map((s) => ({ s, def: getDef(p, s.def), folio })));
@@ -24,6 +25,7 @@ const fr = (n: number) => String(n).replace('.', ',').replace('-', '−');
 /** Calibre ou valeur affiché : à défaut de saisie, la temporisation ou la pression réglée. */
 export function valueOf(d: SymbolDef, s: SymInst): string | undefined {
   if (s.value) return s.value;
+  if (d.id === 'fl-pt') return s.params?.bar ? `0-${fr(s.params.bar)} bar` : undefined;
   if (d.params?.includes('bar')) return `${fr(s.params?.bar ?? d.defaults!.bar!)} bar`;
   return d.params?.includes('delay') ? `${d.sim?.drive ? 'Rampe ' : ''}${fr(s.params?.delay ?? d.defaults?.delay ?? 5)} s` : undefined;
 }
@@ -39,18 +41,19 @@ export function settingOf(d: SymbolDef, value: string): SymParams | null {
 const prefixOf = (tag: string) => normTag(tag).replace(/\d.*$/, '');
 
 /* ── Organes à cheval sur le schéma électrique et sur un circuit d'air ou d'huile ── */
-/** Une bobine YV1 et son distributeur, un capteur B1 et son vérin, un moteur M1 et sa pompe se reconnaissent à leur repère. P, N : contacts de pression et de niveau. */
-type Bond = 'YV' | 'M' | 'B' | 'S' | 'P' | 'N';
+/** Une bobine YV1 et son distributeur, un capteur B1 et son vérin, un moteur M1 et sa pompe se reconnaissent à leur repère. P, N : contacts de pression et de niveau ; A : mesure analogique. */
+type Bond = 'YV' | 'M' | 'B' | 'S' | 'P' | 'N' | 'A';
 /** Organe porté par un symbole de fluide. `i` : son rang dans `marks`, -1 si c'est le symbole lui-même ; `mates` : symboles qui le représentent ailleurs. */
 export interface Organ { d: Placed; i: number; bond: Bond; tag: string; name: string; mates: Placed[] }
 export const isFluid = (d: SymbolDef) => !!d.sim?.fluid;
-const sensing = (d: SymbolDef): Bond | undefined => (d.sim?.fluid?.read?.sw ? 'P' : d.id === 'fl-ls' ? 'N' : undefined);
+const sensing = (d: SymbolDef): Bond | undefined => (d.sim?.fluid?.read?.sw ? 'P' : d.id === 'fl-ls' ? 'N' : d.id === 'fl-pt' ? 'A' : undefined);
+const gauge = (d: SymbolDef) => d.id === 'b-ana' || d.id === 'b-ma';
 /** Ce symbole peut-il représenter un tel organe ? */
 const plays = (d: SymbolDef, b: Bond) => (isFluid(d) ? b === 'S' && !!d.sim!.fluid!.valve?.roller
-  : b === 'YV' ? d.sim?.role === 'load' : b === 'M' ? !!d.sim?.role?.startsWith('motor') : d.cat === 'capt' || !!d.sub?.startsWith('Capteurs'));
+  : b === 'A' ? gauge(d) : b === 'YV' ? d.sim?.role === 'load' : b === 'M' ? !!d.sim?.role?.startsWith('motor') : d.cat === 'capt' || !!d.sub?.startsWith('Capteurs'));
 /** Celui auquel il est destiné : seul ce cas est proposé à la pose. */
 const natural = (d: SymbolDef): Bond | undefined => (d.sim?.role?.startsWith('motor') ? 'M' : d.sim?.role === 'load' && d.prefix === 'YV' ? 'YV'
-  : /^b-mag-/.test(d.id) ? 'B' : /^b-fc-/.test(d.id) || d.sim?.fluid?.valve?.roller ? 'S' : /^b-p-/.test(d.id) ? 'P' : /^b-n-/.test(d.id) ? 'N' : undefined);
+  : /^b-mag-/.test(d.id) ? 'B' : /^b-fc-/.test(d.id) || d.sim?.fluid?.valve?.roller ? 'S' : /^b-p-/.test(d.id) ? 'P' : /^b-n-/.test(d.id) ? 'N' : gauge(d) ? 'A' : undefined);
 
 export function organs(p: Project): Organ[] {
   const all = allSyms(p), by = new Map<string, Placed[]>();
@@ -73,7 +76,7 @@ const lonely = (p: Project, bond: Bond, os = organs(p)) => {
 /** Repère d'un organe déjà dessiné, que ce symbole vient représenter ; ou celui d'un symbole qui attendait cet organe. */
 export function awaitedTag(p: Project, def: SymbolDef): string | undefined {
   const own = sensing(def), bond = natural(def);
-  if (own) return lonely(p, own)[0];
+  if (own) return own === 'A' ? undefined : lonely(p, own)[0];
   return bond && organs(p).find((o) => o.bond === bond && o.tag && !o.mates.length)?.tag;
 }
 /** Repères proposés pour les organes d'un symbole. `linked` : ceux qui existaient au schéma électrique. */
@@ -92,6 +95,7 @@ const LINKED: Record<Bond, string> = {
   YV: 'La bobine de même repère au schéma électrique commande ce symbole.', M: 'Le moteur de même repère au schéma électrique entraîne ce symbole.',
   B: 'Les contacts de même repère suivent la position de la tige.', S: 'Les fins de course de même repère suivent la position de la tige.',
   P: 'Le contact de même repère au schéma électrique suit la pression.', N: 'Le contact de même repère au schéma électrique suit le niveau.',
+  A: 'Le capteur analogique de même repère au schéma électrique transmet cette pression.',
 };
 /** Explique le lien par repère d'un symbole de fluide. */
 export const linkHint = (d: SymbolDef) => { const b = (d.marks?.[0]?.pre as Bond | undefined) ?? sensing(d); return b && LINKED[b]; };
@@ -152,6 +156,11 @@ export function tagFor(p: Project, def: SymbolDef, prefer?: string): string {
   }
   const link = awaitedTag(p, def);
   if (link) return link;
+  if (def.sim?.plc?.part) {
+    // Une alimentation d'automate reprend le repère de ses entrées et sorties, si elles sont dessinées avant elle.
+    const parts = allSyms(p).filter((d) => d.def.sim?.plc?.part && d.s.tag), alone = parts.find((d) => !d.def.sim!.plc!.cpu && !parts.some((x) => x.def.sim!.plc!.cpu && normTag(x.s.tag) === normTag(d.s.tag)));
+    if (alone) return alone.s.tag;
+  }
   if (def.sim?.coil) {
     // Une bobine reprend un repère dont seuls les contacts sont déjà dessinés.
     const masters = new Set(allSyms(p).filter((d) => d.def.sim?.coil).map((d) => normTag(d.s.tag)));
@@ -191,7 +200,7 @@ export interface Refs { coil: Map<string, string>; contacts: Map<string, string[
 export function crossRefs(p: Project): Refs {
   const coil = new Map<string, string>(), contacts = new Map<string, string[]>();
   const by = new Map<string, Placed[]>();
-  for (const d of allSyms(p)) if (d.s.tag && (d.def.family === 'slave' || d.def.sim?.coil || ['thermal', 'breaker', 'drive'].includes(d.def.sim?.by ?? ''))) {
+  for (const d of allSyms(p)) if (d.s.tag && (d.def.family === 'slave' || d.def.sim?.coil || d.def.sim?.plc?.part || ['thermal', 'breaker', 'drive'].includes(d.def.sim?.by ?? ''))) {
     const k = normTag(d.s.tag);
     by.set(k, [...(by.get(k) ?? []), d]);
   }
@@ -201,7 +210,7 @@ export function crossRefs(p: Project): Refs {
     if (!master || !slaves.length) continue;
     for (const s of slaves) coil.set(s.s.id, `(${locate(p, master)})`);
     contacts.set(master.s.id, slaves.map((s) => {
-      const t = termPositions(s.def, s.s).map((x) => x.n.split('/')[0]);
+      const io = s.def.sim?.plc, ends = termPositions(s.def, s.s), t = (io ? [...(io.aq ?? []).map((q) => q.t), ...[...(io.di ?? []), ...(io.dq ?? []), ...(io.ai ?? [])].map(([q]) => q)].map((i) => ends[i]) : ends).map((x) => x.n.split('/')[0]);
       const n = t.length > 4 ? `${t[0]}…${t[t.length - 1]}` : t.length === 3 ? `${t[2]}-${t[0]}-${t[1]}` : t.join('-');
       return `${n} : ${locate(p, s)}`;
     }));
@@ -230,7 +239,7 @@ export function bom(p: Project): BomLine[] {
   for (const g of dev.values()) {
     const m = g.find((d) => isMaster(d.def)) ?? g[0];
     const name = m.def.id === 'km-coil' ? 'Contacteur' : m.def.id === 'ka-coil' ? 'Relais auxiliaire' : m.def.name;
-    const value = pick(g, 'value') || (valueOf(m.def, m.s) ?? ''), ref = pick(g, 'ref'), label = pick(g, 'label');
+    const value = pick(g, 'value') || (valueOf(m.def, m.s) ?? ''), ref = pick(g, 'ref') || (m.def.ref ?? ''), label = pick(g, 'label');
     const key = [m.def.id, value, ref].join('|');
     const l = lines.get(key) ?? { key, tags: [], name, value, ref, label: '', qty: 0, ids: [] };
     const coils = (m.def.marks ?? []).flatMap((x, i) => (x.pre === 'YV' ? m.s.params?.marks?.[i] || [] : []));
@@ -244,7 +253,7 @@ export function bom(p: Project): BomLine[] {
 }
 
 export interface Issue { level: 'error' | 'warn'; msg: string; folio: number; ids: string[] }
-const WHAT: Record<Bond, string> = { YV: 'bobine', M: 'moteur', B: 'détecteur', S: 'fin de course', P: 'contact de pression', N: 'contact de niveau' };
+const WHAT: Record<Bond, string> = { YV: 'bobine', M: 'moteur', B: 'détecteur', S: 'fin de course', P: 'contact de pression', N: 'contact de niveau', A: 'capteur analogique' };
 /** Bobines, capteurs et moteurs portés par les symboles de fluide : repère unique, et présent au schéma électrique s'il y en a un. */
 function checkOrgans(p: Project, masters: Map<string, Placed[]>): Issue[] {
   const out: Issue[] = [], os = organs(p), seen = new Map<string, Organ>(), linked = new Set(os.filter((o) => o.mates.length).map((o) => o.bond));
@@ -258,7 +267,7 @@ function checkOrgans(p: Project, masters: Map<string, Placed[]>): Issue[] {
     if (o.i >= 0) seen.set(k, first ?? o);
     const alien = o.i < 0 ? undefined : masters.get(k)?.find((d) => !o.mates.some((m) => m.s.id === d.s.id));
     if (alien) out.push({ level: 'error', msg: `${who} ${o.tag}, mais ${o.tag} est aussi le repère d'un autre appareil (${alien.def.name}).`, ...at });
-    else if (!o.mates.length && (electric || o.bond === 'S')) out.push({ level: 'warn', msg: o.bond === 'S' ? `${who} ${o.tag} : aucun capteur de ce repère.` : `${o.i < 0 ? `${o.d.s.tag} : ${WHAT[o.bond]}` : `${who} ${o.tag}`} absent${o.bond === 'YV' ? 'e' : ''} du schéma électrique.`, ...at });
+    else if (!o.mates.length && o.bond !== 'A' && (electric || o.bond === 'S')) out.push({ level: 'warn', msg: o.bond === 'S' ? `${who} ${o.tag} : aucun capteur de ce repère.` : `${o.i < 0 ? `${o.d.s.tag} : ${WHAT[o.bond]}` : `${who} ${o.tag}`} absent${o.bond === 'YV' ? 'e' : ''} du schéma électrique.`, ...at });
   }
   // Une fois les deux schémas reliés, une bobine de distributeur seule est souvent une faute de frappe.
   const done = new Set(os.flatMap((o) => o.mates.map((m) => m.s.id)));
@@ -288,6 +297,35 @@ function checkFluids(net: Netlist): Issue[] {
   return out;
 }
 
+/** Automates : communs oubliés, adresses en double, modules sans unité centrale. */
+function checkPlc(p: Project, net: Netlist): Issue[] {
+  const out: Issue[] = [], list = devices(p).filter((d) => d.kind !== 'board'), parts = net.syms.filter((x) => x.def.sim?.plc?.part);
+  for (const d of list) {
+    const at = new Map<string, { tag: string; id: string }>(), twice = new Map<string, string[]>();
+    for (const q of d.points) {
+      const o = at.get(q.a), tag = d.syms.find((x) => x.s.id === q.id)!.s.tag;
+      if (o) twice.set([...new Set([o.tag, tag])].join(' et '), [...(twice.get([...new Set([o.tag, tag])].join(' et ')) ?? []), q.a]); else at.set(q.a, { tag, id: q.id });
+    }
+    for (const [who, l] of twice) {
+      const s = d.syms.find((x) => d.points.some((q) => q.a === l[0] && q.id === x.s.id && at.get(q.a)!.id !== q.id)) ?? d.syms[0];
+      out.push({ level: 'error', msg: `${who} : ${l.length > 2 ? `adresses ${l[0]} à ${l[l.length - 1]} utilisées` : `${l.join(' et ')} utilisée${l.length > 1 ? 's' : ''}`} deux fois.`, folio: s.folio, ids: [s.s.id] });
+    }
+    if (!d.head && d.kind === 's7' && !d.syms.some((x) => x.def.sim!.plc!.part)) out.push({ level: 'warn', msg: `${d.syms.map((x) => x.s.tag).join(', ')} : aucune unité centrale S7-1200 dans le projet.`, folio: d.syms[0].folio, ids: d.syms.map((x) => x.s.id) });
+  }
+  for (const x of net.syms) {
+    const { di, dq, ai, aq } = x.def.sim?.plc ?? {}, { s, def, terms } = x, on = (t: number) => (net.links.get(`${s.id}:${t}`) ?? 0) > 0;
+    if (!di && !dq && !ai && !aq) continue;
+    // Le commun d'une unité centrale répartie peut être raccordé sur un autre folio.
+    const fed = (t: number) => on(t) || (!!def.sim!.plc!.part && parts.some((y) => normTag(y.s.tag) === normTag(s.tag) && y.terms.some((q) => q.n === terms[t].n && (net.links.get(`${y.s.id}:${q.i}`) ?? 0) > 0)));
+    const need = new Set([...[...(di ?? []), ...(ai ?? [])].filter(([t]) => on(t)).map(([, m]) => m), ...(aq ?? []).filter((q) => on(q.t)).map((q) => q.m), ...(dq ?? []).filter(([t]) => on(t)).map(([, ch]) => def.sim!.contacts!.find((c) => c.ch === ch)!.a)]);
+    // Sorties à transistors : 3L+ ne suffit pas, il leur faut aussi le 0 V.
+    for (const t of [...need]) { const m = /^\d(?=L\+$)/.exec(terms[t].n), o = m ? terms.findIndex((q) => q.n === `${m[0]}M`) : -1; if (o >= 0) need.add(o); }
+    const bare = [...need].filter((t) => !fed(t) && !(isS7(def) && !def.terms[t].opt)).map((t) => terms[t].n);
+    if (bare.length) out.push({ level: 'warn', msg: `${s.tag || def.name} : ${bare.length > 1 ? 'communs' : 'commun'} ${bare.join(', ')} non raccordé${bare.length > 1 ? 's' : ''}.`, folio: x.folio, ids: [s.id] });
+  }
+  return out;
+}
+
 /** Contrôle du schéma : bornes libres, repères en double, contacts orphelins, fils en l'air. */
 export function check(p: Project, net: Netlist = buildNetlist(p)): Issue[] {
   const out: Issue[] = [];
@@ -302,7 +340,7 @@ export function check(p: Project, net: Netlist = buildNetlist(p)): Issue[] {
     // Un pressostat et son contact électrique portent le même repère : c'est un seul appareil.
     if (real.length > 1 && !(real.length === 2 && sameDevice(real[0].def, real[1].def))) out.push({ level: 'error', msg: `Le repère ${real[0].s.tag} est utilisé par ${real.length} appareils.`, folio: real[1].folio, ids: real.map((d) => d.s.id) });
   }
-  out.push(...checkOrgans(p, masters), ...checkFluids(net));
+  out.push(...checkOrgans(p, masters), ...checkFluids(net), ...checkPlc(p, net));
   for (const d of all) {
     if (d.def.family === 'main' && !d.s.tag && d.def.cat !== 'plan') out.push({ level: 'warn', msg: `${d.def.name} sans repère.`, folio: d.folio, ids: [d.s.id] });
     if (d.def.family === 'slave' && !d.def.sim?.coil && !masters.has(normTag(d.s.tag))) out.push({ level: 'error', msg: `${d.def.name} ${d.s.tag} : aucun appareil ${d.s.tag || 'maître'} dans le projet.`, folio: d.folio, ids: [d.s.id] });

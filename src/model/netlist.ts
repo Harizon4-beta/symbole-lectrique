@@ -107,6 +107,8 @@ export function buildNetlist(p: Project): Netlist {
       });
       if (def.sim?.link) nodes.forEach((n) => join(s.tag, n));
       if (def.family === 'none' && def.sim?.src) terms.forEach((t, i) => join(t.n, nodes[i]));
+      // Unité centrale répartie sur plusieurs folios : 1M reste une seule borne, même dessinée deux fois.
+      if (def.sim?.plc?.part && s.tag) terms.forEach((t, i) => join(`${normTag(s.tag)}\n${t.n}`, nodes[i]));
       return { s, def, folio: fi, terms, nodes };
     });
     syms.push(...local);

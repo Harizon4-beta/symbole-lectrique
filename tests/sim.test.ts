@@ -118,10 +118,11 @@ describe('tertiaire', () => {
 describe('automate', () => {
   it('chaque sortie pilote sa charge', () => {
     const p = tpl('plc'), e = new Engine(p), a = find(p, 'A2');
-    e.press(a, 0);
+    // Bornes Q0.0 et Q0.2, après la borne L+.
+    e.press(a, 1);
     expect(e.frame.lit.has(find(p, 'KA1'))).toBe(true);
     expect(e.frame.lit.has(find(p, 'KM1'))).toBe(false);
-    e.press(a, 2);
+    e.press(a, 3);
     expect(e.frame.lit.has(find(p, 'KM1'))).toBe(true);
   });
 });

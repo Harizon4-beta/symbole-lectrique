@@ -1,7 +1,7 @@
 import { memo, type ReactElement } from 'react';
 import type { LampColor, Prim, Rot, SymbolDef, SymInst } from '../model/types';
 import { LAMP_COLORS } from '../model/colors';
-import { boxOf, pathPoints, symBox, termPositions, textWidth, tf, tfAttr, unionBox, type Box, type Placed } from '../model/geom';
+import { boxOf, pathPoints, symBox, termNames, termPositions, textWidth, tf, tfAttr, unionBox, type Box, type Placed } from '../model/geom';
 import { valueOf } from '../model/devices';
 
 export const INK = '#15171c';
@@ -126,7 +126,7 @@ export const SymbolView = memo(function SymbolView({ def, s, on = 0, lit = 0, mo
   const b = refs?.length && def.sim?.coil ? symBox(def, s) : null;
   return (
     <g data-tag={s.tag || undefined}>
-      <SymbolShape def={def} at={s} on={on} lit={lit} move={move} lamp={s.params?.lamp} names={s.terms} />
+      <SymbolShape def={def} at={s} on={on} lit={lit} move={move} lamp={s.params?.lamp} names={termNames(def, s)} />
       {marksOf(def, s).map((m, i) => <Letters key={`m${i}`} at={s} p={m} move={move} />)}
       <Label l={labelOf(def, s, coilRef, b ? undefined : refs)} />
       {showTerms && termPositions(def, s).map((t) => {

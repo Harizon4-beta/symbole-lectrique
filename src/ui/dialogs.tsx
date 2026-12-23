@@ -2,11 +2,12 @@ import { CircleAlert, CircleCheck, FileImage, FileJson, FileText, LoaderCircle, 
 import { useMemo, useState } from 'react';
 import { check, isFluid, linkHint, linkTargets, partners, settingOf } from '../model/devices';
 import { LAMP_COLORS } from '../model/colors';
-import type { LampColor, Mark, Project, SymbolDef } from '../model/types';
+import type { LampColor, Mark, Project, Range, SymbolDef, SymInst } from '../model/types';
 import { termPositions } from '../model/geom';
 import { pipesOf } from '../model/netlist';
 import { getDef } from '../symbols/registry';
 import { android, handOver } from '../android';
+import { adrOf, devices, rangesOf } from '../plc/io';
 import { bomCsv, projectFile, saveFile, slug } from '../export/files';
 import { focusOn, patchFrame, patchParams, patchSyms, patchText, patchWires, renameSym, setValue, toast, useApp } from '../store/app';
 import { Field, Modal, Segmented, Switch } from './bits';
@@ -126,6 +127,27 @@ function RenameForm({ id, tag, label, value, kind, name, targets, eg, organs, ma
   );
 }
 
+const RANGES: { v: Range; l: string }[] = [{ v: 'U', l: '±10 V' }, { v: 'I', l: '0-20 mA' }, { v: 'I4', l: '4-20 mA' }];
+/** Module d'automate : adresses, gammes des voies analogiques et unité centrale. */
+function PlcFields({ p, s, def }: { p: Project; s: SymInst; def: SymbolDef }) {
+  const par = def.params ?? [], heads = devices(p).filter((d) => d.head && d.kind !== 'board'), mine = heads.find((d) => d.syms.some((x) => x.s.id === s.id));
+  const word = !!def.sim!.plc!.ai || !!def.sim!.plc!.aq;
+  const save = (v: string) => {
+    const n = Number(v.trim());
+    if (/^\d+$/.test(v.trim()) && n < 1024) patchParams(s.id, { adr: n }); else toast('Adresse à saisir en chiffres, de 0 à 1023');
+  };
+  return (
+    <>
+      <Field id="i-adr" label={word ? 'Adresse du premier mot' : 'Adresse du premier octet'} value={String(adrOf({ s, def }))} onSave={save} />
+      <p className="note" data-testid="ranges">{rangesOf(s, def).join(', ')}</p>
+      {(['ai', 'aq'] as const).filter((k) => par.includes(k)).map((k) => (
+        <div key={k} className="field"><span>{k === 'ai' ? 'Entrées analogiques' : 'Sorties analogiques'}</span><Segmented label={k === 'ai' ? 'Entrées analogiques' : 'Sorties analogiques'} value={s.params?.[k] ?? def.defaults?.[k] ?? 'U'} onChange={(v) => patchParams(s.id, { [k]: v })} options={RANGES} /></div>
+      ))}
+      {heads.length > 1 && <div className="field"><span>Rattaché à</span><div className="chips">{heads.map((d) => <button key={d.head!.s.id} className={d === mine ? 'chip on' : 'chip'} aria-pressed={d === mine} onClick={() => patchParams(s.id, { cpu: d.tag })}>{d.tag || d.name}</button>)}</div></div>}
+    </>
+  );
+}
+
 /** Fiche complète d'un appareil ou d'un fil. */
 export function Inspector() {
   const p = useApp((s) => s.project)!, folio = p.folios[useApp((s) => s.folio)], sel = useApp((s) => s.sel);
@@ -144,7 +166,7 @@ export function Inspector() {
             <Field id="i-tag" label="Repère" value={s.tag} onSave={(v) => renameSym(s.id, v)} />
             <Field id="i-label" label="Désignation" value={s.label ?? ''} placeholder="Ex. Marche convoyeur" onSave={(v) => patchSyms([s.id], { label: v.trim() || undefined })} />
             <Field id="i-value" label="Calibre ou valeur" value={s.value ?? ''} placeholder={example(def)} onSave={(v) => setValue(s.id, v)} />
-            <Field id="i-ref" label="Référence fabricant" value={s.ref ?? ''} placeholder={isFluid(def) ? 'Référence du catalogue' : 'Ex. LC1D09B7'} onSave={(v) => patchSyms([s.id], { ref: v.trim() || undefined })} />
+            <Field id="i-ref" label="Référence fabricant" value={s.ref ?? ''} placeholder={def.ref ?? (isFluid(def) ? 'Référence du catalogue' : 'Ex. LC1D09B7')} onSave={(v) => patchSyms([s.id], { ref: v.trim() || undefined })} />
             {def.marks && <h3>Repères des organes</h3>}
             {def.marks?.map((m, i) => {
               const marks = s.params?.marks ?? [], now = marks[i] ?? '', free = partners(p, m.pre).filter((x) => !marks.includes(x)).slice(0, 6);
@@ -156,7 +178,8 @@ export function Inspector() {
               );
             })}
             {linkHint(def) && <p className="note">{linkHint(def)}</p>}
-            {par.includes('bar') && <Field id="i-bar" suffix="bar" label={def.sim?.fluid?.src ? 'Pression fournie' : def.sim?.fluid?.read?.sw ? 'Seuil du contact' : 'Pression réglée'} value={String(s.params?.bar ?? def.defaults!.bar).replace('.', ',')} onSave={(v) => { const set = settingOf(def, v); if (set) patchParams(s.id, set); else toast('Pression à saisir en bar, par exemple 6 ou 4,5'); }} />}
+            {par.includes('bar') && <Field id="i-bar" suffix="bar" label={def.sim?.fluid?.src ? 'Pression fournie' : def.sim?.fluid?.read?.sw ? 'Seuil du contact' : def.sim?.fluid?.read ? 'Pleine échelle' : 'Pression réglée'} value={String(s.params?.bar ?? def.defaults!.bar).replace('.', ',')} onSave={(v) => { const set = settingOf(def, v); if (set) patchParams(s.id, set); else toast('Pression à saisir en bar, par exemple 6 ou 4,5'); }} />}
+            {par.includes('adr') && <PlcFields p={p} s={s} def={def} />}
             {par.includes('delay') && <Field id="i-delay" type="number" suffix="s" label={def.sim?.drive ? 'Durée de la rampe' : 'Temporisation'} value={String(s.params?.delay ?? def.defaults?.delay ?? 5)} onSave={(v) => patchParams(s.id, { delay: num(v) })} />}
             {par.includes('usec') && <Field id="i-usec" type="number" suffix="V" label="Tension de sortie" value={String(s.params?.usec ?? def.defaults?.usec ?? 24)} onSave={(v) => patchParams(s.id, { usec: num(v) })} />}
             {par.includes('un') && (

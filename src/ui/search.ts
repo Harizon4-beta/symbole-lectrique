@@ -44,6 +44,8 @@ export const symbolEntry = (d: SymbolDef) => entry(d, d.name, d.prefix, d.keys, 
 export function search<T>(q: string, list: Entry<T>[]): T[] | null {
   const words = wordsOf(q);
   if (!words.length) return null;
-  const rank = (e: Entry<T>) => words.reduce((sum, f) => sum + Math.min(...f.map((w) => Math.min(place(e.name, w, 4), 3 + place(e.more, w, 6)))), words[0].some((w) => e.name.startsWith(w)) ? 0 : 0.5);
+  // À égalité, « potentiomètre » est d'abord celui qui s'appelle ainsi, et « module 8 relais » passe avant « SM 1222 DQ 8 × Relais ».
+  const phrase = words.map(([w]) => w).join(' ');
+  const rank = (e: Entry<T>) => words.reduce((sum, f) => sum + Math.min(...f.map((w) => Math.min(place(e.name, w, 4), 3 + place(e.more, w, 6)))), (words[0].some((w) => e.name.startsWith(w)) ? 0 : 0.5) + (e.name === phrase ? 0 : e.name.includes(phrase) ? 0.1 : 0.2));
   return list.map((e, i) => ({ e, i, r: rank(e) })).filter((x) => x.r < Infinity).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.e.it);
 }

@@ -8,6 +8,7 @@ import { allSyms, auxTerms, crossRefs, isFluid, isMaster, isPoles, marksFor, nex
 import { blockTitle, land, lockSpot, planBlock, spare } from '../model/insert';
 import { sheetOf } from '../model/sheet';
 import { emptyFolio } from '../templates/builder';
+import { addressed, devices, followTags, isProgrammable } from '../plc/io';
 import { blockOf, contentBoxes, partnerOf } from '../symbols/blocks';
 import { getDef } from '../symbols/registry';
 import { LIB_BY_ID } from '../symbols/library';
@@ -223,9 +224,9 @@ export function placeSymbol(def: SymbolDef, at: Pt | null) {
   pos.y = snap(Math.max(a.y + 10 - b0.y, Math.min(a.y + a.h - 10 - b0.y - b0.h, pos.y)));
   const prefer = selSyms(f)[0]?.tag;
   let s: SymInst = { id: uid(), def: def.id, ...pos, ...base, tag: tagFor(p, def, prefer) };
-  s = auxTerms(p, s, def);
+  s = addressed(p, auxTerms(p, s, def), def);
   const { marks, linked } = marksFor(p, def);
-  if (marks.length) s.params = { marks };
+  if (marks.length) s.params = { ...s.params, marks };
   const terms = termPositions(def, s);
   if (from) {
     const down = freeTerms(p, f, from, 'S'), tops = terms.filter((t) => t.dir === 'N').sort((x, y) => x.x - y.x);
@@ -337,6 +338,13 @@ export function paste(c: Clip | null = clip) {
     ...mv(x), tag: tags.get(normTag(x.tag)) ?? x.tag, grp: grp(x.grp),
     ...(x.params?.marks ? { params: { ...x.params, marks: x.params.marks.map((t) => tags.get(normTag(t)) ?? t) } } : {}),
   }));
+  // Modules d'automate : copiés avec leur unité centrale, ils la suivent ; seuls, ils prennent les adresses suivantes.
+  const lead = new Map(devices({ ...p, folios: [{ ...emptyFolio(''), syms: c.syms }] }).flatMap((d) => (d.kind !== 'board' && d.head ? d.syms.filter((x) => x !== d.head && !x.def.sim!.plc!.part).map((x) => [x.s.id, normTag(d.tag)] as const) : [])));
+  c.syms.forEach((x, i) => {
+    const def = getDef(p, x.def), cpu = lead.get(x.id);
+    if (!def.params?.includes('adr')) return;
+    syms[i] = cpu ? { ...syms[i], params: { ...syms[i].params, cpu: tags.get(cpu) ?? cpu } } : addressed(withFolio(p, folio, { ...f, syms: [...f.syms, ...syms.slice(0, i)] }), syms[i], def) as typeof syms[number];
+  });
   const wires = c.wires.map((w) => ({ ...w, id: nid(), grp: grp(w.grp), pts: w.pts.map((q) => ({ x: q.x + at.x, y: q.y + at.y })) }));
   commit(withFolio(p, folio, { ...f, syms: [...f.syms, ...syms], wires: [...f.wires, ...wires], texts: [...f.texts, ...c.texts.map(mv)], frames: [...f.frames, ...c.frames.map(mv)] }), ids);
   if (folio !== s.folio) { focusOn(folio, ids); toast(`Copie posée sur le folio ${folio + 1}, faute de place ici.`, true); }
@@ -373,7 +381,7 @@ export function renameSym(id: string, tag: string, i = -1) {
   const clash = i < 0 && isMaster(me.def) && tag && all.some((x) => !k.has(x.s.id) && isMaster(x.def) && normTag(x.s.tag) === normTag(tag) && !sameDevice(x.def, me.def));
   // Un contact rattaché à un autre appareil y prend le rang suivant.
   const terms = i < 0 && me.def.family === 'slave' ? auxTerms(p, { ...me.s, tag }, me.def).terms : undefined;
-  commit({
+  const next: Project = {
     ...p, folios: p.folios.map((f) => ({
       ...f, syms: f.syms.map((s) => {
         const mine = scope.marks.filter(([m]) => m === s.id);
@@ -382,7 +390,8 @@ export function renameSym(id: string, tag: string, i = -1) {
         return { ...s, ...(k.has(s.id) ? { tag } : {}), ...(terms && s.id === id ? { terms } : {}), ...(mine.length ? { params: { ...s.params, marks: names } } : {}) };
       }),
     })),
-  });
+  };
+  commit(isProgrammable(me.def) ? followTags(p, next) : next);
   const also = all.filter((x) => x.s.id !== id && (k.has(x.s.id) || scope.marks.some(([m]) => m === x.s.id))), slaves = also.filter((x) => x.def.family === 'slave').length;
   const twin = also.find((x) => x.def.family !== 'slave');
   if (twin) toast(`${tag} : renommé aussi ${twin.def.marks ? `sur ${twin.s.tag || twin.def.name}` : isFluid(twin.def) ? `sur « ${twin.def.name} »` : 'au schéma électrique'}`, true);

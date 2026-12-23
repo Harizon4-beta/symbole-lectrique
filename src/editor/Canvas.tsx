@@ -231,11 +231,11 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
       const id = hitSym(w, m);
       if (id && sim.usable(id)) {
         const s = folio.syms.find((x) => x.id === id)!, d = def(s.def);
-        // Sorties d'automate, broches d'une carte : la plus proche du doigt.
-        const board = d.sim?.by === 'gpio', near = board ? (sim.frame.pins.get(id) ?? []).map((q) => [q.i, q.i]) : d.sim?.by === 'multi' ? (d.sim.contacts ?? []).map((x) => [x.b, x.ch ?? 0]) : [];
+        // Entrées et sorties d'un automate, broches d'une carte : la plus proche du doigt.
+        const pins = sim.frame.pins.get(id), near = pins ? pins.map((q) => [q.i, q.i]) : d.sim?.by === 'multi' ? (d.sim.contacts ?? []).map((x) => [x.b, x.ch ?? 0]) : [];
         let ch = 0, bd = Infinity;
         for (const [i, n] of near) { const t = tf(s, d.terms[i]), dist = Math.hypot(t.x - w.x, t.y - w.y); if (dist < bd) { bd = dist; ch = n; } }
-        if (!board || bd < 40) {
+        if (!pins || bd < 45) {
           pressed.current.set(e.pointerId, id);
           sim.press(id, ch);
           return;

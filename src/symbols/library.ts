@@ -6,6 +6,7 @@ import {
 } from './dsl';
 import { ELECTRONICS } from './electronics';
 import { FLUID } from './fluid';
+import { S7, S7_CPU, S7_MOD, S7_PART } from './s7';
 
 export interface Category { id: string; name: string; hint: string; color: string; icon: string }
 
@@ -14,11 +15,11 @@ export const CATEGORIES: Category[] = [
   { id: 'prot', name: 'Protection', hint: 'Disjoncteurs, fusibles', color: '#e0202b', icon: 'q-mt3' },
   { id: 'pre', name: 'Préactionneurs', hint: 'Contacteurs, relais', color: '#7d2ae8', icon: 'km-3p' },
   { id: 'cmd', name: 'Commande', hint: 'Boutons, commutateurs', color: '#0a8f5b', icon: 'bp-no' },
-  { id: 'capt', name: 'Capteurs', hint: 'Détection, mesure TOR', color: '#0b84c6', icon: 'b-ind-no' },
+  { id: 'capt', name: 'Capteurs', hint: 'Détection, mesure', color: '#0b84c6', icon: 'b-ind-no' },
   { id: 'act', name: 'Actionneurs', hint: 'Moteurs, vannes, vérins', color: '#3f4ad8', icon: 'm-3' },
   { id: 'sig', name: 'Signalisation', hint: 'Voyants, sonores', color: '#a87400', icon: 'h-lamp' },
   { id: 'tert', name: 'Tertiaire', hint: 'Éclairage, prises', color: '#d6336c', icon: 't-vv' },
-  { id: 'elec', name: 'Automate et mesure', hint: 'API, appareils de mesure', color: '#5b6472', icon: 'p-volt' },
+  { id: 'elec', name: 'Automate et mesure', hint: 'S7-1200, mesure', color: '#5b6472', icon: 's7-p-ac' },
   { id: 'electro', name: 'Électronique', hint: 'Arduino, ESP32, modules', color: '#00695c', icon: 'mcu-uno' },
   { id: 'fluid', name: 'Hydraulique / Pneumatique', hint: 'Vérins, pompes, vannes', color: '#0d47a1', icon: 'fl-cyl2' },
   { id: 'plan', name: 'Implantation', hint: 'Plan architectural', color: '#00897b', icon: 'a-pc' },
@@ -359,7 +360,20 @@ phys('b-n-no', 'Contact de niveau NO', false, level, -28, 'niveau flotteur poire
 phys('b-n-nc', 'Contact de niveau NC', true, level, -28, 'niveau flotteur poire cuve');
 phys('b-d-no', 'Contact de débit NO', false, [P('M-28 20h-14v16h14M-42 28h10M-36 25l4 3l-4 3', { w: 1.4 })], -28, 'débit fluide palette');
 add('b-pt', 'Sonde PT100', 'B', [P('M0 0V60'), R(-5, 16, 10, 28), P('M-16 44h6L10 16', { w: 1.2 }), T(-12, 26, 'θ', 9)], [top(0, '1'), bot(0, '2')], { keys: 'température sonde résistance pt100', sim: { loads: [{ a: 0, b: 1, z: 110 }], role: 'passive' } });
+/** Transmetteur : grandeur mesurée, puis signal normalisé, de part et d'autre de la diagonale. */
+const meterBox = (x: number, y: number, s: string) => [box(x, y, 68, 50), P(`M${x} ${y + 50}L${x + 68} ${y}`, { w: 1.4 }), T(x + 15, y + 19, 'x', 13), T(x + 43, y + 43, s, 9)];
 add('b-tc', 'Thermocouple', 'B', [P('M0 60V34L20 10L40 34V60'), C(20, 10, 2.5, { fill: 'ink' }), T(-7, 46, '+', 10), T(48, 46, '−', 10)], [bot(0, '+'), bot(40, '−')], { keys: 'température thermocouple k j' });
+group('capt', 'Capteurs analogiques');
+add('b-ana', 'Capteur analogique 0-10 V, 3 fils', 'B', [P('M0 0V20M0 70V90M40 70V90'), ...meterBox(-14, 20, '0-10 V')], [top(0, '1 BN'), bot(0, '3 BU', 90), bot(40, '4 BK', 90)], {
+  keys: 'transmetteur mesure niveau pression température distance position débit ultrason laser sortie tension automate',
+  sim: { feed: { p: 0, m: 1, min: 14, max: 30 }, rails: [{ prim: [0, 1], p: 2, m: 1, v: 10, dc: true, min: 13, lvl: true }], loads: [{ a: 0, b: 1, z: 2400 }], by: 'level' },
+});
+add('b-ma', 'Transmetteur 4-20 mA, 2 fils', 'B', [P('M20 0V20M20 70V90'), ...meterBox(-14, 20, '4-20 mA')], [top(20, '+'), bot(20, '−', 90)], {
+  keys: 'capteur analogique boucle de courant mesure niveau pression température débit pt100 automate', sim: { loop: { p: 0, m: 1, u: 10 }, by: 'level' },
+});
+add('b-set', 'Potentiomètre de consigne 0-10 V, alimenté en 24 V', 'RP', [P('M0 0V20M0 70V90M40 70V90'), box(-14, 20, 68, 50), P('M-6 58H18'), R(-6, 54, 24, 8, { fill: 'paper' }), P('M6 40V50'), P('M6 53l-3.5-7h7z', { fill: 'ink', w: 0.5 }), T(34, 40, '0-10 V', 9)], [top(0, '1'), bot(0, '3', 90), bot(40, '2', 90)], {
+  keys: 'consigne réglage bouton rotatif analogique automate vitesse variateur', sim: { feed: { p: 0, m: 1, min: 14, max: 30 }, rails: [{ prim: [0, 1], p: 2, m: 1, v: 10, dc: true, min: 13, lvl: true }], loads: [{ a: 0, b: 1, z: 2400 }], by: 'level' },
+});
 
 /* ───────────────────────── Actionneurs ───────────────────────── */
 group('act', 'Moteurs');
@@ -481,16 +495,16 @@ appliance('t-clim', 'Climatisation / PAC', 'E', [P('M20 28V58M7 35.5L33 50.5M33 
 /* ───────────────────────── Automate et mesure ───────────────────────── */
 group('elec', 'Automate programmable');
 add('a-cpu', 'Automate (alimentation / UC)', 'A', [P('M0 0V20M40 0V20M80 0V20'), box(-16, 20, 152, 60), T(60, 48, 'API', 15, { bold: true }), T(60, 64, 'Unité centrale', 10)], [top(0, '24V'), top(40, '0V'), top(80, 'PE')], {
-  keys: 'api plc automate cpu alimentation', sim: { loads: [{ a: 0, b: 1, z: 200 }], role: 'input' },
+  keys: 'api plc automate cpu alimentation', sim: { loads: [{ a: 0, b: 1, z: 200 }], role: 'input', plc: { cpu: true } },
 });
 const io = xs(8);
 add('a-in', 'Entrées automate 8 TOR', 'A', [...io.map((x) => P(`M${x} 0V20`)), P('M320 0V20'), box(-16, 20, 352, 44), T(152, 56, 'Entrées TOR 24 V DC', 10), ...io.map((x, i) => T(x, 34, `I0.${i}`, 9, { pin: i })), T(320, 34, '0V', 9, { pin: 8 })], [...io.map((x, i) => ({ ...top(x, `I0.${i}`), hide: true })), { ...top(320, '0V'), hide: true }], {
-  keys: 'api plc carte entrées input tor', sim: { loads: io.map((_, i) => ({ a: i, b: 8, z: 4000 })), role: 'input' },
+  keys: 'api plc carte entrées input tor', params: ['adr'], defaults: { adr: 0 }, sim: { loads: io.map((_, i) => ({ a: i, b: 8, z: 4000 })), role: 'input', plc: { di: io.map((_, i) => [i, 8]) } },
 });
 add('a-out', 'Sorties automate 8 relais', 'A', [
   P('M320 0V20'), ...io.map((x) => P(`M${x} 60V80`)), box(-16, 20, 352, 40), T(152, 34, 'Sorties TOR', 10), ...io.map((x, i) => T(x, 55, `Q0.${i}`, 9, { pin: i + 1 })), T(320, 34, 'L+', 9, { pin: 0 }),
 ], [{ ...top(320, 'L+'), hide: true }, ...io.map((x, i) => ({ ...bot(x, `Q0.${i}`, 80), hide: true }))], {
-  keys: 'api plc carte sorties output relais tor', sim: { contacts: io.map((_, i) => cNO(0, i + 1, { ch: i })), by: 'multi' },
+  keys: 'api plc carte sorties output relais tor', params: ['adr'], defaults: { adr: 0 }, sim: { contacts: io.map((_, i) => cNO(0, i + 1, { ch: i })), by: 'multi', plc: { dq: io.map((_, i) => [i + 1, i]) } },
 });
 group('elec', 'Mesure');
 const meter = (id: string, name: string, l: string, role: 'volt' | 'amp', z: number, keys: string) =>
@@ -545,7 +559,7 @@ plan('a-box', 'Boîte de dérivation', 'XB', [C(0, 0, 8), C(0, 0, 2.5, { fill: '
 plan('a-mot', 'Moteur', 'M', [C(0, 0, 14), T(0, 5, 'M', 14, { bold: true })], 'moteur');
 plan('a-vmc', 'VMC', 'M', [C(0, 0, 14), P('M0 0a6 6 0 0 1 0-12M0 0a6 6 0 0 1 0 12M0 0a6 6 0 0 0 12 0M0 0a6 6 0 0 0 -12 0', { w: 1.2 })], 'ventilation');
 
-export const LIBRARY: SymbolDef[] = [...defs, ...ELECTRONICS, ...FLUID];
+export const LIBRARY: SymbolDef[] = [...defs, ...S7, ...ELECTRONICS, ...FLUID];
 export const LIB_BY_ID: Record<string, SymbolDef> = Object.fromEntries(LIBRARY.map((d) => [d.id, d]));
 
 /** Symboles d'une autre catégorie présentés aussi dans une rubrique : avant, puis après les siens. */
@@ -560,12 +574,14 @@ const SHARED: Record<string, [string[], string[]?]> = {
 const BORROWED: Record<string, [string, string[]][]> = {
   fluid: [['Au schéma électrique : bobines, capteurs, moteurs', ['y-dist', 'y-ev', 'b-mag-no', 'b-fc-no', 'b-fc-nc', 'b-p-no', 'b-p-nc', 'b-n-no', 'b-n-nc', 'm-3', 'm-1', 'm-pump']]],
 };
+/** Rubriques placées en tête de leur catégorie. */
+const FIRST = [S7_CPU, S7_MOD, S7_PART];
 /** Rubriques d'une catégorie, dans l'ordre de la bibliothèque. `wide` : dessins surtout en largeur. */
 export function sectionsOf(id: string): { name: string; defs: SymbolDef[]; wide: boolean }[] {
   const own = LIBRARY.filter((d) => d.cat === id), pick = (l: string[]) => l.map((x) => LIB_BY_ID[x]);
   const wide = (l: SymbolDef[]) => l.filter((d) => { const b = defBox(d); return b.w > b.h * 1.6; }).length * 2 > l.length;
   return [
-    ...[...new Set(own.map((d) => d.sub!))].map((name): [string, SymbolDef[]] => {
+    ...[...new Set([...FIRST.filter((n) => own.some((d) => d.sub === n)), ...own.map((d) => d.sub!)])].map((name): [string, SymbolDef[]] => {
       const [before = [], after = []] = SHARED[name] ?? [];
       return [name, [...pick(before), ...own.filter((d) => d.sub === name), ...pick(after)]];
     }),

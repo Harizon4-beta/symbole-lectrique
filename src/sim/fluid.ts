@@ -76,6 +76,8 @@ const settingOf = (x: NetSym) => x.s.params?.bar ?? x.def.defaults?.bar ?? 6;
 export class FluidSim {
   /** Capteurs actionnés par un vérin ou par la pression, selon leur repère : 0 ou 1. */
   sense = new Map<string, number>();
+  /** Mesure des capteurs analogiques, de 0 à 1, par repère. */
+  gauge = new Map<string, number>();
   frame: FluidFrame = { moves: new Map(), readings: new Map(), motors: new Map(), wires: new Map(), timers: new Map(), warnings: [] };
   parts: Part[];
   private p: Float64Array;
@@ -383,7 +385,7 @@ export class FluidSim {
         const tag = normTag(q.x.s.tag), p = this.at(q, read.t), lim = settingOf(q.x), on = this.sense.get(tag) === 1;
         // Le contact retombe un peu en dessous de la valeur qui l'a fait basculer.
         set(tag, lim < 0 ? p <= lim * (on ? 0.8 : 1) : p >= lim * (on ? 0.9 : 1) - 1e-6 && p > 0);
-      }
+      } else if (read && q.x.def.params && q.x.s.tag) this.gauge.set(normTag(q.x.s.tag), Math.max(0, Math.min(1, this.at(q, read.t) / settingOf(q.x))));
     }
     return changed;
   }

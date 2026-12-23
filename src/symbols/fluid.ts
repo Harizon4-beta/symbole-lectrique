@@ -436,7 +436,7 @@ add('fl-gauged', 'Manomètre différentiel', 'P', [P('M0 0V20M0 60V80'), ...dial
 gate('fl-ps', 'Pressostat', {}, 4, `${both} contact électrique pression seuil`);
 const split = (id: string, name: string, more: Prim[], fluid: Fluid, keys: string, x: Extra = {}) => add(id, name, 'B', [P('M0 0H20'), R(20, -15, 30, 30), P('M20 -15L50 15', { w: 1.5 }), T(28, 11, 'P', 12), ...more], [end(0, 0, '1', 'W')], { keys, ...sim(fluid), ...x });
 split('fl-psd', 'Pressostat électronique', [P('M33 -5h4l5 -4M42 -5h5', { w: 1.3 }), ...adj(8, -14, 32, -24)], { read: { t: 0, sw: true } }, `${both} contact électrique pression seuil réglable`, bar(4));
-split('fl-pt', 'Capteur de pression analogique', [P('M38 -3V-7a3.5 3.5 0 0 1 7 0V-3', { w: 1.5 })], { read: { t: 0 } }, `${both} transmetteur 4-20 ma 0-10 v`);
+split('fl-pt', 'Capteur de pression analogique', [P('M38 -3V-7a3.5 3.5 0 0 1 7 0V-3', { w: 1.5 })], { read: { t: 0 } }, `${both} transmetteur 4-20 ma 0-10 v`, bar(10));
 round('fl-temp', 'Thermomètre', [P('M0 5V28', { w: 1.6 }), C(0, 30, 3, ink)], {}, `${both} température`);
 round('fl-level', 'Indicateur de niveau', [P('M-20 22H20'), P('M-7 18Q0 8 7 18Z', { w: 1.5 })], {}, 'hydraulique huile réservoir voyant');
 add('fl-ls', 'Contacteur de niveau', 'B', [P('M0 40V60'), C(0, 20, 20), P('M-20 22H20'), P('M-7 18Q0 8 7 18Z', { w: 1.5 }), R(20, 8, 30, 26), contact(35, 21)], [end(0, 60, '1', 'S')], { keys: 'hydraulique huile réservoir flotteur contact électrique', ...sim({}, { by: 'toggle' }) });
