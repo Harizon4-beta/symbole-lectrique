@@ -1,4 +1,5 @@
 import type { Project, SimContact } from '../model/types';
+import { lockEnds } from '../model/devices';
 import { buildNetlist, normTag, type Netlist, type NetSym, type UnionFind } from '../model/netlist';
 
 type Cx = [number, number];
@@ -24,6 +25,8 @@ export interface SimFrame {
 export const EMPTY_FRAME: SimFrame = { on: new Map(), lit: new Map(), motors: new Map(), readings: new Map(), wires: new Map(), short: null, warnings: [], timers: new Map() };
 
 interface CoilState { live: boolean; tOn: number; tOff: number; latched: boolean }
+/** Variateur ou démarreur piloté par son bornier : sous tension, ordre de marche reçu, début de rampe. */
+interface DriveState { ctl: NetSym; power?: NetSym; on: boolean; dir: 0 | 1 | 2; t: number; ramp: number }
 interface Volts { of: (n: number) => Cx; current: (a: number, b: number, z: number) => number }
 
 const G_LEAK = 1e-9;
@@ -36,6 +39,9 @@ export class Engine {
   net: Netlist;
   user = new Map<string, number>();
   coils = new Map<string, CoilState>();
+  drives = new Map<string, DriveState>();
+  /** Paires de contacteurs verrouillés mécaniquement. */
+  locks: [string, string][] = [];
   secOn = new Map<string, boolean>();
   diode = new Map<string, boolean>();
   frame: SimFrame = EMPTY_FRAME;
@@ -56,11 +62,18 @@ export class Engine {
         this.delays.set(k, (x.s.params?.delay ?? x.def.defaults?.delay ?? 0) * 1000);
         if (!this.coils.has(k)) this.coils.set(k, { live: false, tOn: -1e9, tOff: -1e9, latched: false });
       }
-      if (sim.by === 'breaker' && !this.user.has(k)) this.user.set(k, 1);
+      if ((sim.by === 'breaker' || sim.by === 'drive') && !this.user.has(k)) this.user.set(k, 1);
+      if (sim.drive && !this.drives.has(k)) this.drives.set(k, { ctl: x, on: false, dir: 0, t: -1e9, ramp: (x.s.params?.delay ?? x.def.defaults?.delay ?? 0) * 1000 });
+    }
+    for (const x of this.net.syms) {
+      const d = x.def.sim?.by === 'drive' && this.drives.get(this.key(x));
+      if (d) d.power ??= x;
+      if (!x.def.sim?.lock) continue;
+      const [a, b] = lockEnds(this.net.syms, x).map((d) => d && this.key(d));
+      if (a && b && a !== b && this.coilTags.has(a) && this.coilTags.has(b)) this.locks.push([a, b]);
     }
     this.step(0);
   }
-
 
   key(x: Pick<NetSym, 's'>) { return normTag(x.s.tag) || `#${x.s.id}`; }
 
@@ -68,7 +81,7 @@ export class Engine {
   press(id: string, ch = 0) {
     const x = this.net.syms.find((n) => n.s.id === id);
     const by = x?.def.sim?.by;
-    if (!x || !by || (by === 'slave' && this.coilTags.has(this.key(x)))) return;
+    if (!x || !by || this.led(x)) return;
     const k = this.key(x), v = this.user.get(k) ?? 0;
     if (by === 'push') this.user.set(k, 1);
     else if (by === 'pos3') this.user.set(k, (v + 1) % 3);
@@ -83,24 +96,42 @@ export class Engine {
   /** Le symbole réagit-il au toucher ? */
   usable(id: string) {
     const x = this.net.syms.find((n) => n.s.id === id), by = x?.def.sim?.by;
-    return !!x && !!by && !(by === 'slave' && this.coilTags.has(this.key(x)));
+    return !!x && !!by && !this.led(x);
+  }
+  /** Organe commandé par une bobine ou par un bornier : le toucher ne l'actionne pas. */
+  private led(x: NetSym) {
+    const by = x.def.sim?.by, k = this.key(x);
+    return (by === 'slave' && this.coilTags.has(k)) || ((by === 'slave' || by === 'drive') && this.drives.has(k));
   }
   reset() {
     this.tripped = null; this.stable = null;
     this.user.forEach((_, k) => this.user.set(k, 0));
-    for (const x of this.net.syms) if (x.def.sim?.by === 'breaker') this.user.set(this.key(x), 1);
+    for (const x of this.net.syms) if (x.def.sim?.by === 'breaker' || x.def.sim?.by === 'drive') this.user.set(this.key(x), 1);
     this.coils.forEach((c) => { c.live = false; c.latched = false; c.tOn = c.tOff = -1e9; });
+    this.drives.forEach((d) => { d.on = false; d.dir = 0; });
     this.secOn.clear();
     this.step(this.now);
   }
 
   private delayOf(k: string) { return this.delays.get(k) || 5000; }
+  private ramped(d: DriveState) { return d.dir > 0 && this.now - d.t >= d.ramp; }
+  /** Bobine alimentée, mais l'autre contacteur de la paire est déjà fermé. */
+  private blocked(k: string) {
+    const me = this.coils.get(k)!;
+    return this.locks.some(([a, b]) => {
+      const o = a === k ? b : b === k ? a : undefined, c = o && this.coils.get(o);
+      return !!c && c.live && (c.tOn < me.tOn || (c.tOn === me.tOn && a === o));
+    });
+  }
 
   /** État d'un organe : 0 au repos, 1 (ou position / masque) sinon. */
   private state(x: NetSym, c?: SimContact): number {
-    const k = this.key(x), coil = this.coils.get(k);
+    const k = this.key(x), coil = this.coils.get(k), drive = this.drives.get(k);
+    if (x.def.sim?.by === 'drive' && drive) return drive.dir;
+    if (c?.rel && drive) return (c.rel === 1 ? drive.on : this.ramped(drive)) ? 1 : 0;
     if (x.def.sim?.by === 'slave' && coil) {
       const t = this.now;
+      if (coil.live && this.locks.length && this.blocked(k)) return 0;
       if (c?.delay === 'on') return coil.live && t - coil.tOn >= this.delayOf(k) ? 1 : 0;
       if (c?.delay === 'off') return coil.live || t - coil.tOff < this.delayOf(k) ? 1 : 0;
       switch (this.coilType.get(k)) {
@@ -118,6 +149,10 @@ export class Engine {
     const act = c.pos !== undefined ? v === c.pos : c.ch !== undefined ? ((v >> c.ch) & 1) === 1 : v > 0;
     return c.nc ? !act : act;
   }
+  /** Empreinte de tout ce qui peut changer avec le temps : contacts et fins de rampe. */
+  private sign() {
+    return this.net.syms.map((x) => (x.def.sim?.contacts ?? []).map((c) => (this.closed(x, c) ? 1 : 0)).join('')).join('') + [...this.drives.values()].map((d) => (this.ramped(d) ? 1 : 0)).join('');
+  }
 
   /** Avance la simulation jusqu'à l'instant `t` (ms). */
   step(t: number): SimFrame {
@@ -126,8 +161,7 @@ export class Engine {
       this.frame = { ...EMPTY_FRAME, on: this.states(), short: this.tripped };
       return this.frame;
     }
-    const contacts = this.net.syms.map((x) => (x.def.sim?.contacts ?? []).map((c) => (this.closed(x, c) ? 1 : 0)).join('')).join('');
-    if (this.stable === contacts) {
+    if (this.stable !== null && this.stable === this.sign()) {
       // Aucun contact n'a changé : le régime électrique est identique, seuls les décomptes avancent.
       const timers = this.countdown();
       if (timers.size || this.frame.timers.size) this.frame = { ...this.frame, timers };
@@ -142,15 +176,16 @@ export class Engine {
       if (short) {
         this.tripped = short;
         this.coils.forEach((c) => { if (c.live) { c.live = false; c.tOff = t; } });
+        this.drives.forEach((d) => { d.on = false; d.dir = 0; });
         this.frame = { ...EMPTY_FRAME, on: this.states(), short };
         return this.frame;
       }
       const volts = this.solve(uf);
       const changed = this.update(uf, volts);
-      const next = [...this.coils.values()].map((c) => (c.live ? 1 : 0)).join('') + [...this.secOn.values()].map(Number).join('') + [...this.diode.values()].map(Number).join('');
+      const next = [...this.coils.values()].map((c) => (c.live ? 1 : 0)).join('') + [...this.secOn.values()].map(Number).join('') + [...this.diode.values()].map(Number).join('') + [...this.drives.values()].map((d) => `${Number(d.on)}${d.dir}`).join('');
       if (!changed && next === sig) {
         this.frame = this.render(uf, volts, false);
-        this.stable = this.net.syms.map((x) => (x.def.sim?.contacts ?? []).map((c) => (this.closed(x, c) ? 1 : 0)).join('')).join('');
+        this.stable = this.sign();
         return this.frame;
       }
       sig = next;
@@ -178,7 +213,10 @@ export class Engine {
     }
     return null;
   }
-  private secActive(x: NetSym) { return x.def.sim!.sec!.prim[0] < 0 || (this.secOn.get(x.s.id) ?? false); }
+  private secActive(x: NetSym) {
+    if (x.def.sim!.drive) return this.drives.get(this.key(x))!.on;
+    return x.def.sim!.sec!.prim[0] < 0 || (this.secOn.get(x.s.id) ?? false);
+  }
 
   /** Analyse nodale : potentiels complexes de tous les nœuds portant un récepteur. */
   private solve(uf: UnionFind): Volts {
@@ -278,6 +316,16 @@ export class Engine {
         if ((this.diode.get(k) ?? false) !== on) { this.diode.set(k, on); changed = true; }
       });
     }
+    for (const d of this.drives.values()) {
+      // Sans partie puissance au schéma, le bornier est supposé alimenté.
+      const on = !d.power || mag(this.across(uf, v, d.power, 0, 1)) >= 100, { fwd, rev } = d.ctl.def.sim!.drive!;
+      const asked = (e?: [number, number]) => on && !!e && mag(this.across(uf, v, d.ctl, e[0], e[1])) >= 11;
+      const f = asked(fwd), r = asked(rev), dir = (d.dir === 1 && f) || (d.dir === 2 && r) ? d.dir : f ? 1 : r ? 2 : 0;
+      if (on === d.on && dir === d.dir) continue;
+      changed = true;
+      if (dir && !d.dir) d.t = this.now;
+      d.on = on; d.dir = dir;
+    }
     for (const [k, on] of live) {
       const c = this.coils.get(k)!;
       if (c.live === on) continue;
@@ -339,6 +387,16 @@ export class Engine {
         case 'amp': { const m = mag(u(sim.loads![0])) / sim.loads![0].z; readings.set(x.s.id, `${m < 10 ? m.toFixed(2) : m.toFixed(1)} A`); break; }
       }
     }
+    for (const [a, b] of this.locks) if (this.coils.get(a)!.live && this.coils.get(b)!.live) {
+      const [open, held] = this.blocked(a) ? [a, b] : [b, a];
+      warnings.push(`${open} reste ouvert : verrouillage mécanique avec ${held}.`);
+    }
+    for (const d of this.drives.values()) {
+      // Pendant la rampe, le décompte est affiché à la place de l'état.
+      if (!d.on || (d.dir && !this.ramped(d))) continue;
+      const text = !d.dir ? 'Prêt' : d.dir === 2 ? 'Arrière' : d.ctl.def.sim!.drive!.rev ? 'Avant' : 'En régime';
+      for (const x of [d.ctl, d.power]) if (x) readings.set(x.s.id, text);
+    }
     for (const [id, n] of this.net.wires) {
       const r = uf.find(n), m = mag(v.of(r));
       wires.set(id, refs.has(r) ? 'ref' : m >= 5 ? 'live' : 'off');
@@ -349,6 +407,10 @@ export class Engine {
   private countdown() {
     const t = new Map<string, number>();
     if (this.delays.size) for (const x of this.net.syms) if (x.def.sim?.coil) this.timer(this.key(x), t, x.s.id);
+    for (const d of this.drives.values()) {
+      const left = d.dir ? d.ramp - (this.now - d.t) : 0;
+      if (left > 0) for (const x of [d.ctl, d.power]) if (x) t.set(x.s.id, left / 1000);
+    }
     return t;
   }
   private timer(k: string, timers: Map<string, number>, id: string) {

@@ -1,12 +1,14 @@
 import { create } from 'zustand';
 import type { Folio, Frame, Project, Pt, Rot, SymbolDef, SymInst, SymParams, TextItem, Wire, WireColor } from '../model/types';
-import { boxOf, hitBoxes, snap, symBox, termPositions, uid, type Box, type TermPos } from '../model/geom';
+import { boxOf, hitBoxes, snap, symBox, termPositions, textBox, uid, unionBox, type Box, type TermPos } from '../model/geom';
 import { healWires, insertInWires, wireValid } from '../model/routing';
 import { orientSelection } from '../model/autoroute';
 import { buildNetlist, normTag } from '../model/netlist';
-import { allSyms, auxTerms, isMaster, nextTag, tagFor } from '../model/devices';
+import { allSyms, auxTerms, crossRefs, isMaster, isPoles, nextTag, tagFor } from '../model/devices';
+import { blockTitle, land, lockSpot, planBlock, spare } from '../model/insert';
 import { sheetOf } from '../model/sheet';
 import { emptyFolio } from '../templates/builder';
+import { blockOf, contentBoxes, partnerOf } from '../symbols/blocks';
 import { getDef } from '../symbols/registry';
 import { LIB_BY_ID } from '../symbols/library';
 import * as db from './storage';
@@ -35,8 +37,8 @@ interface State {
   sim: boolean;
   saved: 'ok' | 'saving' | 'error';
   toast: { msg: string; undo?: boolean; id: number } | null;
-  /** symbole en cours de pose par glisser-déposer */
-  ghost: { def: SymbolDef; x: number; y: number } | null;
+  /** symbole ou bloc en cours de pose par glisser-déposer */
+  ghost: { def?: SymbolDef; block?: string; x: number; y: number } | null;
   /** demande de cadrage : le plan se recentre quand la valeur change */
   fit: number;
   focus: { ids: string[]; n: number } | null;
@@ -92,18 +94,18 @@ let toastId = 0;
 export const toast = (msg: string, undo = false) => {
   const id = ++toastId;
   set({ toast: { msg, undo, id } });
-  setTimeout(() => { if (get().toast?.id === id) set({ toast: null }); }, undo ? 5000 : 3500);
+  setTimeout(() => { if (get().toast?.id === id) set({ toast: null }); }, Math.max(undo ? 5000 : 3500, msg.length * 75));
 };
 
 /* ── Projets ── */
 export function openProject(p: Project, folio = 0) {
-  set({ project: p, folio, sel: [], past: [], future: [], sim: false, inspector: false, rename: null, dialog: null, tool: 'select', panel: 'symbols', fit: get().fit + 1 });
+  set({ project: p, folio, sel: [], past: [], future: [], sim: false, inspector: false, rename: null, dialog: null, tool: 'select', panel: 'symbols', fit: get().fit + 1, toast: null });
   void db.setKv('last', p.id);
 }
 export function createProject(p: Project, folio = 0) { openProject(p, folio); scheduleSave(p); }
 export async function closeProject() {
   await flush();
-  set({ project: null, sim: false, sel: [], dialog: null });
+  set({ project: null, sim: false, sel: [], dialog: null, toast: null });
   void db.setKv('last', '');
 }
 export async function removeProject(id: string) {
@@ -172,6 +174,17 @@ function freeTerms(p: Project, f: Folio, s: SymInst, dir: 'N' | 'S'): TermPos[] 
 
 export function placeSymbol(def: SymbolDef, at: Pt | null) {
   const st = get(), { sheet, p0 } = { sheet: sheetOf(st.project!.format), p0: st.project! };
+  if (def.sim?.lock) {
+    const k = lockSpot(p0, st.folio, at), f = p0.folios[st.folio];
+    if (k) {
+      const s: SymInst = { id: uid(), def: k.def.id, ...k.at, rot: 0, tag: '' };
+      // Le repère du contacteur de droite laisse passer le trait mécanique.
+      commitFolio({ ...f, syms: [...f.syms.map((x) => (x.id === k.right ? { ...x, ly: x.ly ?? -30 } : x)), s] }, [s.id]);
+      set({ tool: 'select', rename: null });
+      return;
+    }
+    toast('Alignez deux contacteurs côte à côte : le verrouillage se pose entre les deux.');
+  }
   const p: Project = def.custom ? { ...p0, custom: { ...p0.custom, [def.id]: def } } : p0;
   const f = p.folios[st.folio];
   const base = { rot: 0 as Rot };
@@ -245,6 +258,20 @@ export function removeSel() {
   toast(ids.size > 1 ? `${ids.size} éléments supprimés` : 'Élément supprimé', true);
 }
 
+/** Pose un bloc complet : au plus près de `at`, sinon à la première place libre. */
+export function placeBlock(id: string, at?: Pt) {
+  const st = get(), b = blockOf(id)!, other = partnerOf(b), r = planBlock(st.project!, id, st.folio, at, selSyms(curFolio())[0]?.grp);
+  commit(r.p, r.ids);
+  set({ tool: 'select', rename: null, inspector: false });
+  if (!at || r.folio !== st.folio) focusOn(r.folio, r.ids, r.supply?.folio === r.folio ? r.supply.ids : []);
+  const cmd = b.cat === 'bcmd';
+  toast([
+    r.folio === st.folio ? '' : `Posé sur le folio ${r.folio + 1}, faute de place ici.`,
+    r.linked.length ? `${cmd ? 'Commande' : 'Puissance'} reliée à ${r.linked.join(', ')}.` : !other ? `${b.name} ajoutée.` : cmd ? `Pour la puissance, ajoutez l'ensemble « ${other.name} ».` : 'Sa commande est dans « Blocs commande ».',
+    r.supply ? `Alimentation 24 V~ ajoutée${r.supply.folio === r.folio ? '' : ` sur le folio ${r.supply.folio + 1}`}.` : '',
+  ].filter(Boolean).join(' '), true);
+}
+
 interface Clip { syms: SymInst[]; wires: Wire[]; texts: TextItem[]; frames: Frame[]; custom: Record<string, SymbolDef> }
 let clip: Clip | null = null;
 export const hasClip = () => !!clip;
@@ -259,24 +286,29 @@ export function copySel(): Clip | null {
   clip = { syms, wires, texts: f.texts.filter((x) => ids.has(x.id)), frames: f.frames.filter((x) => ids.has(x.id)), custom };
   return clip;
 }
-export function paste(c: Clip | null = clip, d = 40) {
+/** Colle à la place libre la plus proche, alignée si possible : posée sur l'original, la copie s'y raccorderait. */
+export function paste(c: Clip | null = clip) {
   const s = get();
   if (!c || !s.project) return;
-  let p: Project = { ...s.project, custom: { ...s.project.custom, ...c.custom } };
-  const f = p.folios[s.folio], tags = new Map<string, string>(), ids: string[] = [];
+  const p0: Project = { ...s.project, custom: { ...s.project.custom, ...c.custom } }, near = { x: 40, y: 0 };
+  const box = unionBox([...contentBoxes(p0, { ...emptyFolio(''), ...c }, crossRefs(p0)), ...c.texts.map(textBox), ...c.frames]);
+  const role = c.syms.find((x) => x.role)?.role, block = c.syms.every((x) => x.grp === c.syms[0].grp) ? blockOf(role?.split(':')[0] ?? '') : undefined;
+  const { p, folio, at } = land(p0, box, spare(p0, s.folio), block ? blockTitle(block) : `Folio ${p0.folios.length + 1}`, near, [40, 10], true) ?? { p: p0, folio: s.folio, at: near };
+  const f = p.folios[folio], tags = new Map<string, string>(), ids: string[] = [], grps = new Map<string, string>();
   const nid = () => { const i = uid(); ids.push(i); return i; };
-  for (const x of c.syms) {
-    const def = getDef(p, x.def);
-    if (x.tag && isMaster(def) && !tags.has(normTag(x.tag))) {
-      const exists = allSyms(p).some((q) => normTag(q.s.tag) === normTag(x.tag));
-      tags.set(normTag(x.tag), exists ? nextTag(p, normTag(x.tag).replace(/\d+$/, '') || def.prefix, [...tags.values()]) : x.tag);
-    }
+  const grp = (g?: string) => { if (g && !grps.has(g)) grps.set(g, uid()); return g && grps.get(g); };
+  // Les pôles d'un contacteur changent aussi de repère : il n'en existe qu'un jeu par appareil.
+  for (const own of [isMaster, isPoles]) for (const x of c.syms) {
+    const def = getDef(p, x.def), k = normTag(x.tag);
+    if (!k || !own(def) || tags.has(k)) continue;
+    const exists = allSyms(p).some((q) => normTag(q.s.tag) === k && (own === isMaster || isPoles(q.def)));
+    tags.set(k, exists ? nextTag(p, k.replace(/\d+$/, '') || def.prefix, [...tags.values()]) : x.tag);
   }
-  const syms = c.syms.map((x) => ({ ...x, id: nid(), x: x.x + d, y: x.y + d, tag: tags.get(normTag(x.tag)) ?? x.tag }));
-  const wires = c.wires.map((w) => ({ ...w, id: nid(), pts: w.pts.map((q) => ({ x: q.x + d, y: q.y + d })) }));
-  const mv = <T extends { x: number; y: number }>(o: T) => ({ ...o, id: nid(), x: o.x + d, y: o.y + d });
-  p = withFolio(p, s.folio, { ...f, syms: [...f.syms, ...syms], wires: [...f.wires, ...wires], texts: [...f.texts, ...c.texts.map(mv)], frames: [...f.frames, ...c.frames.map(mv)] });
-  commit(p, ids);
+  const mv = <T extends { x: number; y: number }>(o: T) => ({ ...o, id: nid(), x: o.x + at.x, y: o.y + at.y });
+  const syms = c.syms.map((x) => ({ ...mv(x), tag: tags.get(normTag(x.tag)) ?? x.tag, grp: grp(x.grp) }));
+  const wires = c.wires.map((w) => ({ ...w, id: nid(), grp: grp(w.grp), pts: w.pts.map((q) => ({ x: q.x + at.x, y: q.y + at.y })) }));
+  commit(withFolio(p, folio, { ...f, syms: [...f.syms, ...syms], wires: [...f.wires, ...wires], texts: [...f.texts, ...c.texts.map(mv)], frames: [...f.frames, ...c.frames.map(mv)] }), ids);
+  if (folio !== s.folio) { focusOn(folio, ids); toast(`Copie posée sur le folio ${folio + 1}, faute de place ici.`, true); }
 }
 export function duplicateSel() { const keep = clip, c = copySel(); clip = keep; if (c) paste(c); }
 
@@ -353,7 +385,7 @@ export function moveFolio(i: number, d: -1 | 1) {
 }
 export function duplicateFolio(i: number) {
   const p = get().project!, c: Folio = structuredClone(p.folios[i]);
-  const re = <T extends { id: string }>(x: T) => ({ ...x, id: uid() });
+  const g = uid(), re = <T extends { id: string; grp?: string }>(x: T) => ({ ...x, id: uid(), ...(x.grp ? { grp: x.grp + g } : {}) });
   const n: Folio = { ...c, id: uid(), title: `${c.title} (copie)`, syms: c.syms.map(re), wires: c.wires.map(re), texts: c.texts.map(re), frames: c.frames.map(re) };
   commit({ ...p, folios: [...p.folios.slice(0, i + 1), n, ...p.folios.slice(i + 1)] });
   setFolio(i + 1);
@@ -368,8 +400,8 @@ export function removeFolio(i: number) {
 export const patchProject = (patch: Partial<Project>) => commit({ ...get().project!, ...patch });
 
 /** Va au bon folio et centre la vue sur des éléments. */
-export function focusOn(folio: number, ids: string[]) {
-  set((s) => ({ folio, sel: ids, dialog: null, rename: null, focus: { ids, n: (s.focus?.n ?? 0) + 1 } }));
+export function focusOn(folio: number, ids: string[], around: string[] = []) {
+  set((s) => ({ folio, sel: ids, dialog: null, rename: null, focus: { ids: [...ids, ...around], n: (s.focus?.n ?? 0) + 1 } }));
 }
 export function idsBox(p: Project, f: Folio, ids: string[]): Box | null {
   const k = new Set(ids), pts: Pt[] = [];
@@ -380,7 +412,6 @@ export function idsBox(p: Project, f: Folio, ids: string[]): Box | null {
   for (const r of f.frames) if (k.has(r.id)) add(r);
   return pts.length ? boxOf(pts) : null;
 }
-export const textBox = (t: TextItem): Box => ({ x: t.x, y: t.y - t.size * 0.8, w: Math.max(10, t.s.length * t.size * 0.48), h: t.size });
 
 /* ── Symboles personnalisés ── */
 export async function saveCustom(d: SymbolDef) {

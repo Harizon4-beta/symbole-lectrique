@@ -1,4 +1,4 @@
-import type { Dir, Prim, Pt, Rot, SymbolDef, SymInst } from './types';
+import type { Dir, Prim, Pt, Rot, SymbolDef, SymInst, TextItem } from './types';
 import { STEP } from './types';
 
 export const snap = (v: number, s = STEP) => Math.round(v / s) * s;
@@ -89,6 +89,8 @@ export function pathPoints(d: string): Pt[] {
 }
 
 export const textWidth = (s: string, size: number) => s.length * size * 0.5;
+
+export const textBox = (t: TextItem): Box => ({ x: t.x, y: t.y - t.size * 0.8, w: Math.max(10, t.s.length * t.size * 0.48), h: t.size });
 
 export function primPoints(p: Prim): Pt[] {
   switch (p.k) {

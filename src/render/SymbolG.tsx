@@ -1,7 +1,8 @@
 import { memo, type ReactElement } from 'react';
 import type { LampColor, Prim, Rot, SymbolDef, SymInst } from '../model/types';
 import { LAMP_COLORS } from '../model/colors';
-import { symBox, termPositions, tf, tfAttr, type Placed } from '../model/geom';
+import { symBox, termPositions, tf, tfAttr, unionBox, type Box, type Placed } from '../model/geom';
+import { valueOf } from '../model/devices';
 
 export const INK = '#15171c';
 export const FONT = "'Roboto Condensed Draw', 'Roboto Condensed', 'Arial Narrow', sans-serif";
@@ -16,7 +17,7 @@ export function visible(p: Prim, def: SymbolDef, on: number): boolean {
 }
 
 function shape(p: Prim, i: number, ink: string, lamp: string): ReactElement | null {
-  const fill = p.fill === 'ink' ? ink : p.fill === 'paper' ? '#ffffff' : p.fill === 'lamp' ? lamp : 'none';
+  const fill = p.fill === 'ink' ? ink : p.fill === 'paper' ? (ink === INK ? '#ffffff' : 'var(--sym-paper, #ffffff)') : p.fill === 'lamp' ? lamp : 'none';
   const a = { stroke: ink, strokeWidth: p.w ?? BODY_W, strokeDasharray: p.dash ? '4 3' : undefined, fill, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   switch (p.k) {
     case 'p': return <path key={i} d={p.d} transform={p.x || p.y ? `translate(${p.x ?? 0} ${p.y ?? 0})` : undefined} {...a} />;
@@ -57,7 +58,8 @@ export function labelOf(def: SymbolDef, s: SymInst, ref?: string, more: string[]
   const lines: LabelLine[] = [];
   if (s.tag) lines.push({ s: s.tag, size: 13, bold: true });
   if (s.label) lines.push({ s: s.label, size: 10 });
-  if (s.value) lines.push({ s: s.value, size: 10 });
+  const v = valueOf(def, s);
+  if (v) lines.push({ s: v, size: 10 });
   for (const r of ref ? [ref, ...more] : more) lines.push({ s: r, size: 8.5, color: '#5b6472' });
   const b = symBox(def, s);
   const h = lines.reduce((n, l) => n + l.size, 0);
@@ -69,6 +71,18 @@ export function labelOf(def: SymbolDef, s: SymInst, ref?: string, more: string[]
   else if (side === 'right') { x = b.x + b.w + 5; y = b.y + b.h / 2 - h / 2; anchor = 'start'; }
   else { x = b.x - 5; y = b.y + b.h / 2 - h / 2; anchor = 'end'; }
   return { x: x + (s.lx ?? 0), y: y + (s.ly ?? 0), anchor, lines };
+}
+
+export function labelBox(l: LabelPos): Box {
+  const w = Math.max(...l.lines.map((n) => n.s.length * n.size * 0.52), 0), h = l.lines.reduce((n, x) => n + x.size, 0);
+  return { x: l.anchor === 'end' ? l.x - w : l.anchor === 'middle' ? l.x - w / 2 : l.x, y: l.y, w, h };
+}
+
+/** Encombrement complet d'un symbole : dessin, étiquette et renvois. */
+export function fullBox(def: SymbolDef, s: SymInst, refs?: string[], coilRef?: string): Box {
+  const b = symBox(def, s), side = refs?.length && def.sim?.coil, l = labelOf(def, s, coilRef, side ? undefined : refs);
+  const more: Box[] = side ? [{ x: b.x, y: b.y + b.h / 2 - refs.length * 4.5, w: b.w + 6 + Math.max(...refs.map((r) => r.length)) * 4.5, h: refs.length * 9 }] : [];
+  return unionBox([b, ...(l.lines.length ? [labelBox(l)] : []), ...more]);
 }
 
 export function Label({ l }: { l: LabelPos }) {

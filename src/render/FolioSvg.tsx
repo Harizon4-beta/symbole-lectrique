@@ -2,8 +2,10 @@ import { Fragment, memo } from 'react';
 import type { Folio, Project, Pt, Wire } from '../model/types';
 import { wireColor } from '../model/colors';
 import { rowName, sheetOf } from '../model/sheet';
-import { FONT, INK, SymbolView } from './SymbolG';
+import { FONT, INK, SymbolShape, SymbolView } from './SymbolG';
 import type { Refs } from '../model/devices';
+import { folioDots } from '../model/netlist';
+import { drawn } from '../symbols/blocks';
 import { getDef } from '../symbols/registry';
 
 export const pathOf = (pts: Pt[]) => pts.map((p, i) => `${i ? 'L' : 'M'}${p.x} ${p.y}`).join('');
@@ -58,11 +60,12 @@ const fit = (s: string, w: number, size: number) => {
   return s.length > max ? `${s.slice(0, Math.max(1, max - 1))}…` : s;
 };
 
-export const WireView = memo(function WireView({ w, dim }: { w: Wire; dim?: boolean }) {
+/** `ink` : encre du dessin, quand il ne repose pas sur le blanc du folio. */
+export const WireView = memo(function WireView({ w, dim, ink }: { w: Wire; dim?: boolean; ink?: string }) {
   const c = wireColor(w.color), d = pathOf(w.pts);
   return (
     <g opacity={dim ? 0.35 : undefined}>
-      <path d={d} fill="none" stroke={c.hex} strokeWidth={c.stripe ? 3 : 2.2} strokeLinejoin="round" strokeLinecap="round" />
+      <path d={d} fill="none" stroke={ink && w.color === 'noir' ? ink : c.hex} strokeWidth={c.stripe ? 3 : 2.2} strokeLinejoin="round" strokeLinecap="round" />
       {c.stripe && <path d={d} fill="none" stroke={c.stripe} strokeWidth={3} strokeDasharray="7 7" strokeLinejoin="round" />}
     </g>
   );
@@ -86,8 +89,8 @@ export const WireNumber = memo(function WireNumber({ w, n }: { w: Wire; n: strin
     : <text x={s.x} y={s.y - 4} {...txt} fontSize={9.5} textAnchor="middle" fill={wireColor(w.color).hex}>{n}</text>;
 });
 
-export const Dots = memo(function Dots({ dots }: { dots: Pt[] }) {
-  return <>{dots.map((d) => <circle key={`${d.x},${d.y}`} cx={d.x} cy={d.y} r={3.4} fill={INK} />)}</>;
+export const Dots = memo(function Dots({ dots, ink = INK }: { dots: Pt[]; ink?: string }) {
+  return <>{dots.map((d) => <circle key={`${d.x},${d.y}`} cx={d.x} cy={d.y} r={3.4} fill={ink} />)}</>;
 });
 
 /** Contenu complet d'un folio, pour l'export et les vignettes. */
@@ -108,3 +111,19 @@ export const FolioContent = memo(function FolioContent({ p, f, dots, refs, numbe
     </>
   );
 });
+
+/** Tracé d'un bloc de la bibliothèque, sans repères : ils ne sont attribués qu'à la pose. */
+export const BlockShape = memo(function BlockShape({ id, ink }: { id: string; ink?: string }) {
+  const { p, f } = drawn(id), def = (d: string) => getDef(p, d);
+  return (
+    <>
+      {f.wires.map((w) => <WireView key={w.id} w={w} ink={ink} />)}
+      <Dots dots={folioDots(def, f)} ink={ink} />
+      {f.syms.map((s) => <SymbolShape key={s.id} def={def(s.def)} at={s} lamp={s.params?.lamp} ink={ink} />)}
+    </>
+  );
+});
+export function BlockThumb({ id, w, h = w }: { id: string; w: number | string; h?: number | string }) {
+  const b = drawn(id).view, m = 6;
+  return <svg className="thumb blk" width={w} height={h} viewBox={`${b.x - m} ${b.y - m} ${b.w + 2 * m} ${b.h + 2 * m}`} aria-hidden="true"><BlockShape id={id} ink="var(--sym-ink, #15171c)" /></svg>;
+}

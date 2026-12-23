@@ -1,5 +1,5 @@
 import type { Project, SymbolDef, SymInst } from './types';
-import { symBox, termPositions } from './geom';
+import { inBox, symBox, termPositions, tf } from './geom';
 import { buildNetlist, normTag, type Netlist } from './netlist';
 import { location } from './sheet';
 import { getDef } from '../symbols/registry';
@@ -12,6 +12,19 @@ export const locate = (p: Project, d: Placed) => location(p, d.folio, center(d))
 
 /** Un symbole « maître » porte l'organe de commande (bobine, relais thermique, disjoncteur…). */
 export const isMaster = (d: SymbolDef) => d.family === 'main' || (d.family === 'slave' && !!d.sim?.coil);
+/** Pôles de puissance : un contacteur n'en a qu'un jeu. */
+export const isPoles = (d: SymbolDef) => /^km-(\dp|full)$/.test(d.id);
+/** Contacteurs dessinés aux deux bouts d'un verrouillage mécanique. */
+export const lockEnds = <T extends Placed>(all: T[], x: Placed): (T | undefined)[] => x.def.sim!.lock!.map((q) => {
+  const p = tf(x.s, q);
+  return all.find((d) => d.folio === x.folio && isPoles(d.def) && inBox(p, symBox(d.def, d.s), 14));
+});
+
+/** Calibre ou valeur affiché : à défaut de saisie, la temporisation réglée. */
+export function valueOf(d: SymbolDef, s: SymInst): string | undefined {
+  if (s.value || !d.params?.includes('delay')) return s.value;
+  return `${d.sim?.drive ? 'Rampe ' : ''}${String(s.params?.delay ?? d.defaults?.delay ?? 5).replace('.', ',')} s`;
+}
 
 const prefixOf = (tag: string) => normTag(tag).replace(/\d.*$/, '');
 
@@ -44,7 +57,7 @@ export function tagFor(p: Project, def: SymbolDef, prefer?: string): string {
     if (prefer && t.some((x) => normTag(x) === normTag(prefer))) return prefer;
     if (def.id.startsWith('km-') && t.length) {
       // Pôles de puissance : on prend d'abord un contacteur qui n'a pas encore ses pôles.
-      const has = new Set(allSyms(p).filter((d) => d.def.id.startsWith('km-') && d.def.id !== 'km-coil').map((d) => normTag(d.s.tag)));
+      const has = new Set(allSyms(p).filter((d) => isPoles(d.def)).map((d) => normTag(d.s.tag)));
       return t.find((x) => !has.has(normTag(x))) ?? nextTag(p, def.prefix);
     }
     if (def.id.startsWith('km-')) return nextTag(p, def.prefix);
@@ -89,7 +102,7 @@ export interface Refs { coil: Map<string, string>; contacts: Map<string, string[
 export function crossRefs(p: Project): Refs {
   const coil = new Map<string, string>(), contacts = new Map<string, string[]>();
   const by = new Map<string, Placed[]>();
-  for (const d of allSyms(p)) if (d.s.tag && (d.def.family === 'slave' || d.def.sim?.coil || d.def.sim?.by === 'thermal' || d.def.sim?.by === 'breaker')) {
+  for (const d of allSyms(p)) if (d.s.tag && (d.def.family === 'slave' || d.def.sim?.coil || ['thermal', 'breaker', 'drive'].includes(d.def.sim?.by ?? ''))) {
     const k = normTag(d.s.tag);
     by.set(k, [...(by.get(k) ?? []), d]);
   }
@@ -121,7 +134,7 @@ export function bom(p: Project): BomLine[] {
   for (const g of dev.values()) {
     const m = g.find((d) => isMaster(d.def)) ?? g[0];
     const name = m.def.id === 'km-coil' ? 'Contacteur' : m.def.id === 'ka-coil' ? 'Relais auxiliaire' : m.def.name;
-    const value = pick(g, 'value'), ref = pick(g, 'ref'), label = pick(g, 'label');
+    const value = pick(g, 'value') || (valueOf(m.def, m.s) ?? ''), ref = pick(g, 'ref'), label = pick(g, 'label');
     const key = [m.def.id, value, ref].join('|');
     const l = lines.get(key) ?? { key, tags: [], name, value, ref, label: '', qty: 0, ids: [] };
     l.tags.push(m.s.tag || '—'); l.qty++; l.ids.push(m.s.id);
@@ -151,13 +164,15 @@ export function check(p: Project, net: Netlist = buildNetlist(p)): Issue[] {
     if (d.def.family === 'main' && !d.s.tag && d.def.cat !== 'plan') out.push({ level: 'warn', msg: `${d.def.name} sans repère.`, folio: d.folio, ids: [d.s.id] });
     if (d.def.family === 'slave' && !d.def.sim?.coil && !masters.has(normTag(d.s.tag))) out.push({ level: 'error', msg: `${d.def.name} ${d.s.tag} : aucun appareil ${d.s.tag || 'maître'} dans le projet.`, folio: d.folio, ids: [d.s.id] });
   }
-  for (const { s, def, folio, terms } of net.syms) {
+  for (const x of net.syms) {
+    const { s, def, folio, terms } = x;
+    if (def.sim?.lock && lockEnds(net.syms, x).some((d) => !d)) out.push({ level: 'warn', msg: 'Verrouillage mécanique : à placer entre deux contacteurs.', folio, ids: [s.id] });
     if (!terms.length || def.family === 'potential' || def.family === 'none') {
       if (def.family === 'potential' && !net.links.get(`${s.id}:0`)) out.push({ level: 'warn', msg: `Potentiel ${s.tag} non raccordé.`, folio, ids: [s.id] });
       continue;
     }
-    const free = terms.filter((t) => !net.links.get(`${s.id}:${t.i}`));
-    if (free.length === terms.length) out.push({ level: 'error', msg: `${s.tag || def.name} n'est relié à rien.`, folio, ids: [s.id] });
+    const bare = terms.filter((t) => !net.links.get(`${s.id}:${t.i}`)), free = bare.filter((t) => !def.terms[t.i].opt);
+    if (bare.length === terms.length) out.push({ level: 'error', msg: `${s.tag || def.name} n'est relié à rien.`, folio, ids: [s.id] });
     else if (free.length) {
       const many = def.sim?.by === 'multi' || def.id === 'a-in' || def.id === 'bp-2' || def.id === 'sa-3';
       if (!many) out.push({ level: 'warn', msg: `${s.tag || def.name} : borne${free.length > 1 ? 's' : ''} ${free.map((t) => t.n || '?').join(', ')} non raccordée${free.length > 1 ? 's' : ''}.`, folio, ids: [s.id] });

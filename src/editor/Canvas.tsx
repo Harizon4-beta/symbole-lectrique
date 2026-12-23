@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPE } from 'react';
-import type { Folio, Project, Pt, Wire } from '../model/types';
-import { distToSeg, hitBoxes, inBox, snap, symBox, termPositions, tf, uid, type Box } from '../model/geom';
+import type { Folio, Pt, Wire } from '../model/types';
+import { distToSeg, hitBoxes, inBox, snap, symBox, termPositions, textBox, tf, unionBox, type Box } from '../model/geom';
 import { crossRefs } from '../model/devices';
+import { wholeBlock } from '../model/insert';
 import { folioDots } from '../model/netlist';
 import { wireNumbers } from '../model/numbers';
 import { dragSegment, moveSelection } from '../model/routing';
@@ -9,9 +10,10 @@ import { settle } from '../model/autoroute';
 import { sheetOf } from '../model/sheet';
 import { WIRE_COLORS, wireColor } from '../model/colors';
 import { getDef } from '../symbols/registry';
-import { labelOf, SymbolShape, SymbolView, FONT, INK } from '../render/SymbolG';
-import { Dots, pathOf, SheetFrame, WireNumber, WireView } from '../render/FolioSvg';
-import { addFrame, addText, addWires, commitFolio, idsBox, insertAfterMove, patchSyms, placeSymbol, select, textBox, useApp } from '../store/app';
+import { labelBox, labelOf, SymbolShape, SymbolView, FONT, INK } from '../render/SymbolG';
+import { BlockShape, Dots, pathOf, SheetFrame, WireNumber, WireView } from '../render/FolioSvg';
+import { contentBoxes, drawn } from '../symbols/blocks';
+import { addFrame, addText, addWires, commitFolio, idsBox, insertAfterMove, patchSyms, placeBlock, placeSymbol, select, useApp } from '../store/app';
 import { buildWires, findAnchor, type Anchor } from './anchors';
 import type { Sim } from './useSim';
 import { SelectionBar } from './SelectionBar';
@@ -134,6 +136,8 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
     const b = added && idsBox(project, base, sel), el = host.current!;
     if (!b) return;
     const v = viewRef.current, x = v.x + b.x * v.k, y = v.y + b.y * v.k, r = x + b.w * v.k, d = y + b.h * v.k, w = el.clientWidth, h = el.clientHeight;
+    // Un bloc plus grand que l'écran reste là où il a été lâché.
+    if (r - x > w - 80 || d - y > h - 170) return;
     const dx = x < 40 ? 40 - x : r > w - 40 ? w - 40 - r : 0, dy = d > h - 90 ? h - 90 - d - Math.min(120, h * 0.2) : y < 80 ? 80 - y : 0;
     if (dx || dy) setView({ ...v, x: v.x + dx, y: v.y + dy });
   }, [count, base.id]); // eslint-disable-line
@@ -474,11 +478,17 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
   const dots = useMemo(() => folioDots(def, folio), [def, folio]);
   const refs = useMemo(() => (project.opts.refs ? crossRefs(project) : null), [project]);
   const numbers = useMemo(() => (project.opts.nums ? wireNumbers(project) : null), [project]);
-  const selSet = useMemo(() => new Set(sel), [sel]);
+  // Un bloc entier s'entoure d'un seul cadre, comme un groupe.
+  const whole = useMemo(() => {
+    if (!wholeBlock(folio, sel)) return null;
+    const k = new Set(sel);
+    return unionBox(contentBoxes(project, { ...folio, syms: folio.syms.filter((s) => k.has(s.id)), wires: folio.wires.filter((w) => k.has(w.id)) }, refs ?? { coil: new Map(), contacts: new Map() }));
+  }, [project, folio, sel, refs]);
+  const selSet = useMemo(() => new Set(whole ? [] : sel), [sel, whole]);
   const f = sim.frame;
   const k = view.k;
   const single = sel.length === 1 ? folio.syms.find((s) => s.id === sel[0]) : undefined;
-  const ghostSym = ghost && { id: 'ghost', def: ghost.def.id, x: ghost.x, y: ghost.y, rot: 0 as const, tag: '' };
+  const ghostSym = ghost?.def && { id: 'ghost', def: ghost.def.id, x: ghost.x, y: ghost.y, rot: 0 as const, tag: '' };
 
   return (
     <div
@@ -519,6 +529,7 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
           {simOn && <SimOverlay folio={folio} def={def} frame={f} usable={sim.usable} />}
 
           {/* Sélection */}
+          {!simOn && whole && <SelRect b={whole} k={k} pad={10} />}
           {!simOn && folio.wires.filter((w) => selSet.has(w.id)).map((w) => <path key={w.id} d={pathOf(w.pts)} fill="none" stroke="var(--accent)" strokeOpacity={0.35} strokeWidth={9 / Math.min(1, k)} strokeLinejoin="round" strokeLinecap="round" />)}
           {!simOn && folio.syms.filter((s) => selSet.has(s.id)).map((s) => <SelRect key={s.id} b={symBox(def(s.def), s)} k={k} />)}
           {!simOn && folio.texts.filter((s) => selSet.has(s.id)).map((s) => <SelRect key={s.id} b={textBox(s)} k={k} />)}
@@ -538,11 +549,12 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
           )}
           {ghostSym && (
             <g opacity={0.85}>
-              <SelRect b={symBox(ghost!.def, ghostSym)} k={k} />
-              <SymbolShape def={ghost!.def} at={ghostSym} />
-              {termPositions(ghost!.def, ghostSym).map((t) => <circle key={t.i} cx={t.x} cy={t.y} r={4 / k} fill="var(--accent)" />)}
+              <SelRect b={symBox(ghost!.def!, ghostSym)} k={k} />
+              <SymbolShape def={ghost!.def!} at={ghostSym} />
+              {termPositions(ghost!.def!, ghostSym).map((t) => <circle key={t.i} cx={t.x} cy={t.y} r={4 / k} fill="var(--accent)" />)}
             </g>
           )}
+          {ghost?.block && <g opacity={0.85} transform={`translate(${ghost.x} ${ghost.y})`}><SelRect b={drawn(ghost.block).view} k={k} pad={8} /><BlockShape id={ghost.block} /></g>}
           {box && <rect x={box.x} y={box.y} width={box.w} height={box.h} fill="var(--accent)" fillOpacity={0.08} stroke="var(--accent)" strokeWidth={1.5 / k} strokeDasharray={tool === 'frame' ? `${8 / k} ${5 / k}` : undefined} />}
         </g>
       </svg>
@@ -575,17 +587,13 @@ export { WIRE_COLORS };
 function SelRect({ b, k, pad = 3 }: { b: Box; k: number; pad?: number }) {
   return <rect x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} rx={3 / k} fill="none" stroke="var(--accent)" strokeWidth={1.8 / k} />;
 }
-function labelBox(l: ReturnType<typeof labelOf>): Box {
-  const w = Math.max(...l.lines.map((n) => n.s.length * n.size * 0.52), 0), h = l.lines.reduce((n, x) => n + x.size, 0);
-  return { x: l.anchor === 'end' ? l.x - w : l.anchor === 'middle' ? l.x - w / 2 : l.x, y: l.y, w, h };
-}
 
-/** Dépose un symbole depuis la bibliothèque (appelé par le glisser-déposer). */
-export function dropGhost(p: Project) {
+/** Dépose le symbole ou le bloc tiré depuis la bibliothèque. */
+export function dropGhost() {
   const gh = useApp.getState().ghost;
   useApp.setState({ ghost: null });
-  if (!gh || !p) return;
+  if (gh?.block) placeBlock(gh.block, { x: gh.x, y: gh.y });
+  if (!gh?.def) return;
   const b = symBox(gh.def, { x: gh.x, y: gh.y, rot: 0 });
   placeSymbol(gh.def, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
 }
-export const newId = uid;

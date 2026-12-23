@@ -60,6 +60,8 @@ export function CheckDialog({ p, onClose }: { p: Project; onClose: () => void })
 export function HelpDialog({ onClose }: { onClose: () => void }) {
   const rows: [string, string][] = [
     ['Ajouter un symbole', 'Touchez-le dans la bibliothèque, ou glissez-le vers le folio. Lâché sur un fil, il s’y insère.'],
+    ['Poser un départ moteur complet', 'Dans Symboles, ouvrez « Ensembles » pour la puissance, puis « Blocs commande » pour son circuit de commande : les repères suivent.'],
+    ['Déplacer ou copier un bloc', 'Touchez un de ses éléments, puis « Bloc ».'],
     ['Renommer', 'Touchez deux fois le symbole. Renommer une bobine renomme aussi ses contacts.'],
     ['Relier', 'Touchez un symbole puis tirez depuis l’un de ses points violets, ou utilisez l’outil Fil.'],
     ['Changer la couleur d’un fil', 'Touchez le fil, puis une pastille de couleur.'],
@@ -131,7 +133,7 @@ export function Inspector() {
             <Field id="i-label" label="Désignation" value={s.label ?? ''} placeholder="Ex. Marche convoyeur" onSave={(v) => patchSyms([s.id], { label: v.trim() || undefined })} />
             <Field id="i-value" label="Calibre ou valeur" value={s.value ?? ''} placeholder="Ex. 10 A courbe C" onSave={(v) => patchSyms([s.id], { value: v.trim() || undefined })} />
             <Field id="i-ref" label="Référence fabricant" value={s.ref ?? ''} placeholder="Ex. LC1D09B7" onSave={(v) => patchSyms([s.id], { ref: v.trim() || undefined })} />
-            {par.includes('delay') && <Field id="i-delay" type="number" suffix="s" label="Temporisation" value={String(s.params?.delay ?? def.defaults?.delay ?? 5)} onSave={(v) => patchParams(s.id, { delay: num(v) })} />}
+            {par.includes('delay') && <Field id="i-delay" type="number" suffix="s" label={def.sim?.drive ? 'Durée de la rampe' : 'Temporisation'} value={String(s.params?.delay ?? def.defaults?.delay ?? 5)} onSave={(v) => patchParams(s.id, { delay: num(v) })} />}
             {par.includes('usec') && <Field id="i-usec" type="number" suffix="V" label="Tension de sortie" value={String(s.params?.usec ?? def.defaults?.usec ?? 24)} onSave={(v) => patchParams(s.id, { usec: num(v) })} />}
             {par.includes('un') && (
               <label className="field"><span>Tension de bobine (simulation)</span>

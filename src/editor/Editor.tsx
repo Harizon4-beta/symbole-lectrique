@@ -23,7 +23,7 @@ const TOOLS: { id: Tool; name: string; icon: typeof Shapes }[] = [
   { id: 'select', name: 'Sélection', icon: MousePointer2 }, { id: 'hand', name: 'Déplacer la vue', icon: Hand }, { id: 'zone', name: 'Sélection par zone', icon: SquareDashedMousePointer },
   { id: 'wire', name: 'Tracer un fil', icon: Cable }, { id: 'text', name: 'Ajouter un texte', icon: Type }, { id: 'frame', name: 'Tracer un cadre', icon: Frame },
 ];
-const toggleSim = () => useApp.setState((s) => ({ sim: !s.sim, sel: [], rename: null, inspector: false, tool: 'select', fit: s.fit + 1 }));
+const toggleSim = () => useApp.setState((s) => ({ sim: !s.sim, sel: [], rename: null, inspector: false, tool: 'select', fit: s.fit + 1, toast: null }));
 
 function TopBar({ name }: { name: string }) {
   const past = useApp((s) => s.past.length), future = useApp((s) => s.future.length), saved = useApp((s) => s.saved), sim = useApp((s) => s.sim);
@@ -123,7 +123,7 @@ function useShortcuts() {
 
 export function Editor() {
   const p = useApp((s) => s.project)!, panel = useApp((s) => s.panel), tool = useApp((s) => s.tool), simOn = useApp((s) => s.sim), dialog = useApp((s) => s.dialog), folio = useApp((s) => s.folio);
-  const inspector = useApp((s) => s.inspector), rename = useApp((s) => s.rename), color = useApp((s) => s.wireColor);
+  const inspector = useApp((s) => s.inspector), rename = useApp((s) => s.rename), color = useApp((s) => s.wireColor), ghost = useApp((s) => !!s.ghost);
   const sim = useSim(p, simOn), api = useRef<CanvasApi | null>(null);
   useShortcuts();
   const close = useMemo(() => () => useApp.setState({ dialog: null }), []);
@@ -150,7 +150,7 @@ export function Editor() {
         )}
         {rename && !simOn && <RenameCard />}
         {inspector && !simOn && <Inspector />}
-        {!simOn && !p.folios[folio].syms.length && !p.folios[folio].wires.length && tool === 'select' && <p className="start-hint">Choisissez un symbole dans la bibliothèque pour commencer</p>}
+        {!simOn && !ghost && !p.folios[folio].syms.length && !p.folios[folio].wires.length && tool === 'select' && <p className="start-hint">Choisissez un symbole ou un ensemble dans la bibliothèque pour commencer</p>}
         <Toast />
       </main>
       <BottomBar p={p} api={api} />

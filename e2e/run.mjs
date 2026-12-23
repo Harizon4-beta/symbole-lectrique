@@ -1,6 +1,6 @@
 /**
  * Parcours complets dans un vrai navigateur, au doigt, sur un écran de tablette.
- *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,modeles,ecrans pour choisir)
+ *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,modeles,ecrans pour choisir)
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -341,6 +341,108 @@ await scenario(u, 'renommer, dupliquer et supprimer un projet', async () => {
 await u.ctx.close();
 }
 
+async function ensembles() {
+const u = await open(), { page } = u;
+const act = async () => (await page.$$eval('.act', (e) => e.map((x) => x.textContent))).sort();
+const poser = async (cat, id) => { await u.add(`blk:${id}`, cat); return page.textContent('.toast span'); };
+const vide = async () => { const r = await page.locator('.canvas').boundingBox(); await page.touchscreen.tap(r.x + r.width - 16, r.y + r.height / 2); };
+
+await scenario(u, 'poser un ensemble : sa commande reprend ses repères et le départ démarre', async () => {
+  await page.tap('[data-testid=new-project]'); await page.waitForSelector('.editor');
+  await page.tap('[data-cat=ens]'); await u.shot('50-ensembles'); await page.tap('.p-head [aria-label=Retour]');
+  assert.match(await poser('ens', 'p-reverse'), /Blocs commande/);
+  await u.shot('51-puissance');
+  assert.match(await poser('bcmd', 'c-reverse'), /folio 2.*reliée à Q1, KM1, KM2\..*24 V~/);
+  await u.shot('52-commande');
+  const p = await u.saved(), [a, f] = p.folios;
+  assert.equal(p.folios.length, 2);
+  assert.deepEqual([...new Set(a.syms.map((s) => s.tag).filter((t) => /^(Q|KM|M)\d/.test(t)))].sort(), ['KM1', 'KM2', 'M1', 'Q1']);
+  assert.ok(a.syms.some((s) => s.def.startsWith('km-vm')), 'verrouillage mécanique dessiné');
+  await page.tap('[data-testid=check]'); await page.waitForSelector('.ok-box'); await page.tap('.modal [aria-label=Fermer]');
+  const bp = (t) => f.syms.find((s) => s.tag === t && s.def.startsWith('bp-')), push = async (t) => { const s = bp(t); await u.press(s.x, s.y + 30); await u.release(); };
+  await page.tap('[data-testid=sim]'); await page.waitForTimeout(150);
+  await push('S2'); assert.deepEqual(await act(), ['H1', 'KM1', 'M1'], 'marche avant');
+  await push('S3'); assert.deepEqual(await act(), ['H1', 'KM1', 'M1'], 'verrouillage électrique');
+  await push('S1'); assert.deepEqual(await act(), []);
+  await push('S3'); assert.deepEqual(await act(), ['H2', 'KM2', 'M1'], 'marche arrière');
+  await page.tap('.tabs button:first-child'); await page.waitForTimeout(150);
+  await u.shot('53-sens-2');
+  await page.tap('[data-testid=sim]'); await page.tap('.home-b'); await page.waitForSelector('.home');
+});
+
+await scenario(u, 'glisser un ensemble, puis le déplacer et le dupliquer d’un bloc', async () => {
+  await page.tap('[data-testid=new-project]'); await page.waitForSelector('.editor');
+  await page.tap('[data-cat=ens]');
+  const t = await page.locator('[data-sym="blk:p-star"]').boundingBox(), c = await u.at(560, 420);
+  await u.swipe({ x: t.x + t.width / 2, y: t.y + 80 }, c, 14);
+  const f = (await u.saved()).folios[0], km = f.syms.find((s) => s.tag === 'KM2');
+  assert.equal(f.title, 'Puissance étoile-triangle');
+  await vide(); assert.equal(await page.$('.selbar'), null);
+  await u.tap(km.x + 40, km.y + 30);
+  assert.equal(await page.textContent('[data-testid=rename] b'), 'KM2');
+  await page.tap('[data-testid=whole]');
+  assert.equal(await page.textContent('.selbar .count'), 'Étoile-triangle');
+  await u.shot('54-bloc');
+  await u.drag(km.x + 40, km.y + 30, km.x + 100, km.y + 30);
+  const g = (await u.saved()).folios[0];
+  assert.deepEqual(g.syms.map((s) => [s.x, s.y]), f.syms.map((s) => [s.x + 60, s.y]), 'tout le bloc suit');
+  assert.deepEqual(g.wires.map((w) => w.pts), f.wires.map((w) => w.pts.map((q) => ({ x: q.x + 60, y: q.y }))), 'fils compris');
+  await page.tap('.selbar [title=Dupliquer]');
+  const h = (await u.saved()).folios, tags = (n) => [...new Set(h[n].syms.map((s) => s.tag).filter((x) => /^(Q|KM|M)\d/.test(x)))].sort();
+  assert.deepEqual(h.map((x) => x.title), ['Puissance étoile-triangle', 'Puissance étoile-triangle']);
+  assert.deepEqual([tags(0), tags(1)], [['KM1', 'KM2', 'KM3', 'M1', 'Q1'], ['KM4', 'KM5', 'KM6', 'M2', 'Q2']]);
+  await page.tap('.toast button');
+  assert.equal((await u.saved()).folios.length, 1);
+});
+
+await scenario(u, 'étoile-triangle : passage en triangle après 5 s', async () => {
+  assert.match(await poser('bcmd', 'c-star'), /reliée à Q1, KM1, KM2, KM3\./);
+  const p = await u.saved(), f = p.folios[1], s2 = f.syms.find((s) => s.tag === 'S2');
+  await page.tap('[data-testid=sim]'); await page.waitForTimeout(150);
+  await u.press(s2.x, s2.y + 30); await u.release();
+  assert.deepEqual(await act(), ['H1', 'KM1', 'KM2', 'KT1', 'M1'], 'étoile');
+  await page.waitForFunction(() => [...document.querySelectorAll('.act')].some((x) => x.textContent === 'KM3'), null, { timeout: 7000 });
+  assert.deepEqual(await act(), ['H1', 'KM1', 'KM3', 'KT1', 'M1'], 'triangle');
+  await page.tap('.tabs button:first-child'); await page.waitForTimeout(150);
+  await u.shot('55-triangle');
+  assert.match(await page.textContent('.canvas svg'), /Sens 1.*triangle/);
+  await page.tap('[data-testid=sim]'); await page.tap('.home-b'); await page.waitForSelector('.home');
+});
+
+await scenario(u, 'retrouver un ensemble par la recherche', async () => {
+  await page.tap('[data-testid=new-project]'); await page.waitForSelector('.editor');
+  for (const [q, ids] of [['étoile/triangle', ['p-star', 'c-star']], ['etoile triangle', ['p-star', 'c-star']], ['2 sens de marche', ['p-reverse', 'c-reverse']], ['variateur', ['p-drive', 'c-drive']], ['démarreur progressif', ['p-soft', 'c-soft']]]) {
+    await page.fill('#sym-search', q);
+    const got = await page.$$eval('[data-sym^="blk:"]', (e) => e.map((x) => x.dataset.sym.slice(4)));
+    assert.deepEqual(ids.filter((i) => !got.includes(i)), [], q);
+  }
+  await u.shot('56-recherche');
+  for (const [q, id] of [['magnéthothermique', 'q-gv'], ['magnéto-thermique', 'q-gv'], ['verrouillage méca', 'km-vm']]) {
+    await page.fill('#sym-search', q);
+    assert.ok(await page.$(`[data-sym="${id}"]`), q);
+  }
+  await page.fill('#sym-search', '');
+});
+
+await scenario(u, 'le verrouillage mécanique se loge entre deux contacteurs', async () => {
+  await u.add('km-3p', 'pre');
+  const a = (await u.saved()).folios[0].syms[0];
+  await page.tap('.selbar [title=Dupliquer]');
+  const s = (await u.saved()).folios[0].syms;
+  assert.deepEqual(s.map((x) => x.tag), ['KM1', 'KM2']);
+  const [l, r] = [...s].sort((x, y) => x.x - y.x);
+  assert.equal(l.y, r.y, 'copie alignée'); assert.ok(a.id);
+  await u.add('km-vm');
+  const v = (await u.saved()).folios[0].syms.at(-1);
+  assert.deepEqual([v.def.split('@')[0], v.x, v.y], ['km-vm', l.x + 80, l.y]);
+  await u.shot('57-verrouillage');
+  await page.tap('[data-testid=undo]');
+  assert.equal((await u.saved()).folios[0].syms.length, 2);
+});
+
+await u.ctx.close();
+}
+
 async function modeles() {
 const u = await open(), { page } = u;
 await scenario(u, 'tous les modèles s’ouvrent, se vérifient et se simulent', async () => {
@@ -382,6 +484,12 @@ async function affichage([name, viewport, extra]) {
     assert.ok(wide <= 0, `débordement horizontal de ${wide} px`);
     const small = await v.page.$$eval('.top button, .rail button, .tools button, .zoom button', (e) => e.filter((x) => x.offsetParent && (x.getBoundingClientRect().height < 40 || x.getBoundingClientRect().right > innerWidth + 1 && !x.closest('.rail'))).map((x) => x.outerHTML.slice(0, 90)));
     assert.deepEqual(small, []);
+    for (const c of ['ens', 'bcmd']) {
+      await v.page.tap(`[data-cat=${c}]`); await v.shot(`41-${id}-${c}`);
+      const cut = await v.page.$eval('.p-body', (e) => e.scrollWidth - e.clientWidth);
+      assert.ok(cut <= 0, `bibliothèque ${c} trop large de ${cut} px`);
+      await v.page.tap('.p-head [aria-label=Retour]');
+    }
     if (viewport.width < 600) await v.page.tap('.p-head [aria-label="Fermer le panneau"]');
     const f = (await v.saved()).folios[1], s = f.syms.find((x) => x.tag === 'KM1' && x.def === 'km-coil');
     await v.tap(s.x, s.y + 30);
@@ -396,7 +504,7 @@ async function affichage([name, viewport, extra]) {
 }
 
 const ecrans = [['portrait', { width: 820, height: 1180 }, {}], ['paysage sombre', { width: 1180, height: 820 }, { colorScheme: 'dark' }], ['telephone', { width: 400, height: 800 }, {}]];
-const groupes = { edition, dossier, modeles, ecrans: () => Promise.all(ecrans.map(affichage)) };
+const groupes = { edition, dossier, ensembles, modeles, ecrans: () => Promise.all(ecrans.map(affichage)) };
 const choix = process.env.ONLY?.split(',') ?? Object.keys(groupes);
 await Promise.all(choix.map((g) => groupes[g]()));
 

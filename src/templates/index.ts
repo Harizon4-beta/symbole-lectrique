@@ -97,7 +97,7 @@ function starDelta(): Project {
   b.w('rouge', [p, 0], pt(1040, 70)).w('bleu', [n, 0], pt(1040, 710));
   const fc = b.s('f-th-nc', 240, 90, 'F1'), s1 = b.s('bp-nc', 240, 170, 'S1', { label: 'Arrêt' }), s2 = b.s('bp-no', 240, 270, 'S2', { label: 'Marche' }), k = b.s('k-no', 330, 270, 'KM1', { terms: { 0: '13', 1: '14' } });
   b.w('rouge', pt(240, 70), [fc, 0]).w('rouge', [fc, 1], [s1, 0]).w('rouge', [s1, 1], [s2, 0]).w('rouge', pt(240, 250), [k, 0], [330, 250]).w('rouge', [k, 1], pt(240, 360), [330, 360]);
-  const c1 = b.s('km-coil', 240, 590, 'KM1', { label: 'Ligne' }), kt = b.s('kt-on', 420, 590, 'KT1', { params: { delay: 5 }, value: '5 s' });
+  const c1 = b.s('km-coil', 240, 590, 'KM1', { label: 'Ligne' }), kt = b.s('kt-on', 420, 590, 'KT1', { params: { delay: 5 } });
   b.w('rouge', [s2, 1], [c1, 0]).w('bleu', [c1, 1], pt(240, 710));
   b.w('rouge', pt(240, 380), pt(800, 380)).w('rouge', pt(420, 380), [kt, 0]).w('bleu', [kt, 1], pt(420, 710));
   const branch = (x: number, timed: string, terms: Record<number, string>, other: string, own: string, label: string) => {

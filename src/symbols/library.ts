@@ -1,4 +1,4 @@
-import type { Prim, SymbolDef, Term } from '../model/types';
+import type { Prim, SimContact, SymbolDef, Term } from '../model/types';
 import {
   bar, bladeNO, bot, box, C, cNC, cNO, cross, D, diamond, fuseOnBlade, linkNC, linkNO, moon, NC, NO, numIn, numOut, P, PH_IN, PH_OUT,
   poles, polesSim, R, T, term, top, xs, zig,
@@ -116,7 +116,7 @@ breaker('q-mt2', 'Disjoncteur 2P', mtPole, 2, false, 'magnétothermique bipolair
 breaker('q-mt3', 'Disjoncteur 3P', mtPole, 3, false, 'magnétothermique tripolaire', PH_IN, PH_OUT);
 breaker('q-mt4', 'Disjoncteur 3P + N', mtPole, 4, true, 'magnétothermique tétrapolaire', [...PH_IN.slice(0, 3), 'N'], [...PH_OUT.slice(0, 3), 'N']);
 breaker('q-mag3', 'Disjoncteur magnétique 3P', magPole, 3, false, 'magnétique seul am gv2-l', PH_IN, PH_OUT);
-add('q-gv', 'Disjoncteur-moteur', 'Q', [
+add('q-gv', 'Disjoncteur-moteur magnéto-thermique', 'Q', [
   ...xs(3).flatMap((x) => [P(`M${x} 0V20`), cross(x), ...bladeNO(x), P(`M${x} 40V48`), P(zig(x, 50) + `M${x} 48v2M${x} 60v4`), T(x, 77, 'I>', 9), P(`M${x} 82V100`)]),
   box(-14, 46, 108, 36), P('M-14 64H94M26 46V82M66 46V82', { w: 1 }), handle(), mechLink(3), D('M-20 29V64H-14'),
 ], poles(3, 100, PH_IN, PH_OUT), { keys: 'gv2 magnétothermique moteur protection', sim: { contacts: polesSim(3), by: 'breaker' } });
@@ -183,6 +183,12 @@ kmPoles('km-3p', 'Contacteur 3 pôles', 3, 'tripolaire moteur lc1');
 kmPoles('km-4p', 'Contacteur 4 pôles', 4, 'tétrapolaire');
 kmPoles('km-2p', 'Contacteur 2 pôles', 2, 'bipolaire');
 kmPoles('km-1p', 'Contacteur 1 pôle', 1, 'unipolaire');
+/** Se pose entre deux contacteurs, dans le prolongement du trait qui relie leurs pôles. `w` : longueur du symbole. */
+const lock = (w: number): [Prim[], Extra] => [[D(`M-6 29H${w / 2 - 15}`), P(`M${w / 2 - 14} 24h16l-8 13z`), D(`M${w / 2 + 3} 29H${w - 6}`)], {
+  family: 'none', keys: 'interverrouillage inverseur deux contacteurs sens étoile triangle', sim: { lock: [{ x: -6, y: 29 }, { x: w - 6, y: 29 }] },
+}];
+const [lockPrims, lockExtra] = lock(120);
+add('km-vm', 'Verrouillage mécanique', '', lockPrims, [], lockExtra);
 
 group('pre', 'Bobines');
 const coilBody = (l = -20): Prim[] => [P('M0 0V20M0 40V60'), box(l, 20, 20 - l, 20)];
@@ -228,16 +234,42 @@ add('ka-full', 'Relais 1 inverseur + bobine', 'KA', [P('M-60 0V20M-60 40V60'), b
   [top(0, '12'), top(40, '14'), bot(40, '11'), top(-60, 'A1'), bot(-60, 'A2')], {
     keys: 'relais interface complet', params: ['un'], sim: { contacts: [cNC(0, 2), cNO(1, 2)], by: 'slave', coil: { a: 3, b: 4, type: 'coil' }, loads: [{ a: 3, b: 4, z: 2000 }], role: 'coil' },
   });
-const drive = (id: string, name: string, prefix: string, inner: Prim[], keys: string) =>
-  add(id, name, prefix, [...xs(3).map((x) => P(`M${x} 0V20M${x} 80V100`)), box(-16, 20, 112, 60), ...inner], poles(3, 100, ['L1', 'L2', 'L3'], ['U', 'V', 'W']), {
-    keys, sim: { contacts: polesSim(3), by: 'breaker' },
-  });
-drive('u-var', 'Variateur de vitesse', 'U', [P('M-16 80L96 20'), T(14, 44, '3~', 13), T(66, 72, '3~ f', 13)], 'variateur fréquence altivar convertisseur');
-drive('u-soft', 'Démarreur progressif', 'U', [P('M10 68H26L54 34H70'), T(12, 40, '3~', 12)], 'démarreur ralentisseur softstarter altistart');
+const run = (pos: number, order: number[]): SimContact[] => order.map((o, i) => cNO(i, 3 + o, { pos }));
+const drive = (id: string, name: string, inner: Prim[], contacts: SimContact[], keys: string) =>
+  add(id, name, 'U', [...xs(3).map((x) => P(`M${x} 0V20M${x} 80V100`)), box(-16, 20, 112, 60), P('M96 50H110'), ...inner],
+    [...poles(3, 100, ['L1', 'L2', 'L3'], ['U', 'V', 'W']), term(110, 50, 'PE', 'E')], { keys, sim: { contacts, by: 'drive' } });
+drive('u-var', 'Variateur de vitesse', [P('M-16 80L96 20'), T(14, 44, '3~', 13), T(66, 72, '3~ f', 13)], [...run(1, [0, 1, 2]), ...run(2, [1, 0, 2])], 'variateur fréquence altivar convertisseur puissance');
+drive('u-soft', 'Démarreur progressif', [P('M10 68H26L54 34H70'), T(12, 40, '3~', 12)], run(1, [0, 1, 2]), 'démarreur ralentisseur softstarter altistart puissance');
 add('k-ssr', 'Relais statique', 'KS', [P('M-60 0V20M-60 40V60M0 0V20M0 40V60'), box(-78, 14, 96, 32), P('M-68 24h16M-68 24l8 12l8-12M-68 36h16'), P('M-44 26l8 0M-44 32l8 0', { w: 1 }), P('M-8 24h16M-8 24l8 14l8-14M-8 38h16', { w: 1.4 }), P('M0 20v4M0 38v2')],
   [top(0, '1/L1'), bot(0, '2/T1'), top(-60, 'A1+'), bot(-60, 'A2−')], {
     keys: 'ssr statique triac', params: ['un'], sim: { contacts: [cNO(0, 1)], by: 'slave', coil: { a: 2, b: 3, type: 'coil' }, loads: [{ a: 2, b: 3, z: 2000 }], role: 'coil' },
   });
+
+group('pre', 'Variateur et démarreur : commande');
+const opt = (t: Term): Term => ({ ...t, opt: true });
+/** Alimentation interne 24 V d'un bornier de commande, entre les bornes p et m. */
+const inner24 = (p: number, m: number) => ({ prim: [-1, -1] as [number, number], p, m, v: 24, dc: true });
+add('u-var-c', 'Bornier de commande de variateur', 'U', [
+  ...xs(6).map((x) => P(`M${x} 0V20`)), box(-20, 20, 240, 44), T(0, 36, 'Avant', 9), T(40, 36, 'Arrière', 9), T(160, 36, 'Vitesse', 9), T(100, 57, 'Commande du variateur', 10),
+], [top(0, 'LI1'), opt(top(40, 'LI2')), top(80, '+24'), opt(top(120, '+10')), opt(top(160, 'AI1')), opt(top(200, 'COM'))], {
+  family: 'slave', linkTo: ['u-var'], keys: 'variateur entrées logiques consigne vitesse altivar li1 li2 ai1 com 24v marche avant arrière',
+  sim: {
+    drive: { fwd: [0, 5], rev: [1, 5] }, sec: inner24(2, 5), role: 'passive',
+    loads: [{ a: 0, b: 5, z: 4000 }, { a: 1, b: 5, z: 4000 }, { a: 2, b: 3, z: 140 }, { a: 3, b: 5, z: 100 }, { a: 4, b: 5, z: 30000 }],
+  },
+});
+add('u-soft-c', 'Bornier de commande de démarreur', 'U', [...xs(3).map((x) => P(`M${x} 0V20`)), box(-20, 20, 120, 44), T(0, 36, 'Marche', 9), T(40, 57, 'Commande démarreur', 10)],
+  [top(0, 'RUN'), top(40, '+24'), opt(top(80, 'COM'))], {
+    family: 'slave', linkTo: ['u-soft'], keys: 'démarreur progressif ordre marche run stop altistart rampe', params: ['delay'], defaults: { delay: 5 },
+    sim: { drive: { fwd: [0, 2] }, sec: inner24(1, 2), role: 'passive', loads: [{ a: 0, b: 2, z: 4000 }] },
+  });
+const relay = (id: string, name: string, nc: boolean, rel: 1 | 2, a: string, keys: string) =>
+  add(id, name, 'U', [...(nc ? NC() : NO()), T(-24, 33, `R${rel}`, 11)], [top(0, a), bot(0, `R${rel}C`)], {
+    family: 'slave', linkTo: ['u-var', 'u-soft'], keys: `relais sortie variateur démarreur progressif ${keys}`, sim: { contacts: [nc ? cNC(0, 1, { rel }) : cNO(0, 1, { rel })], by: 'slave' },
+  });
+relay('u-r1', 'Relais R1 : prêt, sans défaut (NO)', false, 1, 'R1A', 'défaut r1a r1c');
+relay('u-r1b', 'Relais R1 : défaut (NC)', true, 1, 'R1B', 'défaut r1b r1c');
+relay('u-r2', 'Relais R2 : en marche, fin de démarrage', false, 2, 'R2A', 'bypass by-pass r2a r2c');
 
 /* ───────────────────────── Commande ───────────────────────── */
 group('cmd', 'Boutons-poussoirs');
@@ -470,7 +502,10 @@ group('elec', 'Composants');
 const comp = (id: string, name: string, prefix: string, prims: Prim[], keys: string, sim?: SymbolDef['sim'], t: [string, string] = ['1', '2']) =>
   add(id, name, prefix, prims, [top(0, t[0]), bot(0, t[1])], { keys, sim });
 comp('r-1', 'Résistance', 'R', [P('M0 0V16M0 44V60'), R(-6, 16, 12, 28)], 'résistance ohm', { loads: [{ a: 0, b: 1, z: 500 }], role: 'passive' });
-comp('r-pot', 'Potentiomètre', 'RP', [P('M0 0V16M0 44V60'), R(-6, 16, 12, 28), P('M-22 44L20 18M20 18l-7 1M20 18l-3 6', { w: 1.2 })], 'réglage consigne variable', { loads: [{ a: 0, b: 1, z: 500 }], role: 'passive' });
+add('r-pot3', 'Potentiomètre', 'RP', [P('M0 0V16M0 44V60M30 30H12'), R(-6, 16, 12, 28), P('M7 30l8-4v8z', { fill: 'ink', w: 0.5 })], [top(0, '1'), bot(0, '3'), term(30, 30, '2', 'E')], {
+  keys: 'réglage consigne vitesse variateur curseur', sim: { loads: [{ a: 0, b: 2, z: 900 }, { a: 2, b: 1, z: 1300 }], role: 'passive' },
+});
+comp('r-pot', 'Résistance réglable', 'R', [P('M0 0V16M0 44V60'), R(-6, 16, 12, 28), P('M-22 44L20 18M20 18l-7 1M20 18l-3 6', { w: 1.2 })], 'rhéostat réglage variable potentiomètre', { loads: [{ a: 0, b: 1, z: 500 }], role: 'passive' });
 comp('c-1', 'Condensateur', 'C', [P('M0 0V27M0 33V60M-12 27H12M-12 33H12')], 'capacité condensateur compensation');
 comp('d-1', 'Diode', 'V', [P('M0 0V60M-9 21H9L0 38ZM-9 38H9')], 'diode roue libre redressement', { loads: [{ a: 0, b: 1, z: 0.1, diode: true }], role: 'passive' }, ['A', 'K']);
 comp('d-led', 'LED', 'V', [P('M0 0V60M-9 21H9L0 38ZM-9 38H9'), P('M12 26l9-5M12 33l9-5', { w: 1.2 }), P('M21 21l-5 .2l2.4 4zM21 28l-5 .2l2.4 4z', { fill: 'ink', w: 0.5 })], 'diode électroluminescente', { loads: [{ a: 0, b: 1, z: 1500, diode: true }], role: 'passive' }, ['A', 'K']);
@@ -509,3 +544,12 @@ plan('a-vmc', 'VMC', 'M', [C(0, 0, 14), P('M0 0a6 6 0 0 1 0-12M0 0a6 6 0 0 1 0 1
 
 export const LIBRARY: SymbolDef[] = defs;
 export const LIB_BY_ID: Record<string, SymbolDef> = Object.fromEntries(defs.map((d) => [d.id, d]));
+
+const cut = new Map<string, SymbolDef>();
+/** Verrouillage mécanique à la longueur voulue : `km-vm@160`. */
+export function lockOf(id: string): SymbolDef | undefined {
+  const w = Number(/^km-vm@(\d+)$/.exec(id)?.[1]);
+  if (!w) return undefined;
+  if (!cut.has(id)) { const [prims, x] = lock(w); cut.set(id, { ...LIB_BY_ID['km-vm'], id, prims, ...x }); }
+  return cut.get(id);
+}

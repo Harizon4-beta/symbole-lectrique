@@ -1,5 +1,5 @@
 import type { Folio, SymbolDef } from '../model/types';
-import { symBox, tf } from '../model/geom';
+import { symBox, termPositions, tf } from '../model/geom';
 import type { SimFrame } from '../sim/engine';
 import { FONT } from '../render/SymbolG';
 
@@ -15,7 +15,8 @@ export function SimOverlay({ folio, def, frame, usable }: { folio: Folio; def: (
         if (frame.lit.has(s.id) && role === 'lamp') out.push(<circle key="h" {...center(d, s)} r={20} className="halo" opacity={0.25 + 0.45 * frame.lit.get(s.id)!} />);
         const m = frame.motors.get(s.id);
         if (m) {
-          const c = center(d, s), r = 36;
+          // Un moteur raccordé aussi par le bas laisse la place à ses fils : l'état s'écrit sur le côté.
+          const c = center(d, s), r = 36, side = termPositions(d, s).some((t) => t.dir === 'S');
           out.push(
             <g key="m" transform={`translate(${c.cx} ${c.cy})`}>
               <g className={m.fault ? 'spin fault' : m.dir > 0 ? 'spin' : m.dir < 0 ? 'spin rev' : 'spin fault'}>
@@ -23,7 +24,9 @@ export function SimOverlay({ folio, def, frame, usable }: { folio: Folio; def: (
                   ? <path d={`M0 ${-r}A${r} ${r} 0 0 1 ${r} 0M0 ${r}A${r} ${r} 0 0 1 ${-r} 0`} /> : <path d={`M0 ${-r}A${r} ${r} 0 0 0 ${-r} 0M0 ${r}A${r} ${r} 0 0 0 ${r} 0`} />}
                 {!m.fault && (m.dir >= 0 ? <path className="tip" d={`M${r - 6} -5L${r} 6L${r + 6} -5ZM${-r - 6} 5L${-r} -6L${-r + 6} 5Z`} /> : <path className="tip" d={`M${-r - 6} -5L${-r} 6L${-r + 6} -5ZM${r - 6} 5L${r} -6L${r + 6} 5Z`} />)}
               </g>
-              <text y={r + 20} textAnchor="middle" fontFamily={FONT} fontWeight={700} fontSize={13} className={m.fault ? 'bad' : 'good'}>{m.info}</text>
+              <text y={side ? 22 : r + 20} textAnchor={side ? 'start' : 'middle'} fontFamily={FONT} fontWeight={700} fontSize={13} className={m.fault ? 'bad' : 'good'}>
+                {side ? m.info.split(' · ').map((t, i) => <tspan key={t} x={48} dy={i * 16}>{t}</tspan>) : m.info}
+              </text>
             </g>,
           );
         }

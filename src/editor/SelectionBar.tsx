@@ -1,10 +1,11 @@
-import { Bold, CopyPlus, FlipHorizontal2, Link2, Minus, Pencil, Plus, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Bold, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Pencil, Plus, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ALL_WIRE_COLORS, MORE_WIRE_COLORS, WIRE_COLORS } from '../model/colors';
 import type { WireColor } from '../model/types';
 import { linkTargets } from '../model/devices';
+import { blockIds, wholeBlock } from '../model/insert';
 import { getDef } from '../symbols/registry';
-import { duplicateSel, flipSel, patchText, patchWires, removeSel, renameSym, rotateSel, toast, useApp } from '../store/app';
+import { duplicateSel, flipSel, patchText, patchWires, removeSel, renameSym, rotateSel, select, toast, useApp } from '../store/app';
 import { swatch } from './Canvas';
 
 /** Barre contextuelle, à place fixe pour ne jamais masquer les éléments voisins de la sélection. */
@@ -19,6 +20,8 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
   const def = one && getDef(p, one.def);
   const targets = def?.family === 'slave' && !def.sim?.coil ? linkTargets(p, def) : [];
   const onlyWires = wires.length > 0 && !syms.length;
+  // Élément d'un ensemble ou d'un bloc commande : on peut reprendre le bloc entier.
+  const grp = [...syms, ...wires].find((x) => x.grp)?.grp, block = grp ? blockIds(folio, grp) : [], whole = wholeBlock(folio, sel);
   const color = wires.length && wires.every((w) => w.color === wires[0].color) ? wires[0].color : null;
 
   const paint = (c: WireColor) => { patchWires(wires.map((w) => w.id), { color: c }); setMore(false); };
@@ -29,7 +32,7 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
   };
   return (
     <div className="selbar" onPointerDown={(e) => e.stopPropagation()} role="toolbar" aria-label="Actions sur la sélection">
-      {(sel.length > 1 || multi) && <span className="count">{sel.length} sélectionné{sel.length > 1 ? 's' : ''}</span>}
+      {(sel.length > 1 || multi) && <span className="count">{whole ?? `${sel.length} sélectionné${sel.length > 1 ? 's' : ''}`}</span>}
       {one && (
         <button className="tag" onClick={() => useApp.setState({ rename: one.id })} title="Renommer" data-testid="rename">
           <Pencil size={16} /><b>{one.tag || 'Nommer'}</b>
@@ -72,8 +75,9 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
           )}
         </span>
       )}
+      {block.length > 1 && block.some((id) => !sel.includes(id)) && <button className="tag" title="Sélectionner tout le bloc" data-testid="whole" onClick={() => select(block)}><Group size={18} /><b>Bloc</b></button>}
       <i className="sep" />
-      {syms.length > 0 && (
+      {syms.length > 0 && !(grp && syms.length > 1) && (
         <>
           <button className="ico" title="Pivoter de 90°" data-testid="rotate" onClick={rotateSel}><RotateCw size={20} /></button>
           <button className="ico" title="Retourner" onClick={flipSel}><FlipHorizontal2 size={20} /></button>
