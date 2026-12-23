@@ -7,8 +7,9 @@ import { termPositions } from '../model/geom';
 import { pipesOf } from '../model/netlist';
 import { getDef } from '../symbols/registry';
 import { android, handOver } from '../android';
+import { programIssues } from '../plc/context';
 import { adrOf, devices, isProgrammable, rangesOf } from '../plc/io';
-import { programOf } from '../store/prog';
+import { openPart, programOf } from '../store/prog';
 import { bomCsv, projectFile, saveFile, slug } from '../export/files';
 import { focusOn, patchFrame, patchParams, patchSyms, patchText, patchWires, renameSym, setValue, toast, useApp } from '../store/app';
 import { Field, Modal, Segmented, Switch } from './bits';
@@ -45,15 +46,16 @@ export function ExportDialog({ p, folio, onClose }: { p: Project; folio: number;
 }
 
 export function CheckDialog({ p, onClose }: { p: Project; onClose: () => void }) {
-  const list = useMemo(() => check(p), [p]);
+  // Les erreurs du schéma, puis celles des programmes ; ensuite, ce qui mérite un coup d'œil.
+  const list = useMemo(() => [...check(p).map((i) => ({ ...i, at: `Folio ${i.folio + 1}`, go: () => focusOn(i.folio, i.ids) })), ...programIssues(p).map((i) => ({ ...i, at: i.where, go: () => openPart(i.prog, i.part, i.id || undefined) }))].sort((a, b) => Number(b.level === 'error') - Number(a.level === 'error')), [p]);
   const err = list.filter((i) => i.level === 'error').length, warn = list.length - err;
   return (
-    <Modal title="Vérification du schéma" onClose={onClose}>
-      {!list.length ? <div className="ok-box"><CircleCheck size={44} /><b>Aucun défaut détecté</b><p>Les bornes sont raccordées, les repères sont uniques et chaque contact a sa bobine.</p></div> : (
+    <Modal title="Vérification" onClose={onClose}>
+      {!list.length ? <div className="ok-box"><CircleCheck size={44} /><b>Aucun défaut détecté</b><p>Les bornes sont raccordées, les repères sont uniques{p.progs?.length ? ', chaque contact a sa bobine et les programmes sont complets' : ' et chaque contact a sa bobine'}.</p></div> : (
         <>
           <p className="note">{err > 0 && `${err} erreur${err > 1 ? 's' : ''}`}{err > 0 && warn > 0 && ' et '}{warn > 0 && `${warn} point${warn > 1 ? 's' : ''} à vérifier`}. Touchez une ligne pour voir l'endroit concerné.</p>
           <ul className="issues">
-            {list.map((i, n) => <li key={n}><button className={i.level} onClick={() => focusOn(i.folio, i.ids)}>{i.level === 'error' ? <CircleAlert size={20} /> : <TriangleAlert size={20} />}<span>{i.msg}</span><em>Folio {i.folio + 1}</em></button></li>)}
+            {list.map((i, n) => <li key={n}><button className={i.level} onClick={i.go}>{i.level === 'error' ? <CircleAlert size={20} /> : <TriangleAlert size={20} />}<span>{i.msg}</span><em>{i.at}</em></button></li>)}
           </ul>
         </>
       )}

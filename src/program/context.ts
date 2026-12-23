@@ -1,26 +1,18 @@
 import { useMemo } from 'react';
 import type { Project } from '../model/types';
-import { buildNetlist } from '../model/netlist';
-import { checkProgram, cites, type Cite, type ProgIssue } from '../plc/cite';
-import { compile, steps, type Code } from '../plc/compile';
-import { isBit, isPin, isWord, type Names } from '../plc/expr';
-import { deviceFor, devices, namesOf, variables, wiring, type Device, type VarInfo, type Wired } from '../plc/io';
+import { steps } from '../plc/compile';
+import { contextOf, survey, type Ctx, type Devs } from '../plc/context';
+import { isBit, isPin, isWord } from '../plc/expr';
+import type { VarInfo } from '../plc/io';
 import { ALWAYS, CLOCK, FIRST, isSystem, NEVER } from '../plc/machine';
 import type { Want } from '../plc/ladder';
 import type { Program } from '../plc/types';
 
-/** Tout ce que l'éditeur d'un programme a besoin de savoir sur lui, sur son appareil et sur le câblage. */
-export interface Ctx { p: Project; prog: Program; dev?: Device; vars: VarInfo[]; names: Names; code: Code; cites: Map<string, Cite[]>; issues: ProgIssue[] }
-/** Appareils du projet et ce qui leur est raccordé. */
-export function useDevices(p: Project) {
+export { contextOf, type Ctx };
+/** Appareils du projet et ce qui leur est raccordé : ne change qu'avec le schéma. */
+export function useDevices(p: Project): Devs {
   const { folios, custom } = p;
-  return useMemo(() => { const list = devices(p), net = buildNetlist(p), done = new Map<Device, Map<string, Wired>>(); return { list, wires: (d: Device) => { let w = done.get(d); if (!w) { w = wiring(net, d); done.set(d, w); } return w; } }; }, [folios, custom]);
-}
-type Devs = ReturnType<typeof useDevices>;
-export function contextOf(p: Project, prog: Program, devs: Devs): Ctx {
-  const dev = deviceFor(devs.list, prog.dev), all = cites(prog), code = compile(prog);
-  const vars = variables(dev, prog.vars, dev ? devs.wires(dev) : new Map(), [...all.keys()].filter((a) => !a.startsWith('X'))), names = namesOf(vars);
-  return { p, prog, vars, names, code, cites: all, issues: checkProgram(prog, dev, vars, names, code), ...(dev ? { dev } : {}) };
+  return useMemo(() => survey({ folios, custom }), [folios, custom]);
 }
 export const useContextOf = (p: Project, prog: Program, devs: Devs): Ctx => useMemo(() => contextOf(p, prog, devs), [p, prog, devs]);
 

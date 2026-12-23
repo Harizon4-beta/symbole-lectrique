@@ -13,8 +13,8 @@ const ON = '#00a05a';
 interface Txt { x: number; y: number; s: string; size: number; bold?: boolean; fill: string; an?: 'start' | 'middle' | 'end' }
 const T = ({ x, y, s, size, bold, fill, an = 'start' }: Txt) => <text x={x} y={y} fontFamily={FONT} fontSize={size} fontWeight={bold ? 700 : 500} fill={fill} textAnchor={an}>{s}</text>;
 
-/** Valeurs en cours : courant à la sortie de chaque élément ; durée, compte ou nombre en cours (`text`) et son avancement (`k`). `run` : l'appareil fonctionne. */
-export interface LiveRung { run: boolean; on: Map<string, boolean>; val: Map<string, { text: string; k?: number }> }
+/** Valeurs en cours : courant à la sortie de chaque élément ; contacts fermés, même sans courant (`yes`) ; durée, compte ou nombre en cours (`text`) et son avancement (`k`). `run` : l'appareil fonctionne. */
+export interface LiveRung { run: boolean; on: Map<string, boolean>; yes: Set<string>; val: Map<string, { text: string; k?: number }> }
 export const RungArt = memo(function RungArt({ l, look, live, sel, bad, ghost }: { l: RungLayout; look: Look; live?: LiveRung; sel?: string; /** éléments en erreur */ bad?: Set<string>; /** élément pas encore posé */ ghost?: string }) {
   const on = (src: string) => !!live && (src ? !!live.on.get(src) : live.run), idle = live ? look.mute : look.ink;
   const cold = l.traces.filter((t) => !on(t.src)), hot = l.traces.filter((t) => on(t.src)), d = (a: typeof cold) => a.map((t) => `M${t.x1} ${t.y1}L${t.x2} ${t.y2}`).join('');
@@ -30,7 +30,7 @@ function Item({ p, look, live, sel, bad, ghost }: { p: Placed; look: Look; live?
   const { it, x, y, w, half, t } = p, mid = x + w / 2, kind = OPS[it.op].kind, out = !!live?.on.get(it.id);
   const ink = bad ? look.bad : ghost || sel ? look.accent : out ? ON : look.ink, a = { fill: 'none', stroke: ink, strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round', strokeDasharray: ghost ? '4 4' : undefined } as const, name = bad && t.top === '?' ? look.bad : look.ink;
   if (kind === 'contact' || kind === 'coil') {
-    const cmp = it.op === 'cmp', glow = out && !ghost && (kind === 'coil' ? !['nout', 'rst'].includes(it.op) || out : true);
+    const cmp = it.op === 'cmp', glow = !ghost && (out || !!live?.yes.has(it.id));
     return (
       <g data-id={it.id}>
         {glow && <rect x={mid - half} y={y - 12} width={2 * half} height={24} rx={kind === 'coil' ? 12 : 0} fill={ON} fillOpacity={0.25} stroke="none" />}

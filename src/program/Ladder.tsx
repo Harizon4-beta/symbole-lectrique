@@ -96,9 +96,10 @@ const value = (s: string, get: (a: string) => number, cond = false) => {
 const num = (v: number) => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(5))).replace('.', ','));
 /** Ce que montre une ligne pendant la simulation, précédé de sa signature : tant qu'elle est la même, rien n'a changé. */
 function liveOf(r: Rung, { run, get }: Live): [string, LiveRung] {
-  const on = run ? flow(r.net, get, (it) => !!value(`[${it.a} ${it.f ?? '='} ${it.b}]`, get, true)) : new Map<string, boolean>(), val: LiveRung['val'] = new Map();
+  const met = (it: LadItem) => !!value(`[${it.a} ${it.f ?? '='} ${it.b}]`, get, true), on = run ? flow(r.net, get, met) : new Map<string, boolean>(), yes = new Set<string>(), val: LiveRung['val'] = new Map();
   for (const it of run ? items(r.net) : []) {
     const kind = OPS[it.op].kind;
+    if (it.op === 'cmp' ? met(it) : (it.op === 'no' || it.op === 'nc') && it.v && !!get(it.v) === (it.op === 'no')) yes.add(it.id);
     if (it.op === 'cmp') { if (it.a) val.set(it.id, { text: num(value(it.a, get)) }); }
     else if (it.v && kind === 'calc') val.set(it.id, { text: num(value(it.v, get)) });
     else if (it.v && kind === 'box') {
@@ -106,7 +107,7 @@ function liveOf(r: Rung, { run, get }: Live): [string, LiveRung] {
       val.set(it.id, { text: timer ? liveText(v) : num(v), k: goal > 0 ? v / goal : 0 });
     }
   }
-  return [`${run}|${[...on].map(([k, x]) => (x ? k : '')).join()}|${[...val].map(([k, x]) => `${k}${x.text}${x.k ?? ''}`).join()}`, { run, on, val }];
+  return [`${run}|${[...on].map(([k, x]) => (x ? k : '')).join()}|${[...yes].join()}|${[...val].map(([k, x]) => `${k}${x.text}${x.k ?? ''}`).join()}`, { run, on, yes, val }];
 }
 
 const RungRow = memo(function RungRow({ r, i, n, names, w, zoom, cur, bad, live, on }: RowProps) {
@@ -118,7 +119,6 @@ const RungRow = memo(function RungRow({ r, i, n, names, w, zoom, cur, bad, live,
   const down = (it: LadItem) => (e: RPE<SVGRectElement>) => { if (!live) return; e.currentTarget.setPointerCapture(e.pointerId); held.current = on.press(it); };
   const up = () => { if (held.current) on.release(held.current); held.current = undefined; };
   const spot = (id: string, x: number, y: number, title: string, to: string | Caret) => <g key={id} className="spot" data-spot={id} role="button" aria-label={title} onClick={() => on.pick(r.id, to)}><circle cx={x} cy={y} r={19} fill="transparent" /><circle className="dot-p" cx={x} cy={y} r={10.5} /><path d={`M${x - 5} ${y}h10M${x} ${y - 5}v10`} /></g>;
-  const ser = (id: string) => l.slits.filter((s) => s.x >= 0 && s.ser && l.items.some((q) => q.it.id === id) && s);
   return (
     <section className={cur ? 'rung on' : 'rung'} data-rung={r.id}>
       <header>
@@ -140,7 +140,7 @@ const RungRow = memo(function RungRow({ r, i, n, names, w, zoom, cur, bad, live,
       </header>
       <div className="rung-d">
         <svg width={(l.w + 4) * zoom} height={H * zoom} viewBox={`-2 -2 ${l.w + 4} ${H}`} role="group" aria-label={`Réseau ${i + 1}`}>
-          {sel && <rect className="picked" x={sel.x + 6} y={l.up - l.up + sel.y - sel.up + 4} width={sel.w - 12} height={sel.up + sel.down - 6} rx={9} />}
+          {sel && <rect className="picked" x={sel.x + 6} y={sel.y - sel.up + 4} width={sel.w - 12} height={sel.up + sel.down - 6} rx={9} />}
           <path d={`M0 0V${l.h}M${l.w} 0V${l.h}`} stroke={live?.run ? '#00a05a' : SCREEN.ink} strokeWidth={3} />
           <RungArt l={l} look={SCREEN} live={live} sel={sel?.it.id} bad={bad} ghost={GHOST} />
           {!live && l.slits.map((s) => { const c: Caret = { k: 'gap', ser: s.ser, i: s.i }; return validCaret(r.net, c) && <rect key={`${s.ser}:${s.i}`} className="hit" data-gap={`${s.ser}:${s.i}`} x={s.x - 14} y={s.y - 19} width={s.x2 - s.x + 28} height={38} onClick={() => on.pick(r.id, c)} />; })}
@@ -149,7 +149,7 @@ const RungRow = memo(function RungRow({ r, i, n, names, w, zoom, cur, bad, live,
               onClick={live ? undefined : () => on.pick(r.id, p.it.id)} onPointerDown={down(p.it)} onPointerUp={up} onPointerCancel={up} />
           ))}
           {gap && <g className="caret"><circle cx={gap.x + (gap.x2 - gap.x > 40 ? 16 : 0)} cy={gap.y} r={10.5} /><path d={`M${gap.x + (gap.x2 - gap.x > 40 ? 16 : 0) - 5} ${gap.y}h10m-5 -5v10`} /></g>}
-          {sel && ser(sel.it.id).length > 0 && <Spots p={sel} l={l} r={r} spot={spot} />}
+          {sel && <Spots p={sel} l={l} r={r} spot={spot} />}
         </svg>
       </div>
     </section>
@@ -158,12 +158,12 @@ const RungRow = memo(function RungRow({ r, i, n, names, w, zoom, cur, bad, live,
 /** Trois points autour de l'élément choisi : insérer avant, après, ou en parallèle. */
 function Spots({ p, l, r, spot }: { p: Placed; l: ReturnType<typeof layoutRung>; r: Rung; spot: (id: string, x: number, y: number, title: string, to: string | Caret) => React.ReactNode }) {
   const before = l.slits.filter((s) => Math.abs(s.y - p.y) < 1 && s.x2 <= p.x + 9 && s.x2 >= p.x - 1).sort((a, b) => b.x2 - a.x2)[0], after = l.slits.find((s) => Math.abs(s.y - p.y) < 1 && Math.abs(s.x - (p.x + p.w)) < 10), out = OPS[p.it.op].kind === 'coil' || OPS[p.it.op].kind === 'calc';
-  const at = (s: typeof before): Caret => ({ k: 'gap', ser: s.ser, i: s.i });
+  const at = (s: typeof before): Caret => ({ k: 'gap', ser: s.ser, i: s.i }), mid = p.x + p.w / 2, box = p.t.rows.length > 0;
   return (
     <>
       {before && validCaret(r.net, at(before)) && spot('before', Math.max(12, p.x), p.y, 'Insérer avant', at(before))}
       {after && !out && validCaret(r.net, at(after)) && spot('after', p.x + p.w, p.y, 'Insérer après', at(after))}
-      {spot('under', p.x + p.w / 2, p.y + p.down + (p.t.rows.length ? -4 : 2), 'Mettre en parallèle', { k: 'under', a: p.it.id, b: p.it.id })}
+      {spot('under', box ? mid : mid + (mid + 42 > l.w ? -29 : 29), p.y + (box ? p.down - 2 : 27), 'Mettre en parallèle', { k: 'under', a: p.it.id, b: p.it.id })}
     </>
   );
 }
@@ -184,7 +184,7 @@ export function LadderBar({ ctx, part }: { ctx: Ctx; part: LadPart }) {
   const to = (f: ReturnType<typeof widen>) => f && (() => patchNet(prog.id, part.id, r.id, () => f)), act = (f: ReturnType<typeof widen>, icon: React.ReactNode, title: string) => <button disabled={!f} onClick={to(f) ?? undefined}>{icon}{title}</button>;
   return (
     <div className="selbar" role="toolbar" aria-label="Actions sur l’élément">
-      <button className="tag" data-testid="tune" onClick={() => set({ tune: { id: at } })}><b>{it.v ? nameOf(it.v, ctx.names) : OPS[it.op].name}</b></button>
+      <button className="tag" data-testid="tune" onClick={() => set({ tune: { id: at } })}><b>{it.v ? nameOf(it.v, ctx.names) : missing(it) ? 'À compléter' : OPS[it.op].name}</b></button>
       <i className="sep" />
       <button className="ico" title="Déplacer à gauche" aria-label="Déplacer à gauche" disabled={!moveItem(net, at, -1)} onClick={() => patchNet(prog.id, part.id, r.id, (n) => moveItem(n, at, -1) ?? n)}><ChevronLeft size={22} /></button>
       <button className="ico" title="Déplacer à droite" aria-label="Déplacer à droite" disabled={!moveItem(net, at, 1)} onClick={() => patchNet(prog.id, part.id, r.id, (n) => moveItem(n, at, 1) ?? n)}><ChevronRight size={22} /></button>

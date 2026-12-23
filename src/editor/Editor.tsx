@@ -167,11 +167,12 @@ export function Editor() {
             )}
             {rename && !simOn && <RenameCard />}
             {inspector && !simOn && <Inspector />}
+            {simOn && <SimBar sim={sim} p={p} prog={false} />}
             {!simOn && !ghost && !p.folios[folio].syms.length && !p.folios[folio].wires.length && tool === 'select' && <p className="start-hint">Choisissez un symbole ou un ensemble dans la bibliothèque pour commencer</p>}
           </div>
         )}
         {prog && <ProgView p={p} sim={sim} onExport={() => useApp.setState({ dialog: 'export' })} />}
-        {simOn && <SimBar sim={sim} p={p} prog={alone} />}
+        {simOn && alone && <SimBar sim={sim} p={p} prog />}
         <Toast />
       </main>
       <BottomBar p={p} api={api} />

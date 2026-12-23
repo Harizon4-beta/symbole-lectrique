@@ -1,6 +1,6 @@
 /**
  * Parcours complets dans un vrai navigateur, au doigt, sur un écran de tablette.
- *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,fluides,android,modeles,ecrans pour choisir)
+ *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,fluides,programme,android,modeles,ecrans pour choisir)
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -400,7 +400,7 @@ await scenario(u, 'glisser un ensemble, puis le déplacer et le dupliquer d’un
   await u.swipe({ x: t.x + t.width / 2, y: t.y + 80 }, c, 14);
   const f = (await u.saved()).folios[0], km = f.syms.find((s) => s.tag === 'KM2');
   assert.equal(f.title, 'Puissance étoile-triangle');
-  await vide(); assert.equal(await page.$('.selbar'), null);
+  await vide(); assert.equal(await page.locator('.selbar').count(), 0);
   await u.tap(km.x + 40, km.y + 30);
   assert.equal(await page.textContent('[data-testid=rename] b'), 'KM2');
   await page.tap('[data-testid=whole]');
@@ -528,21 +528,21 @@ await scenario(u, 'Android : exporter, ouvrir, partager et imprimer', async () =
 });
 
 await scenario(u, 'Android : la touche Retour ferme ce qui est ouvert, puis revient à l’accueil', async () => {
-  assert.equal(await retour(), true); assert.equal(await page.$('.modal'), null, 'fenêtre fermée');
+  assert.equal(await retour(), true); assert.equal(await page.locator('.modal').count(), 0, 'fenêtre fermée');
   assert.equal(await page.evaluate(() => window.essai.veil), false);
   await page.tap('[data-testid=sim]'); await retour(); await page.waitForSelector('[data-testid=sim]:has-text("Simuler")');
   await page.tap('[data-tool=wire]'); await retour(); assert.equal(await page.getAttribute('[data-tool=select]', 'aria-pressed'), 'true');
   const f = (await u.saved()).folios[1], s = f.syms.find((x) => x.tag === 'S2');
   await u.tap(s.x, s.y + 30); await page.waitForSelector('.selbar');
-  await page.tap('[data-testid=props]'); await retour(); assert.equal(await page.$('.inspector'), null);
-  await retour(); assert.equal(await page.$('.selbar'), null, 'sélection levée');
+  await page.tap('[data-testid=props]'); await retour(); assert.equal(await page.locator('.inspector').count(), 0);
+  await retour(); assert.equal(await page.locator('.selbar').count(), 0, 'sélection levée');
   await page.tap('[data-panel=mine]'); await page.tap('[data-testid=new-symbol]');
   await retour(); assert.ok(await page.$('.creator'), 'un symbole en cours ne se perd pas sur un seul Retour');
-  await retour(); assert.equal(await page.$('.creator'), null);
+  await retour(); assert.equal(await page.locator('.creator').count(), 0);
   await retour(); assert.ok(await page.$('.editor')); assert.match(await page.textContent('.toast'), /accueil/);
   await retour(); await page.waitForSelector('.home');
   await page.locator('.card[data-project] .ico').first().tap(); await page.waitForSelector('.menu');
-  assert.equal(await retour(), true); assert.equal(await page.$('.menu'), null);
+  assert.equal(await retour(), true); assert.equal(await page.locator('.menu').count(), 0);
   assert.equal(await retour(), false, 'plus rien à fermer : la tablette reprend la main');
 });
 
@@ -550,7 +550,7 @@ await scenario(u, 'Android : après un plantage, l’accueil s’ouvre au lieu d
   await page.tap('.card[data-project] .pic'); await page.waitForSelector('.editor'); await u.saved();
   await page.reload(); await page.waitForSelector('.editor');
   await page.evaluate(() => { location.hash = 'accueil'; }); await page.reload();
-  await page.waitForSelector('.card[data-project]'); assert.equal(await page.$('.editor'), null);
+  await page.waitForSelector('.card[data-project]'); assert.equal(await page.locator('.editor').count(), 0);
 });
 await u.ctx.close();
 }
@@ -665,7 +665,113 @@ await scenario(u, 'le modèle hydraulique vit avec sa commande électrique', asy
   await u.tap(s2.x, s2.y + 30); await course('A1', (l) => l > court + 30, 'la tige sort');
   const actifs = await page.$$eval('.simbar .act', (e) => e.map((x) => x.textContent));
   for (const t of ['KM1', 'M1', 'P1', 'YV1']) assert.ok(actifs.includes(t), `${t} en service : ${actifs}`);
-  assert.equal(await page.$('.simbar .warn'), null); await u.shot('64-hydraulique');
+  assert.equal(await page.locator('.simbar .warn').count(), 0); await u.shot('64-hydraulique');
+  await page.tap('[data-testid=sim]');
+});
+await u.ctx.close();
+}
+
+async function programme() {
+const u = await open(), { page } = u;
+const partie = async (i = 0, k = 0) => (await u.saved()).progs[k].parts[i];
+/** Ladder écrit en court : « I0.0 / Q0.0 » pour un contact fermé, « [a | b] » pour des branches. */
+const court = (n) => (n.k === 'it' ? `${{ no: '', nc: '/', out: '(', set: 'S(', ton: 'TON ' }[n.op] ?? `${n.op} `}${n.v ?? '?'}${n.a ? ` ${n.a}` : ''}${/out|set/.test(n.op) ? ')' : ''}` : n.k === 'ser' ? n.n.map(court).join(' ') : `[${n.n.map(court).join(' | ')}]`);
+const reseau = async (i = 0) => court((await partie()).rungs[i].net);
+const item = (op, i = 0) => page.locator(`[data-item][data-op=${op}]`).nth(i);
+const pose = async (op, v) => { await page.tap(`[data-insert=${op}]`); if (v) await page.tap(`[data-var="${v}"]`); };
+/** Appuie au doigt sur un élément de l'écran, le temps de `fn`. */
+const appui = async (sel, fn) => { const r = await sel.boundingBox(), c = await u.ctx.newCDPSession(page); await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: r.x + r.width / 2, y: r.y + r.height / 2 }] }); await page.waitForTimeout(200); await fn?.(); await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(200); };
+
+await scenario(u, 'Ladder : un départ avec auto-maintien, écrit au doigt', async () => {
+  await page.tap('[data-testid=new-project]'); await page.waitForSelector('.editor');
+  await page.tap('[data-panel=prog]'); await page.tap('.panel [data-sym="s7-1214-dcr"]');
+  await page.tap('[data-new=lad]'); await page.waitForSelector('[data-testid=prog]');
+  await pose('no', 'I0.0'); await pose('out', 'Q0.0');
+  assert.equal(await reseau(), 'I0.0 (Q0.0)');
+  await item('no').tap(); await page.tap('[data-testid=branch]'); await pose('no', 'Q0.0');
+  assert.equal(await reseau(), '[I0.0 | Q0.0] (Q0.0)');
+  await item('no').tap(); await item('out').tap(); await page.tap('[data-spot=before]'); await pose('nc', 'I0.1');
+  assert.equal(await reseau(), '[I0.0 | Q0.0] /I0.1 (Q0.0)');
+  // Le contact à ouverture devient un contact à fermeture, puis change de place.
+  await page.tap('.tune .seg button:has-text("NO")'); await page.tap('[aria-label="Déplacer à gauche"]');
+  assert.equal(await reseau(), 'I0.1 [I0.0 | Q0.0] (Q0.0)');
+  await page.tap('[data-testid=add-rung]'); await pose('ton'); await page.tap('[data-dur="5000"]'); await pose('set'); await page.tap('[data-testid=new-mem]');
+  assert.equal(await reseau(1), 'TON T1 5s S(M10.0)');
+  await u.shot('70-ladder');
+  await page.tap('[data-testid=undo]'); await page.tap('[data-testid=undo]'); await page.tap('[data-testid=undo]'); await page.tap('[data-testid=redo]');
+  assert.equal(await reseau(1), 'TON T1 5s');
+  await page.tap('[data-testid=rung-menu-2]'); await page.tap('.menu-p .danger');
+  assert.equal((await partie()).rungs.length, 1);
+});
+
+await scenario(u, 'un programme montre ses défauts et y conduit', async () => {
+  await pose('ctu');
+  await page.tap('.prog-s', { position: { x: 5, y: 5 } });
+  await page.waitForSelector('.tune .issues .error');
+  await page.tap('.tune .issues .error'); await page.waitForSelector('[data-slot=a]');
+  await page.tap('[data-testid=prog-delete]'); await page.waitForSelector('.tune .ok-line, .tune .issues');
+  assert.equal(await page.locator('.tune .issues .error').count(), 0);
+  // Sans schéma autour de lui, l'automate tourne et ses entrées se règlent au doigt.
+  await page.tap('[data-testid=sim]'); await page.waitForTimeout(200);
+  const fermes = () => page.locator('.rungs rect[fill="#00a05a"]').count(), repos = await fermes();
+  await appui(item('no', 1), async () => assert.ok((await fermes()) > repos, 'le contact se ferme'));
+  await page.tap('[data-testid=sim]');
+});
+
+await scenario(u, 'GRAFCET : étapes, action, réceptivité, choix et renvoi au doigt', async () => {
+  await page.tap('[data-panel=prog]'); await page.tap('[data-new=sfc]'); await page.waitForSelector('[data-hit][data-kind=step]');
+  const g = async () => { const f = (s) => s.map((n) => (n.k === 'step' ? `${n.init ? '((' : '('}${n.n}${n.acts.map((a) => ` ${a.k} ${a.v ?? '?'}`).join('')})` : n.k === 'tr' ? `-${n.c}-` : n.k === 'go' ? `>${n.to}` : `${n.k === 'or' ? 'OU' : 'ET'}[${n.b.map(f).join(' | ')}]`)).join(' '); return f((await partie(1)).seq); };
+  const debut = await g();
+  assert.match(debut, /^\(\(0\)/);
+  await page.locator('[data-kind=step][data-n="0"]').tap(); await page.tap('[data-tool-sfc=step]');
+  const apres = await g();
+  assert.notEqual(apres, debut);
+  // La réceptivité se compose avec les touches : I0.0 et non I0.1.
+  await page.locator('[data-kind=tr]').first().tap(); await page.tap('.tune [data-var="I0.0"]'); await page.tap('[data-key="."]'); await page.tap('[data-key="/"]'); await page.tap('.tune [data-var="I0.1"]');
+  await page.tap('.tune [aria-label=Fermer]');
+  assert.match(await g(), /-I0\.0 \. \/I0\.1-/);
+  await page.locator('[data-kind=step]').nth(1).tap(); await page.tap('[data-tool-sfc=act]'); await page.tap('.tune [data-var="Q0.1"]');
+  assert.match(await g(), /on Q0\.1/);
+  await page.locator('[data-kind=tr]').first().tap(); await page.tap('[data-tool-sfc=or]');
+  assert.match(await g(), /OU\[/);
+  await u.shot('71-grafcet');
+  await page.tap('.prog-s', { position: { x: 5, y: 5 } });
+});
+
+await scenario(u, 'la table des variables nomme les entrées et les mémoires', async () => {
+  await page.tap('[data-testid=vars]');
+  await page.fill('[data-var-row="I0.0"] input >> nth=0', 'Marche'); await page.press('[data-var-row="I0.0"] input >> nth=0', 'Enter');
+  await page.fill('[data-var-row="I0.0"] input >> nth=1', 'Bouton vert'); await page.press('[data-var-row="I0.0"] input >> nth=1', 'Enter');
+  assert.deepEqual((await u.saved()).progs[0].vars['I0.0'], { n: 'Marche', c: 'Bouton vert' });
+  await u.shot('72-variables');
+  await page.tap('[data-testid=vars]');
+  assert.ok((await page.textContent('.rungs, .prog .sfc')).includes('Marche'));
+});
+
+await scenario(u, 'simulation : le schéma et le Ladder se répondent, côte à côte', async () => {
+  await page.tap('.home-b'); await page.waitForSelector('.home'); await page.tap('[data-template=s7-ladder]'); await page.waitForSelector('.editor');
+  await page.tap('[data-tab]'); await page.tap('[data-testid=split]'); await page.tap('[data-testid=sim]'); await page.waitForTimeout(300);
+  const en = async () => (await page.$$eval('.act', (e) => e.map((x) => x.textContent))).sort().join();
+  assert.equal(await en(), '');
+  await appui(item('no'), async () => assert.equal(await en(), 'H1,KM1,M1'));
+  assert.equal(await en(), 'H1,KM1,M1', 'auto-maintien');
+  await u.shot('73-simulation');
+  // Le bouton d'arrêt du schéma, contact NF, arrête le convoyeur.
+  const f = (await u.saved()).folios[1], s1 = f.syms.find((s) => s.tag === 'S1');
+  await u.press(s1.x, s1.y + 30); assert.equal(await en(), ''); await u.release();
+  assert.equal(await en(), '');
+  await page.tap('[data-testid=sim]');
+});
+
+await scenario(u, 'simulation : un cycle GRAFCET complet avec les vérins', async () => {
+  await page.tap('.home-b'); await page.waitForSelector('.home'); await page.tap('[data-template=s7-grafcet]'); await page.waitForSelector('.editor');
+  await page.tap('[data-tab]'); await page.tap('[data-testid=sim]'); await page.waitForTimeout(300);
+  const active = () => page.$$eval('.sfc [data-on]', (e) => e.map((x) => x.querySelector('text').textContent).join());
+  assert.equal(await active(), '0');
+  await appui(page.locator('[data-kind=tr]').first());
+  const vu = new Set();
+  for (let i = 0; i < 200 && !(vu.has('5') && (await active()) === '0'); i++) { vu.add(await active()); await page.waitForTimeout(60); if (i === 12) await u.shot('74-grafcet-sim'); }
+  assert.deepEqual([...vu].filter((x) => x !== '0').sort(), ['1', '2', '3', '4', '5']);
   await page.tap('[data-testid=sim]');
 });
 await u.ctx.close();
@@ -674,12 +780,12 @@ await u.ctx.close();
 async function modeles() {
 const u = await open(), { page } = u;
 await scenario(u, 'tous les modèles s’ouvrent, se vérifient et se simulent', async () => {
-  for (const id of ['direct', 'reverse', 'star', 'plc', 'pneumatic', 'hydraulic', 'arduino', 'esp32', 'twoway', 'building']) {
+  for (const id of ['direct', 'reverse', 'star', 's7-ladder', 's7-grafcet', 'plc', 'pneumatic', 'hydraulic', 'arduino', 'esp32', 'twoway', 'building']) {
     await page.tap(`[data-template=${id}]`); await page.waitForSelector('.editor');
     await page.tap('[data-testid=check]'); await page.waitForSelector('.ok-box'); await page.tap('.modal [aria-label=Fermer]');
     await u.shot(`30-${id}`);
     await page.tap('[data-testid=sim]'); await page.waitForTimeout(200);
-    assert.equal(await page.$('.simbar .short'), null, `${id} : court-circuit`);
+    assert.equal(await page.locator('.simbar .short').count(), 0, `${id} : court-circuit`);
     await u.shot(`31-${id}-sim`);
     await page.tap('.home-b'); await page.waitForSelector('.home');
   }
@@ -793,7 +899,7 @@ async function tuiles() {
 }
 
 const ecrans = [['portrait', { width: 820, height: 1180 }, {}], ['paysage sombre', { width: 1180, height: 820 }, { colorScheme: 'dark' }], ['telephone', { width: 400, height: 800 }, {}]];
-const groupes = { edition, dossier, ensembles, fluides, android, modeles, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
+const groupes = { edition, dossier, ensembles, fluides, programme, android, modeles, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
 const choix = process.env.ONLY?.split(',') ?? Object.keys(groupes);
 await Promise.all(choix.map((g) => groupes[g]()));
 

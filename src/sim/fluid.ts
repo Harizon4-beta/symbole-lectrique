@@ -233,6 +233,7 @@ export class FluidSim {
 
   /** Avance de `dt` secondes. */
   step(dt: number) {
+    if (!(dt > 0)) return;
     let dirty = this.place(dt) || this.fresh;
     for (const c of this.circuits) {
       const sig = c.elems.map((e) => `${e.part.pos}${e.part.free.size}${e.k === 'cyl' ? e.part.at : ''}`).join();
