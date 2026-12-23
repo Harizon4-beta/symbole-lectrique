@@ -13,133 +13,235 @@ export const MODELS: Record<Model, Spec> = {
   s3m: { esp: true, pins: S3, adc: span(1, 20), pwm: S3, adcMax: 4095 },
 };
 
+/**
+ * Appareil du schéma raccordé à une broche. `kind` : son symbole ; `n` : la borne raccordée ; `on` : il est alimenté ; `at`, `says` : réglage choisi au doigt,
+ * par exemple 2 et « 25 °C · 60 % » ; `far` : une résistance les sépare.
+ */
+export interface Part { id: string; tag: string; kind: string; n: string; on: boolean; at: number; says: string; far: boolean; volts(n: string): number }
 /** Ce que le schéma offre à la carte. Les broches sont désignées par leur numéro dans le programme : A0 est la broche 14 d'un Arduino UNO. */
 export interface Wires {
   /** Niveau lu sur une broche : 0 ou 1. */
   level(pin: number): number;
   /** Tension d'une broche, de 0 à 1 par rapport à l'alimentation. */
   volts(pin: number): number;
+  /** Une broche commandée agit-elle sur une broche lue, à travers un clavier par exemple ? */
+  linked(out: number, pin: number): boolean;
+  parts(pin: number): Part[];
+  /** Impulsions qui arrivent sur une broche. */
+  beat(pin: number): Port | undefined;
 }
-/** Broche telle que le programme la commande. `v` : niveau de 0 à 1 ; entre les deux, des impulsions de fréquence `hz`. `end` : fin d'un son, en µs. */
-export interface Port { mode: 'in' | 'up' | 'down' | 'out'; v: number; hz?: number; deg?: number; end?: number }
-interface Wave { rises: number[]; since: number; high: number; from: number }
+/** Carte posée seule sur la table. */
+export const BARE: Wires = { level: () => 0, volts: () => 0, linked: () => false, parts: () => [], beat: () => undefined };
+/**
+ * Broche telle que le programme la commande. `v` : niveau de 0 à 1 ; entre les deux, des impulsions de fréquence `hz`. `deg` : angle demandé à un servomoteur ;
+ * `tag` : liaison de données ; `at` : instant de la dernière impulsion ; `end` : fin d'un son, en µs.
+ */
+export interface Port { m: 'in' | 'up' | 'down' | 'out'; v: number; hz?: number; deg?: number; tag?: string; at?: number; end?: number }
+/** Ce que montre un écran : l'image d'un module, à dessiner sur le schéma. */
+export type Screen =
+  | { k: 'lcd'; cols: number; rows: number; cells: number[]; cg: number[]; light: boolean; cursor: number }
+  | { k: 'dots'; w: number; h: number; bits: Uint8Array; invert: boolean }
+  | { k: 'digits'; segs: number[]; bright: number }
+  | { k: 'leds'; rgb: string[] };
+interface Edge { t: number; v: number }
 interface Uart { n: number; baud: number; busy: number; log: string; count: number; input: number[] }
 interface Watch { f: number; mode: number; was: number }
+type M = Vm<Board>;
+const same = (a: Port | undefined, b: Port) => !!a && a.m === b.m && a.v === b.v && a.hz === b.hz && a.deg === b.deg && a.tag === b.tag;
+/** Durée d'écho d'un capteur à ultrasons, en µs par centimètre, et sans obstacle. */
+const ECHO = 58.3, NO_ECHO = 38000;
 
 export class Board {
   readonly spec: Spec;
+  /** Commande de chaque broche, et ce qu'en voit le schéma : des changements rapprochés y deviennent des impulsions. */
   readonly ports = new Map<number, Port>();
-  /** Une broche a changé depuis le dernier calcul du schéma. */
-  dirty = false;
+  private shown = new Map<number, Port>();
+  /** Broches changées depuis le dernier calcul du schéma. */
+  private dirty = new Set<number>();
+  /** Broches lues par le programme ; vrai si c'est pour en mesurer la tension. */
+  readonly inputs = new Map<number, boolean>();
+  /** Le schéma a déjà été recalculé bien des fois pendant cette tranche de temps : on lit ce que l'on sait. */
+  calm = false;
   adc: number;
   /** Suites de nombres au hasard : celle d'une carte Arduino, et celle d'un ESP32 après randomSeed(). */
   seed = 1; wide = 1n; seeded = false; dice = 1;
-  private waves = new Map<number, Wave>();
+  /** Écrans et bornes commandées à travers un module. `rev` change avec eux. */
+  readonly screens = new Map<string, Screen>();
+  readonly outs = new Map<string, Map<string, Port>>();
+  rev = 0;
+  /** Objets d'un croquis tenus par une bibliothèque : `at` est leur adresse. */
+  readonly kept = new Map<string, unknown>();
+  private edges = new Map<number, Edge[]>();
   private watched = new Map<number, Watch>();
   private uarts = new Map<number, Uart>();
+  private sinks = new Map<number, (m: M, s: string) => void>();
+  private queues = new Map<number, number[]>();
   private bits = new Map<number, number>();
 
-  constructor(readonly model: Model, readonly wires: Wires) { this.spec = MODELS[model]; this.adc = this.spec.adcMax; }
+  constructor(readonly model: Model, readonly wires: Wires = BARE) { this.spec = MODELS[model]; this.adc = this.spec.adcMax; }
   reset() {
-    this.ports.clear(); this.waves.clear(); this.watched.clear(); this.uarts.clear(); this.bits.clear();
-    this.dirty = true; this.adc = this.spec.adcMax; this.seed = this.dice = 1; this.wide = 1n; this.seeded = false;
+    for (const l of [this.ports, this.shown, this.dirty, this.inputs, this.screens, this.outs, this.kept, this.edges, this.watched, this.uarts, this.sinks, this.queues, this.bits]) l.clear();
+    this.adc = this.spec.adcMax; this.seed = this.dice = 1; this.wide = 1n; this.seeded = this.calm = false; this.rev++;
   }
 
   /* ── Broches ── */
-  private port(m: Vm<Board>, pin: number): Port {
+  private port(m: M, pin: number): Port {
     let p = this.ports.get(pin);
     if (!p) {
-      this.ports.set(pin, p = { mode: 'in', v: 0 });
+      this.ports.set(pin, p = { m: 'in', v: 0 }); this.dirty.add(pin);
       if (!this.spec.pins.includes(pin)) m.hint(this.spec.esp && (pin === 30 || pin === 97) ? `LED_BUILTIN désigne une LED RGB que cette carte n’a pas toujours : ${this.model === 'c3' ? 'la petite LED bleue est sur la broche 8, et s’allume avec LOW' : 'indiquez le numéro de la broche'}` : `La broche ${pin} n’existe pas sur cette carte`);
     }
     return p;
   }
-  private set(m: Vm<Board>, pin: number, p: Port) {
-    const was = this.port(m, pin);
-    if (was.mode === p.mode && was.v === p.v && was.hz === p.hz && was.deg === p.deg) { was.end = p.end; return; }
-    this.ports.set(pin, p); this.dirty = true;
-  }
-  mode(m: Vm<Board>, pin: number, k: number) {
+  /** Commande une broche. */
+  set(m: M, pin: number, p: Port) { const was = this.port(m, pin); this.ports.set(pin, p); if (!same(was, p)) this.dirty.add(pin); }
+  /** Broche vue par le schéma. */
+  seen(pin: number): Port | undefined { return this.shown.get(pin); }
+  mode(m: M, pin: number, k: number) {
     const p = this.port(m, pin), mode = this.spec.esp ? (k & 2 ? 'out' : k & 4 ? 'up' : k & 8 ? 'down' : 'in') : k === 1 ? 'out' : k === 2 ? 'up' : 'in';
-    this.set(m, pin, { mode, v: mode === 'out' ? (p.v >= 0.5 || p.mode === 'up' ? (this.spec.esp && p.mode !== 'out' ? 0 : 1) : 0) : 0 });
+    this.set(m, pin, { m: mode, v: mode === 'out' ? (p.v >= 0.5 || p.m === 'up' ? (this.spec.esp && p.m !== 'out' ? 0 : 1) : 0) : 0 });
   }
-  write(m: Vm<Board>, pin: number, v: number) {
+  write(m: M, pin: number, v: number) {
     const p = this.port(m, pin);
-    if (p.mode !== 'out') {
+    if (p.m !== 'out') {
       m.hint(`La broche ${this.label(pin)} n’est pas une sortie : ajoutez pinMode(${this.label(pin)}, OUTPUT) dans setup()`);
       // Sur une carte Arduino, écrire 1 sur une entrée branche seulement sa résistance de rappel.
-      if (!this.spec.esp) this.set(m, pin, { mode: v ? 'up' : 'in', v: 0 });
+      if (!this.spec.esp) this.set(m, pin, { m: v ? 'up' : 'in', v: 0 });
       return;
     }
-    if (p.v !== v) this.edge(m, pin, v);
-    this.set(m, pin, { mode: 'out', v });
+    if (p.v === v && !p.hz) return;
+    let l = this.edges.get(pin);
+    if (!l) this.edges.set(pin, l = []);
+    if (l.length > 160) l.splice(0, 80);
+    l.push({ t: m.us, v });
+    this.set(m, pin, { m: 'out', v });
   }
   /** Nom d'une broche dans le programme. */
-  private label(pin: number) { return !this.spec.esp && pin >= 14 ? `A${pin - 14}` : String(pin); }
-  read(m: Vm<Board>, pin: number): number | typeof AGAIN {
+  label(pin: number) { return !this.spec.esp && pin >= 14 ? `A${pin - 14}` : String(pin); }
+  read(m: M, pin: number): number | typeof AGAIN {
     const p = this.port(m, pin);
-    if (p.mode === 'out') return p.v >= 0.5 ? 1 : 0;
-    if (this.stale(m)) return AGAIN;
-    return this.wires.level(pin);
+    if (p.m === 'out') return p.v >= 0.5 ? 1 : 0;
+    if (!this.inputs.has(pin)) this.inputs.set(pin, false);
+    if (this.stale(m, pin)) return AGAIN;
+    const e = this.echo(m, pin);
+    return e ? Number(m.us >= e.from && m.us < e.to) : this.wires.level(pin);
   }
-  /** Le schéma doit être recalculé avant de lire une entrée. */
-  private stale(m: Vm<Board>) { if (!this.dirty) return false; this.dirty = false; m.sync = true; return true; }
-  analog(m: Vm<Board>, pin: number): number | typeof AGAIN {
+  /** Le schéma doit être recalculé avant de lire cette broche : une autre, qui agit sur elle, vient de changer. */
+  private stale(m: M, pin: number) {
+    if (this.calm) return false;
+    for (const d of this.dirty) if (d === pin || this.wires.linked(d, pin)) { m.sync = true; return true; }
+    return false;
+  }
+  analog(m: M, pin: number): number | typeof AGAIN {
     const p = !this.spec.esp && pin < 14 ? pin + 14 : pin;
     if (!this.spec.adc.includes(p)) { m.hint(`La broche ${this.label(p)} ne sait pas mesurer une tension`); return 0; }
-    if (this.stale(m)) return AGAIN;
+    this.port(m, p); this.inputs.set(p, true);
+    if (this.stale(m, p)) return AGAIN;
     return Math.max(0, Math.min(this.adc, Math.round(this.wires.volts(p) * this.adc)));
   }
-  pwm(m: Vm<Board>, pin: number, v: number) {
-    if (this.spec.esp) { const b = this.bits.get(pin) ?? 8, top = 2 ** b - 1; this.set(m, pin, { mode: 'out', v: Math.max(0, Math.min(1, v / top)), hz: v > 0 && v < top ? this.ports.get(pin)?.hz ?? 1000 : undefined }); return; }
+  pwm(m: M, pin: number, v: number) {
+    this.edges.delete(pin);
+    if (this.spec.esp) { const b = this.bits.get(pin) ?? 8, top = 2 ** b - 1; this.set(m, pin, { m: 'out', v: Math.max(0, Math.min(1, v / top)), hz: v > 0 && v < top ? this.ports.get(pin)?.hz ?? 1000 : undefined }); return; }
     const k = v === 255 ? 255 : v & 255;
-    if (!this.spec.pwm.includes(pin)) { m.hint(`La broche ${this.label(pin)} ne produit pas d’impulsions réglables : analogWrite n’y donne que 0 ou 1. Utilisez 3, 5, 6, 9, 10 ou 11`); this.set(m, pin, { mode: 'out', v: v >= 128 ? 1 : 0 }); return; }
-    this.waves.delete(pin);
-    this.set(m, pin, { mode: 'out', v: k / 255, hz: k > 0 && k < 255 ? (pin === 5 || pin === 6 ? 980 : 490) : undefined });
+    if (!this.spec.pwm.includes(pin)) { m.hint(`La broche ${this.label(pin)} ne produit pas d’impulsions réglables : analogWrite n’y donne que 0 ou 1. Utilisez 3, 5, 6, 9, 10 ou 11`); this.set(m, pin, { m: 'out', v: v >= 128 ? 1 : 0 }); return; }
+    if ((pin === 9 || pin === 10) && [...this.ports.values()].some((p) => p.deg !== undefined)) { m.hint(`Avec la bibliothèque Servo, analogWrite ne fonctionne plus sur les broches 9 et 10 : prenez 3, 5, 6 ou 11`); this.set(m, pin, { m: 'out', v: v >= 128 ? 1 : 0 }); return; }
+    this.set(m, pin, { m: 'out', v: k / 255, hz: k > 0 && k < 255 ? (pin === 5 || pin === 6 ? 980 : 490) : undefined });
   }
   resolution(pin: number, bits: number) { this.bits.set(pin, bits); }
-  attach(m: Vm<Board>, pin: number, hz: number, bits: number) { this.bits.set(pin, bits); this.set(m, pin, { mode: 'out', v: 0, hz }); return this.spec.pins.includes(pin); }
-  ledc(m: Vm<Board>, pin: number, duty: number) {
+  attach(m: M, pin: number, hz: number, bits: number) { this.bits.set(pin, bits); this.set(m, pin, { m: 'out', v: 0, hz }); return this.spec.pins.includes(pin); }
+  ledc(m: M, pin: number, duty: number) {
     if (!this.bits.has(pin)) { m.hint(`ledcWrite(${pin}, …) : appelez d’abord ledcAttach(${pin}, fréquence, bits)`); return false; }
     const top = 2 ** this.bits.get(pin)!;
-    this.set(m, pin, { mode: 'out', v: Math.min(1, duty >= top - 1 ? 1 : duty / top), hz: this.port(m, pin).hz });
+    this.set(m, pin, { m: 'out', v: Math.min(1, duty >= top - 1 ? 1 : duty / top), hz: this.port(m, pin).hz });
     return true;
   }
   duty(pin: number) { return Math.round((this.ports.get(pin)?.v ?? 0) * 2 ** (this.bits.get(pin) ?? 8)); }
-  tone(m: Vm<Board>, pin: number, hz: number, ms: number) { this.set(m, pin, hz ? { mode: 'out', v: 0.5, hz, end: ms ? m.us + ms * 1000 : undefined } : { mode: 'out', v: 0 }); }
-  pulse(m: Vm<Board>, _pin: number, _state: number, timeout: number): number { m.sleep(timeout); return 0; }
+  tone(m: M, pin: number, hz: number, ms: number) { this.edges.delete(pin); this.set(m, pin, hz ? { m: 'out', v: 0.5, hz, tag: `${hz} Hz`, end: ms ? m.us + ms * 1000 : undefined } : { m: 'out', v: 0 }); }
 
-  /** Changement d'une sortie : retient les plus récents, pour reconnaître des impulsions. */
-  private edge(m: Vm<Board>, pin: number, v: number) {
-    let w = this.waves.get(pin);
-    if (!w) this.waves.set(pin, w = { rises: [], since: m.us, high: 0, from: m.us });
-    if (v) { w.rises.push(m.us); if (w.rises.length > 400) w.rises.shift(); } else w.high += m.us - w.since;
-    w.since = m.us;
+  /** Impulsion reçue, en µs : écho d'un capteur à ultrasons, ou signal d'une autre broche. */
+  pulse(m: M, pin: number, state: number, timeout: number): number {
+    if (this.port(m, pin).m === 'out') m.hint(`pulseIn mesure une entrée : la broche ${this.label(pin)} est une sortie`);
+    if (!this.inputs.has(pin)) this.inputs.set(pin, false);
+    const e = this.echo(m, pin), b = e ? undefined : this.wires.beat(pin), w = b?.hz ? (state ? b.v : 1 - b.v) * (1e6 / b.hz) : 0;
+    if (e && state && e.to - e.from <= timeout && e.from >= m.us) { m.sleep(e.to - m.us); return Math.round(e.to - e.from); }
+    if (w && w < timeout) { m.sleep(1e6 / b!.hz!); return Math.round(w); }
+    if (!e) {
+      const p = this.near(pin, 'sn-sr04');
+      if (p?.n === 'ECHO') m.hint(p.on ? `Le capteur ${p.tag} n’a pas reçu d’impulsion sur TRIG : mettez TRIG à HIGH pendant 10 µs, puis à LOW, juste avant pulseIn` : `Le capteur ${p.tag} n’est pas alimenté`);
+      else if (p) m.hint(`pulseIn lit la broche ${this.label(pin)}, raccordée à ${p.n} : ECHO est sur une autre broche`);
+    }
+    m.sleep(timeout);
+    return 0;
+  }
+  /** Écho en cours sur une broche raccordée à un capteur à ultrasons : de quand à quand elle est à 1. */
+  private echo(m: M, pin: number): { from: number; to: number } | undefined {
+    const p = this.wires.parts(pin).find((x) => x.kind === 'sn-sr04' && x.n === 'ECHO');
+    if (!p?.on) return undefined;
+    for (const [q, l] of this.edges) {
+      const e = l[l.length - 1];
+      if (!e || e.v || l.length < 2 || m.us - e.t > 60000 || !this.wires.parts(q).some((x) => x.id === p.id && x.n === 'TRIG')) continue;
+      if (this.spec.esp && !p.far) m.hint(`ECHO de ${p.tag} sort du 5 V, trop pour une broche d’ESP32 : placez un diviseur de tension (1 kΩ et 2 kΩ)`);
+      const cm = numbers(p.says)[0], us = cm === undefined ? NO_ECHO : cm * ECHO;
+      return { from: e.t + 450, to: e.t + 450 + us };
+    }
+    return undefined;
+  }
+
+  /* ── Ce que voit le schéma ── */
+  /** À la fin d'une tranche de temps. Vrai si le schéma doit être recalculé. */
+  settle(m: M): boolean {
+    let moved = false;
+    for (const [pin, p] of this.ports) if (p.end && m.us >= p.end) this.set(m, pin, { m: 'out', v: 0 });
+    for (const pin of new Set([...this.dirty, ...this.edges.keys()])) {
+      const p = this.waves(pin, m.us) ?? this.ports.get(pin)!;
+      if (same(this.shown.get(pin), p)) { this.shown.set(pin, p); continue; }
+      this.shown.set(pin, p); moved = true;
+    }
+    this.dirty.clear();
+    return moved;
+  }
+  /** Changements assez rapprochés pour former des impulsions : avance d'un moteur pas à pas, variation de lumière faite à la main… */
+  private waves(pin: number, now: number): Port | undefined {
+    const l = this.edges.get(pin), p = this.ports.get(pin)!;
+    if (!l || l.length < 3 || p.m !== 'out' || p.hz) return undefined;
+    const near = l.filter((e) => e.t >= now - 150000), up = near.filter((e) => e.v).length > 1 ? near : l.slice(-4), a = up.findIndex((e) => e.v), z = up.length - 1 - [...up].reverse().findIndex((e) => e.v);
+    if (a < 0 || z <= a) return undefined;
+    let high = 0, n = 0;
+    for (let i = a; i < z; i++) if (up[i].v) { high += up[i + 1].t - up[i].t; n++; }
+    const each = (up[z].t - up[a].t) / n, on = high / n;
+    // Un clignotement lent se voit tel quel ; une impulsion brève, même lente, ne se verrait pas.
+    if (!each || each > 5e5 || now - l[l.length - 1].t > 1.5 * each + 12000 || (each > 5e4 && on >= 8000 && each - on >= 8000)) return undefined;
+    // Une broche qui sert à en lire une autre garde son niveau réel.
+    for (const q of this.inputs.keys()) if (q !== pin && this.wires.linked(pin, q)) return undefined;
+    const hz = Number((1e6 / each).toPrecision(3));
+    return { m: 'out', v: Math.max(0.001, Math.min(0.999, Number((on / each).toPrecision(3)))), hz, tag: `${Math.round(hz)} Hz`, at: up[z].t };
   }
 
   /* ── Interruptions ── */
-  watch(m: Vm<Board>, n: number, f: number, mode: number) {
+  watch(m: M, n: number, f: number, mode: number) {
     const pin = this.spec.esp ? n : n === 0 ? 2 : n === 1 ? 3 : -1;
     if (pin < 0) { m.hint('Cette broche ne déclenche pas d’interruption : sur cette carte, seules 2 et 3 le peuvent, avec digitalPinToInterrupt(2)'); return; }
-    if (f) this.watched.set(pin, { f, mode, was: this.wires.level(pin) }); else this.watched.delete(pin);
+    if (!f) { this.watched.delete(pin); return; }
+    this.port(m, pin);
+    if (!this.inputs.has(pin)) this.inputs.set(pin, false);
+    this.watched.set(pin, { f, mode, was: -1 });
   }
   /** Regarde les broches surveillées, après un calcul du schéma. */
-  poll(m: Vm<Board>) {
+  poll(m: M) {
     const [change, fall, rise] = this.spec.esp ? [3, 2, 1] : [1, 2, 3];
     for (const [pin, w] of this.watched) {
-      const v = this.wires.level(pin);
-      if (v === w.was) continue;
+      const v = this.wires.level(pin), was = w.was;
       w.was = v;
-      if (w.mode === change || w.mode === (v ? rise : fall)) m.interrupt(w.f);
+      if (was >= 0 && v !== was && (w.mode === change || w.mode === (v ? rise : fall))) m.interrupt(w.f);
     }
   }
 
   /* ── Liaison série ── */
   openSerial(at: number, n: number) { this.uarts.set(at, { n, baud: 0, busy: 0, log: '', count: 0, input: [] }); }
-  begin(m: Vm<Board>, at: number, baud: number) { const u = this.uarts.get(at); if (u) { u.baud = baud; u.busy = m.us; } }
-  print(m: Vm<Board>, at: number, s: string) {
+  begin(m: M, at: number, baud: number) { const u = this.uarts.get(at); if (u) { u.baud = baud; u.busy = m.us; } }
+  print(m: M, at: number, s: string) {
     const u = this.uarts.get(at);
-    if (!u) return;
+    if (!u) { this.sinks.get(at)?.(m, s); return; }
     if (!u.baud) { m.hint('Rien ne s’affiche : ajoutez Serial.begin(9600); dans setup()'); return; }
     u.log = (u.log + s).slice(-20000); u.count += s.length;
     // La carte envoie les caractères un par un : quand sa réserve de 64 caractères est pleine, le programme attend.
@@ -147,9 +249,20 @@ export class Board {
     u.busy = Math.max(u.busy, m.us) + s.length * each;
     if (u.busy - m.us > 64 * each) m.sleep(u.busy - m.us - 64 * each);
   }
-  flush(m: Vm<Board>, at: number) { const u = this.uarts.get(at); if (u) m.sleep(u.busy - m.us); }
-  input(_m: Vm<Board>, at: number): number[] { return this.uarts.get(at)?.input ?? []; }
+  /** Fait suivre à une bibliothèque ce que le croquis écrit sur l'objet rangé en `at` : écran, liaison I2C… `queue` : ce qu'il y lira. */
+  route(at: number, sink: (m: M, s: string) => void, queue?: number[]) { this.sinks.set(at, sink); if (queue) this.queues.set(at, queue); }
+  flush(m: M, at: number) { const u = this.uarts.get(at); if (u) m.sleep(u.busy - m.us); }
+  input(_m: M, at: number): number[] { return this.uarts.get(at)?.input ?? this.queues.get(at) ?? []; }
   /** Moniteur série : le port de la prise USB. */
   get usb(): Uart | undefined { for (const u of this.uarts.values()) if (!u.n) return u; return undefined; }
   typed() { return !!this.usb?.input.length; }
+
+  /* ── Appareils raccordés ── */
+  /** Appareil d'une de ces sortes raccordé à la broche. */
+  near(pin: number, ...kinds: string[]): Part | undefined { return this.wires.parts(pin).find((p) => kinds.includes(p.kind)); }
+  /** Garde un objet d'une bibliothèque d'un appel à l'autre. */
+  keep<T>(key: string, make: () => T): T { let v = this.kept.get(key) as T | undefined; if (v === undefined) this.kept.set(key, v = make()); return v; }
+  show(id: string, s: Screen) { this.screens.set(id, s); this.rev++; }
 }
+/** Nombres écrits dans le réglage d'un capteur : « 25 °C · 60 % » donne 25 et 60. */
+export const numbers = (s: string) => (s.match(/[-−]?\d+(?:,\d+)?/g) ?? []).map((n) => Number(n.replace('−', '-').replace(',', '.')));

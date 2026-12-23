@@ -2,8 +2,10 @@ import type { Gate, Project, Range, Sim, SimContact, Source } from '../model/typ
 import { lockEnds } from '../model/devices';
 import { buildNetlist, normTag, type Netlist, type NetSym, type UnionFind } from '../model/netlist';
 import { isS7, wiring } from '../plc/io';
+import type { Screen } from '../ino/board';
 import { FluidSim, type FluidFrame } from './fluid';
 import { fromWord, FULL, ProgSim, toWord, type Drive, type Live } from './prog';
+import { rails, Reach } from './reach';
 import { advance, isOn, newGuard, type Guard } from './safety';
 
 type Cx = [number, number];
@@ -33,8 +35,10 @@ export interface SimFrame {
   progs: Map<string, Live>;
   /** course des organes mobiles (vérins, tiroirs), de -1 à 1 */
   moves: Map<string, number>;
+  /** images des écrans, afficheurs et rubans de LED commandés par un croquis */
+  screens: Map<string, Screen>;
 }
-export const EMPTY_FRAME: SimFrame = { on: new Map(), lit: new Map(), motors: new Map(), readings: new Map(), wires: new Map(), short: null, warnings: [], timers: new Map(), pins: new Map(), progs: new Map(), moves: new Map() };
+export const EMPTY_FRAME: SimFrame = { on: new Map(), lit: new Map(), motors: new Map(), readings: new Map(), wires: new Map(), short: null, warnings: [], timers: new Map(), pins: new Map(), progs: new Map(), moves: new Map(), screens: new Map() };
 
 interface CoilState { live: boolean; tOn: number; tOff: number; latched: boolean }
 /** Variateur ou démarreur piloté par son bornier : sous tension, ordre de marche reçu, début de rampe. */
@@ -48,6 +52,10 @@ const R_PIN = 40, I_PIN = 0.04, R_PULL = 1e6, R_UP = 4e4;
 const R_AI = { cpu: 1e5, u: 1e7, i: 280 }, U_AQ = 12;
 /** Courant à partir duquel une LED éclaire, et courant qui la détruit. */
 const I_LED = 5e-4, I_MAX = 0.03;
+/** Nombre de calculs du schéma qu'un croquis peut demander par cycle, et durée minimale d'un appui, en ms : un croquis ne regarde ses boutons que de temps en temps. */
+const SOLVES = 10, HOLD = 60;
+/** Temps après lequel un codeur gardé sous le doigt avance d'un autre cran, en ms. */
+const REPEAT = 400;
 
 const fr = (n: number, d: number) => String(Number(n.toFixed(d))).replace('.', ',');
 /** Tension en toutes lettres : « 3,3 V ». */
@@ -64,6 +72,8 @@ export function ohms(value?: string): number | undefined {
 
 /** Alimentation d'un appareil. À défaut de précision, une unité centrale accepte toute tension industrielle. */
 const supplyOf = (sim: Sim): Sim['feed'] => sim.feed ?? (sim.gpio ? { p: sim.gpio.hi, m: sim.gpio.lo, min: sim.gpio.max * 0.83, max: Infinity } : sim.plc?.cpu ? { p: 0, m: 1, min: 15, max: Infinity, ac: true } : undefined);
+/** Angle d'un servomoteur : demandé par sa bibliothèque, ou tiré de la durée des impulsions, de 544 à 2400 µs. */
+const angle = (d?: Drive) => { if (!d || d.deg !== undefined) return d?.deg; const us = d.hz && d.hz > 30 && d.hz < 340 ? (d.v * 1e6) / d.hz : 0; return us > 400 && us < 2700 ? Math.max(0, Math.min(180, ((us - 544) * 180) / 1856)) : undefined; };
 /** Commande d'une broche réglée au doigt : 0 entrée, 1 sortie à 1, 2 sortie à 0, 3 impulsions. */
 const BY_HAND: Drive[] = [{ m: 'in', v: 0 }, { m: 'out', v: 1 }, { m: 'out', v: 0 }, { m: 'out', v: 0.5 }];
 
@@ -141,7 +151,14 @@ export class Engine {
     }
     if (this.net.syms.some((x) => x.def.sim?.plc) || p.progs?.length) {
       const by = new Map(this.net.syms.map((x) => [x.s.id, x]));
-      this.prog = new ProgSim(p, (id, t, num) => this.sense(by.get(id)!, t, num), (id) => this.alive(by.get(id)!));
+      const reach = new Reach(this.net, {
+        on: (x) => { const f = supplyOf(x.def.sim ?? {}); return !f || (this.level(x, f.p, f.m) >= f.min * 0.9); },
+        at: (x) => this.user.get(this.key(x)) ?? 0, says: (x) => this.says(x), volts: (x, t) => this.level(x, t, supplyOf(x.def.sim ?? {})?.m),
+      });
+      this.prog = new ProgSim(p, {
+        read: (id, t, num) => this.sense(by.get(id)!, t, num), parts: (id, t) => reach.parts(by.get(id)!, t), linked: (id, a, b) => reach.linked(by.get(id)!, a, b),
+        beat: (id, t) => this.sol && this.pulses.get(this.sol.uf.find(by.get(id)!.nodes[t])),
+      }, (id) => this.alive(by.get(id)!));
     }
     if (this.net.syms.some((x) => x.def.sim?.fluid)) this.plumb();
     this.step(0);
@@ -187,7 +204,8 @@ export class Engine {
     if (!x || !by || this.led(x)) return;
     const k = this.key(x), v = this.user.get(k) ?? 0;
     if (by === 'gpio') { this.turnPin(x, ch); return; }
-    if (by === 'push') this.user.set(k, 1);
+    if (by === 'push') this.hold(x, [1]);
+    else if (by === 'pad') { if (!x.def.sim!.pad!.flat()[ch - 1]) return; this.hold(x, x.def.sim!.play?.[ch] ?? [ch]); }
     else if (by === 'level') { this.user.set(k, (v + 1) % stepsOf(x.def.sim!)); this.stable = null; }
     else if (by === 'pos3') this.user.set(k, (v + 1) % 3);
     else if (by === 'multi') this.user.set(k, v ^ (1 << ch));
@@ -195,9 +213,27 @@ export class Engine {
     if (x.def.sim!.light) this.stable = null;
     this.step(this.now);
   }
+  /** Boutons et touches sous le doigt : positions à parcourir, rang de la position en cours, instant de l'appui ; `up` : le doigt est levé. */
+  private held = new Map<string, { x: NetSym; seq: number[]; i: number; t: number; up?: boolean }>();
+  private hold(x: NetSym, seq: number[]) { this.held.set(x.s.id, { x, seq, i: 0, t: this.now }); this.user.set(this.key(x), seq[0]); this.stable = null; }
   release(id: string) {
-    const x = this.net.syms.find((n) => n.s.id === id);
-    if (x?.def.sim?.by === 'push') { this.user.set(this.key(x), 0); this.step(this.now); }
+    const h = this.held.get(id);
+    if (!h) return;
+    h.up = true;
+    this.fingers(false);
+    this.step(this.now);
+  }
+  /** Avance les touches tenues : un codeur passe d'une position à l'autre ; un bouton touché trop brièvement pour qu'un croquis le voie reste enfoncé un instant. */
+  private fingers(on = true) {
+    for (const [id, h] of this.held) {
+      const { x, seq } = h, many = seq.length > 1, k = this.key(x);
+      if (many ? on && h.i < seq.length : false) h.i++;
+      // Un codeur que l'on garde sous le doigt continue de tourner.
+      if (many && !h.up && this.now - h.t >= REPEAT) { h.i = 0; h.t = this.now - REPEAT / 2; }
+      const done = many ? h.i >= seq.length : !!h.up && (!this.prog?.cards.length || this.now - h.t >= HOLD), v = done ? 0 : seq[many ? h.i : 0];
+      if (this.user.get(k) !== v) { this.user.set(k, v); this.stable = null; }
+      if (done && h.up) this.held.delete(id);
+    }
   }
   /** Appareils qui réagissent à des impulsions envoyées par la broche `t` : moteur pas à pas, servomoteur… */
   private beaten(x: NetSym, t: number) {
@@ -261,7 +297,7 @@ export class Engine {
     return (by === 'slave' && this.coilTags.has(k)) || ((by === 'slave' || by === 'drive') && this.drives.has(k));
   }
   reset() {
-    this.tripped = null; this.stable = null;
+    this.tripped = null; this.stable = null; this.held.clear(); this.turns.clear();
     this.user.clear(); this.pins.clear(); this.gate.clear(); this.fed.clear(); this.levels.clear(); this.aq.clear();
     this.prog?.reset();
     for (const x of this.net.syms) if (x.def.sim) this.rest(x);
@@ -322,6 +358,11 @@ export class Engine {
     const v = this.levels.get(`${x.s.id}:${t}`) ?? 0;
     return !x.def.sim!.gpio ? v : num ? Math.max(0, Math.min(this.adc(x), Math.round(v * this.adc(x)))) : v >= 0.6 ? 1 : 0;
   }
+  /** Tension de la borne `t` au dernier calcul, par rapport à `m` ou à la terre. */
+  private level(x: NetSym, t: number, m?: number) { const s = this.sol; if (!s) return 0; const a = this.volt(s.uf, s.v, x, t); return (m === undefined ? a : sub(a, this.volt(s.uf, s.v, x, m)))[0]; }
+  private sol?: { uf: UnionFind; v: Volts };
+  /** Réglage d'un appareil à crans, tel qu'il s'affiche. */
+  private says(x: NetSym) { const { by, steps, pad } = x.def.sim ?? {}; return by === 'pad' ? pad!.flat()[(this.user.get(this.key(x)) ?? 0) - 1] ?? '' : by !== 'level' ? '' : Array.isArray(steps) ? steps[this.user.get(this.key(x)) ?? 0] : `${Math.round(100 * this.share(x))} %`; }
   /** Relève les entrées des automates et des cartes, une fois le régime établi. */
   private sample(uf: UnionFind, v: Volts) {
     for (const x of this.net.syms) {
@@ -361,28 +402,34 @@ export class Engine {
 
   /** Avance la simulation jusqu'à l'instant `t` (ms). */
   step(t: number): SimFrame {
-    const fl = this.fluid, pr = this.prog?.units.length ? this.prog : undefined, from = this.now;
-    if (!fl && !pr) return (this.frame = this.elec = this.run(t));
+    const fl = this.fluid, pr = this.prog?.any ? this.prog : undefined, from = this.now;
+    if (!fl && !pr) { if (this.held.size) { this.now = t; this.fingers(); } return (this.frame = this.elec = this.run(t)); }
     // Les vérins avancent par petits pas : leurs capteurs doivent être vus à temps par le schéma électrique.
     // Un programme fait un cycle toutes les 10 ms, et au moins un à chaque appui, aussi bref soit-il.
     const n = Math.max(pr ? 1 : 0, Math.min(400, Math.ceil((t - from) / (pr ? 10 : 50))));
     let e = n ? this.elec : this.run(t);
     for (let i = 1; i <= n; i++) {
+      if (this.held.size && t > from) { this.now = from + ((t - from) * i) / n; this.fingers(); }
       this.elec = e = this.run(from + ((t - from) * i) / n);
-      if (pr?.scan(this.now)) { this.stable = null; this.elec = e = this.run(this.now); }
+      // Un croquis peut commander une broche et lire aussitôt ce qui en résulte, comme pour un clavier : il attend alors le nouveau régime.
+      if (pr) for (let more = pr.scan(this.now), k = 1; more; more = pr.resume(this.now, k++ >= SOLVES)) { this.stable = null; this.elec = e = this.run(this.now); }
       fl?.step((t - from) / n / 1000);
     }
     this.elec = e;
-    if (e === this.last && fl?.frame === this.flow) return this.frame;
-    this.last = e; this.flow = fl?.frame;
+    const rev = pr?.rev ?? 0;
+    if (e === this.last && fl?.frame === this.flow && rev === this.rev) return this.frame;
+    this.last = e; this.flow = fl?.frame; this.rev = rev;
     const q = fl?.frame, both = <V>(a: Map<string, V>, b: Map<string, V>) => new Map([...a, ...b]);
     this.frame = {
       ...e, ...(q ? { wires: both(e.wires, q.wires), motors: both(e.motors, q.motors), readings: both(e.readings, q.readings), timers: both(e.timers, q.timers), moves: q.moves, warnings: [...e.warnings, ...q.warnings] } : {}),
-      ...(pr ? { progs: pr.live } : {}),
+      ...(pr ? { progs: pr.live, screens: pr.screens() } : {}),
     };
+    const notes = pr?.notes() ?? [];
+    if (notes.length) this.frame.warnings = [...this.frame.warnings, ...notes];
     return this.frame;
   }
   private last?: SimFrame;
+  private rev = 0;
 
   /** Régime électrique à l'instant `t`. */
   private run(t: number): SimFrame {
@@ -401,7 +448,7 @@ export class Engine {
       const short = this.findShort(uf);
       if (short) {
         this.tripped = short;
-        this.fed.clear(); this.levels.clear();
+        this.fed.clear(); this.levels.clear(); this.sol = undefined;
         this.coils.forEach((c) => { if (c.live) { c.live = false; c.tOff = t; } });
         this.drives.forEach((d) => { d.on = false; d.dir = 0; });
         this.guards.forEach((g) => { g.k1 = g.k2 = false; });
@@ -411,13 +458,14 @@ export class Engine {
       const changed = this.update(uf, volts);
       const next = [...this.coils.values()].map((c) => (c.live ? 1 : 0)).join('') + [...this.secOn.values(), ...this.gate.values(), ...this.fed.values()].map(Number).join('') + [...this.diode.values()].map(Number).join('') + [...this.drives.values()].map((d) => `${Number(d.on)}${d.dir}`).join('') + [...this.guards.values()].map((g) => `${Number(g.k1)}${Number(g.k2)}`).join('');
       if (!changed && next === sig) {
+        this.sol = { uf, v: volts };
         this.sample(uf, volts);
         const frame = this.render(uf, volts, false);
         this.stable = this.sign();
         return frame;
       }
       sig = next;
-      if (it === 39) { this.sample(uf, volts); return this.render(uf, volts, true); }
+      if (it === 39) { this.sol = { uf, v: volts }; this.sample(uf, volts); return this.render(uf, volts, true); }
     }
   }
 
@@ -489,6 +537,8 @@ export class Engine {
         const { m, v } = this.port(x, t), up = m === 'out' ? v > 0 : m === 'up' || (m === 'in' && !this.prog?.drives(x.s.id));
         branches.push({ a: node(t), b: node(up ? sim.gpio!.hi : sim.gpio!.lo), g: 1 / (m === 'out' ? R_PIN : m !== 'in' ? R_UP : up ? R_PULL : 1e8) });
       }
+      // Sorties d'un module qu'un croquis commande à distance.
+      for (const [n, d] of (sim.feed && this.prog?.outs(x.s.id)) ?? []) { const t = x.def.terms.findIndex((q) => q.n === n); if (t >= 0) branches.push({ a: node(t), b: node(d.v > 0 ? sim.feed!.p : sim.feed!.m), g: 1 / 220 }); }
       const z = !x.def.params?.includes('ai') ? R_AI.cpu : this.range(x, 'ai') === 'U' ? R_AI.u : R_AI.i;
       for (const [t, m] of sim.plc?.ai ?? []) branches.push({ a: node(t), b: node(m), g: 1 / z });
       // Une sortie en courant impose son courant tant que 12 V y suffisent ; un transmetteur 4-20 mA, tant qu'il lui reste assez de tension.
@@ -566,10 +616,11 @@ export class Engine {
   /** Nœuds parcourus par des impulsions, depuis les broches des cartes jusqu'aux sorties qu'elles commandent. */
   private beats(uf: UnionFind, from?: number) {
     const out = new Map<number, Drive>(from === undefined ? [] : [[from, BY_HAND[3]]]), at = (x: NetSym, t: number) => uf.find(x.nodes[t]);
-    if (from === undefined) for (const x of this.net.syms) for (const t of x.def.sim?.gpio?.pins ?? []) { const d = this.port(x, t); if (d.m === 'out' && ((d.v > 0 && d.v < 1) || d.hz || d.deg !== undefined)) out.set(at(x, t), d); }
+    if (from === undefined) for (const x of this.net.syms) for (const t of x.def.sim?.gpio?.pins ?? []) { const d = this.port(x, t); if (d.m === 'out' && d.v > 0 && (d.v < 1 || d.hz || d.deg !== undefined)) out.set(at(x, t), d); }
+    if (from === undefined) for (const x of this.net.syms) for (const [n, d] of this.prog?.outs(x.s.id) ?? []) { const t = x.def.terms.findIndex((q) => q.n === n); if (t >= 0 && d.v > 0 && d.v < 1) out.set(at(x, t), d); }
     if (!out.size) return out;
-    const rails = new Set(this.net.syms.flatMap((x) => [...(x.def.sim?.src ?? []).map((s) => at(x, s.t)), ...[...(x.def.sim?.sec ? [x.def.sim.sec] : []), ...(x.def.sim?.rails ?? [])].flatMap((s) => [s.p, s.m].filter((t) => t >= 0).map((t) => at(x, t)))]));
-    const pass = (a: number, d?: Drive) => { if (d && !out.has(a) && !rails.has(a)) out.set(a, d); };
+    const held = rails(this.net.syms, (n) => uf.find(n));
+    const pass = (a: number, d?: Drive) => { if (d && !out.has(a) && !held.has(a)) out.set(a, d); };
     for (let n = -1; n !== out.size;) {
       n = out.size;
       for (const x of this.net.syms) {
@@ -686,7 +737,7 @@ export class Engine {
       const u = (l: { a: number; b: number }) => this.across(uf, v, x, l.a, l.b);
       const on = (i: number) => this.gate.get(`${x.s.id}:${i}`) ?? false;
       /** Rapport cyclique d'un récepteur alimenté par des impulsions. */
-      const duty = (l: { a: number; b: number }) => { const d = [l.a, l.b].map((t) => t >= 0 && this.pulses.get(uf.find(x.nodes[t]))).find((q) => q && !q.hz && q.deg === undefined); return d && d.v > 0 && d.v < 1 ? d.v : 1; };
+      const duty = (l: { a: number; b: number }) => { const d = [l.a, l.b].map((t) => t >= 0 && this.pulses.get(uf.find(x.nodes[t]))).find((q) => q && q.deg === undefined); return d && d.v > 0 && d.v < 1 ? d.v : 1; };
       if (sim.gpio) pins.set(x.s.id, this.readPins(x, uf, v, warnings));
       else if (sim.plc && (sim.plc.di || sim.plc.dq || sim.plc.ai || sim.plc.aq)) pins.set(x.s.id, this.readPorts(x, uf, v, warnings));
       if (((sim.plc && supplyOf(sim)) || sim.safe || sim.light) && this.alive(x)) lit.set(x.s.id, 1);
@@ -714,7 +765,7 @@ export class Engine {
         else if (d > 0.5 && d < min * 0.9) warnings.push(`${name} ne reçoit que ${volts(d)} : il lui faut ${fr(min, 1)} V.`);
       }
       for (const l of sim.limits ?? []) { const d = u({ a: l.t, b: l.m })[0]; if (d > l.max) warnings.push(`${name} : ${volts(d)} sur la borne ${x.terms[l.t].n}, ${volts(l.max)} au maximum.`); }
-      if (sim.by === 'level') readings.set(x.s.id, Array.isArray(sim.steps) ? sim.steps[this.user.get(this.key(x)) ?? 0] : `${Math.round(100 * this.share(x))} %`);
+      if (sim.by === 'level' || (sim.by === 'pad' && !sim.play && this.says(x))) readings.set(x.s.id, this.says(x));
       switch (sim.role) {
         case 'coil': { const k = this.key(x); if (this.coils.get(k)?.live) lit.set(x.s.id, 1); break; }
         case 'lamp': {
@@ -726,7 +777,10 @@ export class Engine {
         }
         case 'load': case 'sound': case 'outlet': case 'input': {
           const m = Math.max(...sim.loads!.map((l) => mag(u(l))));
-          if (m >= (sim.min ?? 15)) lit.set(x.s.id, 1);
+          if (m < (sim.min ?? 15) || (sim.pulse && !on(0))) break;
+          lit.set(x.s.id, 1);
+          const hz = sim.role === 'sound' && this.pulses.get(uf.find(x.nodes[sim.loads![0].a]))?.hz;
+          if (hz) readings.set(x.s.id, `${Math.round(hz)} Hz`);
           break;
         }
         case 'led': {
@@ -740,15 +794,8 @@ export class Engine {
           if (most > I_MAX) warnings.push(`${name} : ${milli(most)}, c'est trop pour une LED. Ajoutez une résistance en série.`);
           break;
         }
-        case 'servo': if (on(0)) { const a = this.pulses.get(uf.find(x.nodes[sim.gates![0].a]))?.deg; readings.set(x.s.id, a === undefined ? 'Angle réglé' : `${Math.round(a)}°`); } break;
-        case 'stepper': {
-          const c = sim.loads!.map((l) => u(l)[0]), live = c.filter((d) => Math.abs(d) >= 1).length;
-          if (live < 2) break;
-          const beat = sim.loads!.every((l) => [l.a, l.b].some((t) => this.pulses.has(uf.find(x.nodes[t]))));
-          const dir = !beat ? 0 : c.length === 2 && c[0] * c[1] < 0 ? -1 : 1;
-          motors.set(x.s.id, { dir, info: dir > 0 ? 'Sens 1' : dir ? 'Sens 2' : 'Maintien' });
-          break;
-        }
+        case 'servo': if (on(0)) { const a = angle(this.pulses.get(uf.find(x.nodes[sim.gates![0].a]))); readings.set(x.s.id, a === undefined ? 'Angle réglé' : `${Math.round(a)}°`); } break;
+        case 'stepper': { const m = this.stepper(x, sim.loads!, uf, v); if (m) motors.set(x.s.id, m); break; }
         case 'bldc': {
           const [p, q, r] = sim.loads!.map((l) => u(l)[0]), s = (p - q) * (q - r) * (r - p);
           if (Math.max(Math.abs(p), Math.abs(q), Math.abs(r)) >= 1.5 && Math.abs(s) > 1) motors.set(x.s.id, { dir: s > 0 ? 1 : -1, info: s > 0 ? 'Sens 1' : 'Sens 2' });
@@ -790,7 +837,28 @@ export class Engine {
     }
     const state = this.states();
     leds.forEach((bits, id) => state.set(id, bits));
-    return { on: state, lit, motors, readings, wires, short: null, warnings: [...new Set(warnings)], timers: this.countdown(), pins, progs: EMPTY_FRAME.progs, moves: new Map() };
+    return { on: state, lit, motors, readings, wires, short: null, warnings: [...new Set(warnings)], timers: this.countdown(), pins, progs: EMPTY_FRAME.progs, moves: new Map(), screens: EMPTY_FRAME.screens };
+  }
+  private turns = new Map<string, { a: number; t: number; dir: -1 | 0 | 1 }>();
+  /** Moteur pas à pas : bobines commandées par un driver, qui reçoit les pas et le sens, ou une par une par la carte. */
+  private stepper(x: NetSym, l: { a: number; b: number }[], uf: UnionFind, v: Volts): Motor | undefined {
+    const c = l.map((q) => this.across(uf, v, x, q.a, q.b)[0]), beat = l.map((q) => [q.a, q.b].map((t) => this.pulses.get(uf.find(x.nodes[t]))).find(Boolean)), hz = beat[0]?.hz;
+    const say = (dir: -1 | 0 | 1, rate?: number): Motor => ({ dir, info: `${dir > 0 ? 'Sens 1' : dir ? 'Sens 2' : 'Maintien'}${rate && dir ? ` · ${Math.round(rate)} pas/s` : ''}` });
+    if (hz && beat.every((b) => b?.at !== undefined && b.hz) && new Set(beat).size > 1) {
+      // Quatre pas par période : le sens est celui dans lequel les bobines s'allument l'une après l'autre.
+      if (!l.some((q) => [q.a, q.b].some((t) => mag(this.volt(uf, v, x, t)) >= 1))) return undefined;
+      const lag = beat.slice(1).map((b) => { const k = ((b!.at! - beat[0]!.at!) * hz) / 1e6; return k - Math.floor(k); }), near = (want: number[]) => lag.every((k, i) => Math.abs(k - want[i]) < 0.12);
+      const dir = near(l.length === 2 ? [0.25] : [0.25, 0.5, 0.75]) ? 1 : near(l.length === 2 ? [0.75] : [0.75, 0.5, 0.25]) ? -1 : 0;
+      return dir ? say(dir, 4 * hz) : { dir: 0, info: 'Vibre : ordre des broches', fault: true };
+    }
+    if (c.filter((d) => Math.abs(d) >= 1).length < (l.length === 4 ? 1 : 2)) return undefined;
+    if (beat.every(Boolean)) return say(c.length === 2 && c[0] * c[1] < 0 ? -1 : 1, hz);
+    if (this.net.syms.some((y) => y.def.sim?.beats?.some((b) => b.to.some((t) => x.nodes.some((n) => uf.find(n) === uf.find(y.nodes[t])))))) return say(0);
+    // Bobines commandées une par une, à pas lents : on suit le champ d'un état au suivant.
+    const a = Math.round((Math.atan2(l.length === 2 ? c[1] : c[1] - c[3], l.length === 2 ? c[0] : c[0] - c[2]) * 4) / Math.PI), was = this.turns.get(x.s.id), d = was ? (a - was.a + 16) % 8 : 0;
+    if (!was || d) this.turns.set(x.s.id, { a, t: this.now, dir: d && d < 4 ? 1 : d > 4 ? -1 : 0 });
+    const now = this.turns.get(x.s.id)!;
+    return say(this.now - now.t < 400 ? now.dir : 0);
   }
 
   /** Entrées et sorties d'un automate qui sont raccordées, ou utilisées par le programme. */
@@ -817,7 +885,7 @@ export class Engine {
   private readPins(x: NetSym, uf: UnionFind, v: Volts, warnings: string[]): Pin[] {
     const { pins, ain, hi, lo, max } = x.def.sim!.gpio!, name = x.s.tag || x.def.name, by = !!this.prog?.drives(x.s.id);
     const at = (t: number) => sub(this.volt(uf, v, x, t), this.volt(uf, v, x, lo))[0], vcc = at(hi), out: Pin[] = [];
-    const label = (q: Drive) => (q.deg !== undefined ? `${Math.round(q.deg)}°` : q.hz ? `${Math.round(q.hz)} Hz` : q.v === 0 ? '0' : q.v >= 1 ? '1' : by ? `${Math.round(q.v * 100)} %` : '~');
+    const label = (q: Drive) => q.tag ?? (q.deg !== undefined ? `${Math.round(q.deg)}°` : q.v === 0 ? '0' : q.v >= 1 ? '1' : by ? `${Math.round(q.v * 100)} %` : '~');
     for (const i of [...pins, ...(ain ?? [])]) {
       const q = this.port(x, i), set = q.m === 'out', k = `${x.s.id}:${i}`;
       if (!this.wired(x, i)) {

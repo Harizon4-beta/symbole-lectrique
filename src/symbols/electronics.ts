@@ -193,16 +193,17 @@ add('el-dip', 'Interrupteurs DIP × 4', 'S', [box(-14, 14, 148, 32), ...[0, 1, 2
   });
 group('Potentiomètres et saisie');
 mod('el-enc', 'Encodeur rotatif (KY-040)', 'S', 'Encodeur', { w: 'CLK DT SW? VCC GND', glyph: G.knob }, (p) => ({
-  feed: { p: p('VCC'), m: p('GND'), min: 3, max: 5.5 }, by: 'level', steps: ['Repos', 'Cran', 'Appui'], start: 0,
+  // Un cran vers la droite : CLK passe à 0 avant DT, puis revient à 1 avant lui.
+  feed: { p: p('VCC'), m: p('GND'), min: 3, max: 5.5 }, by: 'pad', pad: [['↺', 'Appui', '↻']], play: { 1: [3, 2, 1], 2: [4], 3: [1, 2, 3] },
   loads: [{ a: p('CLK'), b: p('VCC'), z: 10000 }, { a: p('DT'), b: p('VCC'), z: 10000 }],
-  contacts: [cNO(p('CLK'), p('GND'), { pos: 1 }), cNO(p('SW'), p('GND'), { pos: 2 })],
+  contacts: [cNO(p('CLK'), p('GND'), { pos: 1 }), cNO(p('CLK'), p('GND'), { pos: 2 }), cNO(p('DT'), p('GND'), { pos: 2 }), cNO(p('DT'), p('GND'), { pos: 3 }), cNO(p('SW'), p('GND'), { pos: 4 })],
 }), { keys: 'encodeur rotatif codeur incrémental bouton ky-040 menu' });
 mod('el-joy', 'Joystick analogique (KY-023)', 'S', 'Joystick', { w: 'GND +5V VRX VRY SW?', glyph: G.stick }, (p) => ({
-  feed: { p: p('+5V'), m: p('GND'), min: 3, max: 5.5 }, by: 'level', steps: ['Centre', 'Gauche', 'Droite', 'Haut', 'Bas', 'Appui'], start: 0,
-  contacts: [...analog(p('VRX'), p('+5V'), p('GND'), [0.5, 0, 1, 0.5, 0.5, 0.5]), ...analog(p('VRY'), p('+5V'), p('GND'), [0.5, 0.5, 0.5, 0, 1, 0.5]), cNO(p('SW'), p('GND'), { pos: 5 })],
+  feed: { p: p('+5V'), m: p('GND'), min: 3, max: 5.5 }, by: 'pad', pad: [['', '↑', ''], ['←', 'Appui', '→'], ['', '↓', '']],
+  contacts: [...analog(p('VRX'), p('+5V'), p('GND'), [0.5, 0.5, 0.5, 0.5, 0, 0.5, 1, 0.5, 0.5, 0.5]), ...analog(p('VRY'), p('+5V'), p('GND'), [0.5, 0.5, 0, 0.5, 0.5, 0.5, 0.5, 0.5, 1, 0.5]), cNO(p('SW'), p('GND'), { pos: 5 })],
 }), { keys: 'manette joystick deux 2 axes potentiomètre ky-023' });
 mod('el-pad', 'Clavier matriciel 4 × 4', 'S', 'Clavier 4 × 4', { w: 'R1 R2 R3 R4 C1 C2 C3 C4', glyph: G.keys }, (p) => ({
-  by: 'level', steps: ['Relâché', 'Touche 1', 'Touche 5', 'Touche 9', 'Touche D'], start: 0, contacts: [1, 2, 3, 4].map((i) => cNO(p(`R${i}`), p(`C${i}`), { pos: i })),
+  by: 'pad', pad: ['123A', '456B', '789C', '*0#D'].map((r) => [...r]), contacts: Array.from({ length: 16 }, (_, i) => cNO(p(`R${(i >> 2) + 1}`), p(`C${(i & 3) + 1}`), { pos: i + 1 })),
 }), { keys: 'clavier matrice keypad code digicode' });
 mod('el-touch', 'Touche tactile (TTP223)', 'S', 'Touche', { w: 'GND I/O VCC', glyph: G.touch }, (p) => ({
   ...fed(p('VCC'), p('GND'), 2, 5.5, 5000), by: 'push', contacts: logic(p('I/O'), p('VCC'), p('GND'), true),
@@ -219,15 +220,15 @@ const gauge = (id: string, name: string, title: string, w: string, out: string, 
     contacts: [...analog(p(out), p('VCC'), p('GND'), x.part), ...(x.do ? [0, 1, 2, 3, 4].map((pos): SimContact => ({ a: p(x.do!), b: p(pos > 2 ? 'GND' : 'VCC'), z: pos > 2 ? 100 : 1000, pos })) : [])],
   }), { keys: `capteur analogique ${keys}` });
 /** Capteur ou module à liaison de données : la simulation vérifie son alimentation. */
-const bus = (id: string, name: string, prefix: string, title: string, f: Face, v: string, min: number, max: number, keys: string, x: { z?: number; pull?: string[]; sim?: (p: Pins) => Partial<Sim> } = {}) =>
+const bus = (id: string, name: string, prefix: string, title: string, f: Face, v: string, min: number, max: number, keys: string, x: { z?: number; pull?: string[]; steps?: string[]; start?: number; sim?: (p: Pins) => Partial<Sim> } = {}) =>
   mod(id, name, prefix, title, f, (p) => {
     const more = x.sim?.(p) ?? {}, b = fed(p(v), p('GND'), min, max, x.z ?? 500);
-    return { ...b, ...more, loads: [...b.loads, ...(x.pull ?? []).map((n) => ({ a: p(n), b: p(v), z: 4700 })), ...(more.loads ?? [])] };
+    return { ...b, ...(x.steps ? { by: 'level', steps: x.steps, start: x.start ?? 0 } : {}), ...more, loads: [...b.loads, ...(x.pull ?? []).map((n) => ({ a: p(n), b: p(v), z: 4700 })), ...(more.loads ?? [])] };
   }, { keys });
 
 group('Capteurs : présence et distance');
-bus('sn-sr04', 'Capteur à ultrasons (HC-SR04)', 'B', 'HC-SR04', { w: 'VCC TRIG ECHO GND', glyph: G.sonar, room: 48 }, 'VCC', 4.5, 5.5, 'capteur distance ultrason télémètre niveau hc-sr04');
-bus('sn-tof', 'Capteur de distance laser (VL53L0X)', 'B', 'VL53L0X', { w: 'VIN GND SCL SDA GPIO1? XSHUT?', glyph: G.laser }, 'VIN', 2.6, 5.5, 'capteur distance tof temps de vol i2c télémètre', { pull: ['SCL', 'SDA'] });
+bus('sn-sr04', 'Capteur à ultrasons (HC-SR04)', 'B', 'HC-SR04', { w: 'VCC TRIG ECHO GND', glyph: G.sonar, room: 48 }, 'VCC', 4.5, 5.5, 'capteur distance ultrason télémètre niveau hc-sr04', { steps: ['5 cm', '15 cm', '40 cm', '100 cm', '250 cm', 'Rien devant'], start: 2 });
+bus('sn-tof', 'Capteur de distance laser (VL53L0X)', 'B', 'VL53L0X', { w: 'VIN GND SCL SDA GPIO1? XSHUT?', glyph: G.laser }, 'VIN', 2.6, 5.5, 'capteur distance tof temps de vol i2c télémètre', { pull: ['SCL', 'SDA'], steps: ['50 mm', '150 mm', '400 mm', '1000 mm', 'Rien devant'], start: 2 });
 detect('sn-pir', 'Détecteur de mouvement PIR (HC-SR501)', 'PIR', 'VCC OUT GND', 'VCC', 'OUT', true, 4.5, 20, G.dome, 'mouvement présence infrarouge hc-sr501');
 detect('sn-ir', "Détecteur d'obstacle infrarouge (FC-51)", 'Obstacle IR', 'VCC GND OUT', 'VCC', 'OUT', false, 3, 5.5, G.bounce, 'obstacle proximité infrarouge fc-51');
 gauge('sn-line', 'Suiveur de ligne (TCRT5000)', 'Suivi ligne', 'VCC GND DO AO', 'AO', G.bounce, 'ligne réflexion infrarouge tcrt5000 robot', { do: 'DO', min: 3 });
@@ -240,13 +241,13 @@ mod('sn-coder', 'Codeur incrémental (A, B, Z)', 'B', 'Codeur', { w: 'V+ 0V A B 
 }), { keys: 'capteur codeur encodeur incrémental rotatif angle position vitesse impulsions arbre top zéro 5 v 24 v lpd3806' });
 
 group("Capteurs : ambiance");
-bus('sn-dht', 'Température et humidité (DHT22, DHT11)', 'B', 'DHT22', { w: 'VCC DATA NC? GND', glyph: G.tempHum }, 'VCC', 3.3, 5.5, 'capteur température humidité hygrométrie dht11 dht22 am2302', { z: 3000 });
-bus('sn-ds18', 'Sonde de température (DS18B20)', 'B', 'DS18B20', { w: 'GND DQ VDD', glyph: G.temp }, 'VDD', 3, 5.5, 'capteur température sonde étanche onewire ds18b20', { z: 3000 });
+bus('sn-dht', 'Température et humidité (DHT22, DHT11)', 'B', 'DHT22', { w: 'VCC DATA NC? GND', glyph: G.tempHum }, 'VCC', 3.3, 5.5, 'capteur température humidité hygrométrie dht11 dht22 am2302', { z: 3000, steps: ['5 °C · 80 %', '20 °C · 50 %', '28 °C · 65 %', '35 °C · 30 %', '−5 °C · 90 %'], start: 1 });
+bus('sn-ds18', 'Sonde de température (DS18B20)', 'B', 'DS18B20', { w: 'GND DQ VDD', glyph: G.temp }, 'VDD', 3, 5.5, 'capteur température sonde étanche onewire ds18b20', { z: 3000, steps: ['−5 °C', '4 °C', '20 °C', '37 °C', '60 °C', '90 °C'], start: 2 });
 gauge('sn-lm35', 'Température analogique (LM35)', 'LM35', 'VCC=+VS VOUT GND', 'VOUT', G.temp, 'température lm35 10 mv', { min: 4, max: 30, part: [0.02, 0.05, 0.08, 0.12, 0.2], steps: ['10 °C', '25 °C', '40 °C', '60 °C', '100 °C'], start: 1, z: 80000 });
 gauge('sn-ntc', 'Module thermistance (NTC)', 'NTC', 'GND VCC OUT', 'OUT', G.temp, 'température thermistance ntc ctn', { min: 3 });
-bus('sn-bme', 'Température, pression, humidité (BME280)', 'B', 'BME280', { w: 'VIN GND SCL SDA', glyph: G.tempHum }, 'VIN', 3.3, 5.5, 'capteur température pression humidité altitude i2c bmp280 bme280', { z: 5000, pull: ['SCL', 'SDA'] });
+bus('sn-bme', 'Température, pression, humidité (BME280)', 'B', 'BME280', { w: 'VIN GND SCL SDA', glyph: G.tempHum }, 'VIN', 3.3, 5.5, 'capteur température pression humidité altitude i2c bmp280 bme280', { z: 5000, pull: ['SCL', 'SDA'], steps: ['5 °C · 1025 hPa · 40 %', '20 °C · 1013 hPa · 50 %', '28 °C · 1000 hPa · 70 %', '−5 °C · 980 hPa · 85 %'], start: 1 });
 gauge('sn-ldr', 'Module photorésistance', 'Lumière', 'VCC GND DO? AO?', 'AO', G.sun, 'lumière luminosité photorésistance ldr crépusculaire', { do: 'DO', min: 3 });
-bus('sn-lux', 'Luxmètre numérique (BH1750)', 'B', 'BH1750', { w: 'VCC GND SCL SDA ADDR?', glyph: G.sun }, 'VCC', 3, 5.5, 'capteur lumière luminosité lux i2c bh1750', { z: 5000, pull: ['SCL', 'SDA'] });
+bus('sn-lux', 'Luxmètre numérique (BH1750)', 'B', 'BH1750', { w: 'VCC GND SCL SDA ADDR?', glyph: G.sun }, 'VCC', 3, 5.5, 'capteur lumière luminosité lux i2c bh1750', { z: 5000, pull: ['SCL', 'SDA'], steps: ['1 lx', '50 lx', '300 lx', '1000 lx', '20000 lx'], start: 2 });
 gauge('sn-gas', 'Gaz et fumée (série MQ)', 'Gaz MQ', 'VCC GND DO=DOUT? AO=AOUT?', 'AO', G.gas, 'gaz fumée alcool co mq-2 mq-3 mq-7 mq-135', { do: 'DO', min: 4.5, z: 35, start: 0 });
 gauge('sn-fire', 'Détecteur de flamme', 'Flamme', 'VCC GND DO=DOUT? AO=AOUT?', 'AO', G.flame, 'flamme feu incendie infrarouge', { do: 'DO', min: 3, start: 0 });
 gauge('sn-mic', 'Détecteur de son (KY-037)', 'Son', 'AO=AOUT? GND VCC DO=DOUT?', 'AO', G.mic, 'son bruit microphone clap ky-037 ky-038', { do: 'DO', min: 3, start: 0 });
@@ -266,18 +267,19 @@ mod('sn-zmpt', 'Mesure de tension secteur (ZMPT101B)', 'B', 'ZMPT101B', { w: 'VC
 mod('sn-pzem', 'Compteur d’énergie (PZEM-004T)', 'B', 'PZEM-004T', { w: '5V RX TX GND', e: 'L N CT CT', glyph: [T(0, 3.5, 'kWh', 11, { bold: true })], room: 34 }, (p) => ({
   ...fed(p('5V'), p('GND'), 4.5, 5.5), loads: [{ a: p('5V'), b: p('GND'), z: 500 }, { a: p('L'), b: p('N'), z: 100000 }, { a: p('CT'), b: p('CT', 1), z: 10 }],
 }), { keys: 'capteur énergie puissance tension courant modbus pzem' });
-bus('sn-ina', 'Courant et tension DC (INA219)', 'B', 'INA219', { w: 'VCC GND SCL SDA', e: 'VIN+ - VIN−', glyph: G.amp, room: 32 }, 'VCC', 3, 5.5, 'capteur courant tension puissance continu i2c ina219', { z: 5000, pull: ['SCL', 'SDA'], sim: (p) => ({ contacts: tie(p('VIN+'), p('VIN−')) }) });
+bus('sn-ina', 'Courant et tension DC (INA219)', 'B', 'INA219', { w: 'VCC GND SCL SDA', e: 'VIN+ - VIN−', glyph: G.amp, room: 32 }, 'VCC', 3, 5.5, 'capteur courant tension puissance continu i2c ina219', { z: 5000, pull: ['SCL', 'SDA'], sim: (p) => ({ contacts: [{ a: p('VIN+'), b: p('VIN−'), ch: -1, z: 0.1 }] }) });
 mod('sn-load', 'Cellule de charge (jauge)', 'B', 'Cellule', { w: 'E+ E− A− A+', glyph: G.scale }, (p) => ({
+  by: 'level', steps: ['0 g', '100 g', '500 g', '1000 g', '5000 g'], start: 0,
   loads: [[p('E+'), p('A+')], [p('E+'), p('A−')], [p('E−'), p('A+')], [p('E−'), p('A−')]].map(([a, b]) => ({ a, b, z: 1000 })),
 }), { keys: 'capteur poids balance jauge de contrainte pesage force' });
 bus('sn-hx', 'Amplificateur de pesage (HX711)', 'B', 'HX711', { w: 'E+ E− A− A+ B−? B+?', e: 'GND DT SCK VCC', glyph: [P('M-9 -11L9 0L-9 11Z')], room: 26 }, 'VCC', 2.7, 5.5, 'capteur poids balance convertisseur hx711 cellule de charge', { sim: (p) => ({ loads: [{ a: p('E+'), b: p('VCC'), z: 10 }], contacts: tie(p('E−'), p('GND')) }) });
-bus('sn-mpu', 'Accéléromètre et gyroscope (MPU6050)', 'B', 'MPU6050', { w: 'VCC GND SCL SDA XDA? XCL? AD0? INT?', glyph: G.axes }, 'VCC', 3, 5.5, 'capteur accélération inclinaison gyroscope i2c mpu6050', { pull: ['SCL', 'SDA'] });
-bus('sn-tc', 'Thermocouple K (MAX6675)', 'B', 'MAX6675', { w: 'GND VCC SCK CS SO', e: 'T− T+', glyph: G.couple, room: 34 }, 'VCC', 3, 5.5, 'capteur température four thermocouple spi max6675 max31855');
+bus('sn-mpu', 'Accéléromètre et gyroscope (MPU6050)', 'B', 'MPU6050', { w: 'VCC GND SCL SDA XDA? XCL? AD0? INT?', glyph: G.axes }, 'VCC', 3, 5.5, 'capteur accélération inclinaison gyroscope i2c mpu6050', { pull: ['SCL', 'SDA'], steps: ['X 0° · Y 0°', 'X 30° · Y 0°', 'X −30° · Y 0°', 'X 0° · Y 45°', 'X 0° · Y −45°'] });
+bus('sn-tc', 'Thermocouple K (MAX6675)', 'B', 'MAX6675', { w: 'GND VCC SCK CS SO', e: 'T− T+', glyph: G.couple, room: 34 }, 'VCC', 3, 5.5, 'capteur température four thermocouple spi max6675 max31855', { steps: ['20 °C', '100 °C', '250 °C', '600 °C', '1000 °C', 'Coupé'] });
 mod('sn-flow', "Débitmètre d'eau (YF-S201)", 'B', 'Débit', { w: 'VCC GND OUT', glyph: G.flow }, (p) => ({ ...fed(p('VCC'), p('GND'), 4.5, 24, 1000), by: 'toggle', contacts: logic(p('OUT'), p('VCC'), p('GND'), true) }), { keys: 'capteur débit eau impulsions turbine yf-s201' });
 detect('sn-vib', 'Détecteur de vibration (SW-420)', 'Vibration', 'VCC GND DO', 'VCC', 'DO', true, 3.3, 5.5, G.shake, 'vibration choc sw-420');
 detect('sn-tilt', "Détecteur d'inclinaison", 'Inclinaison', 'GND VCC OUT', 'VCC', 'OUT', true, 3, 5.5, G.tilt, 'inclinaison bille basculement');
 gauge('sn-heart', 'Pouls (fréquence cardiaque)', 'Pouls', 'GND VCC OUT', 'OUT', G.heart, 'pouls coeur cardiaque santé', { min: 3 });
-bus('sn-color', 'Capteur de couleur (TCS34725)', 'B', 'TCS34725', { w: 'VIN GND 3V3? SCL SDA INT? LED?', glyph: G.rgb }, 'VIN', 3.3, 5.5, 'capteur couleur lumière rvb rgb tri i2c tcs34725', { z: 5000, pull: ['SCL', 'SDA'] });
+bus('sn-color', 'Capteur de couleur (TCS34725)', 'B', 'TCS34725', { w: 'VIN GND 3V3? SCL SDA INT? LED?', glyph: G.rgb }, 'VIN', 3.3, 5.5, 'capteur couleur lumière rvb rgb tri i2c tcs34725', { z: 5000, pull: ['SCL', 'SDA'], steps: ['Rouge', 'Vert', 'Bleu', 'Jaune', 'Blanc', 'Noir'] });
 bus('sn-gps', 'Récepteur GPS (NEO-6M)', 'B', 'GPS', { w: 'VCC RX TX GND PPS?', glyph: G.pin }, 'VCC', 3, 5.5, 'capteur position localisation satellite vitesse heure série neo-6m neo-7m neo-8m', { z: 100 });
 bus('sn-rtc', 'Horloge temps réel (DS3231, DS1307)', 'B', 'Horloge RTC', { w: 'GND VCC SDA SCL SQW?', glyph: G.clock }, 'VCC', 3.3, 5.5, 'horloge heure date rtc i2c ds3231 ds1307', { pull: ['SDA', 'SCL'] });
 bus('sn-ads', 'Convertisseur analogique (ADS1115)', 'B', 'ADS1115', { w: 'VDD GND SCL SDA ADDR? ALRT?', e: 'A0? A1? A2? A3?', glyph: [P('M-11 -9H2L11 0L2 9H-11Z'), T(-3, 3.5, 'A/N', 9)], room: 32 }, 'VDD', 2, 5.5, 'convertisseur analogique numérique 16 bits i2c ads1115', { z: 5000, pull: ['SCL', 'SDA'] });
@@ -411,7 +413,7 @@ act('ac-lock', 'Gâche ou électroaimant DC', 'YA', [box(-20, 20, 40, 20), P('M2
 act('ac-heat', 'Élément chauffant DC', 'E', [box(-7, 20, 14, 20), P('M-7 24H7M-7 28H7M-7 32H7M-7 36H7', w1)], 'load', 4, 5, 'cartouche chauffante peltier résistance chauffage 12 v');
 act('ac-buz', 'Buzzer actif', 'H', [P('M0 20H16M0 40H16M26 16V44a14 14 0 0 1 0-28')], 'sound', 2.5, 200, 'buzzer bip sonore alarme 3 v 5 v 12 v actif');
 mod('ac-spk', 'Haut-parleur ou buzzer passif', 'H', 'Haut-parleur', { w: '+ −', glyph: [P('M-10 -4H-5L2 -10V10L-5 4H-10Z'), P('M6 -5a7 7 0 0 1 0 10M9 -9a12 12 0 0 1 0 18', { w: 1.4, st: 'on' })], room: 36 }, (p) => ({
-  pulse: [p('+')], gates: [{ a: p('+'), b: p('−'), on: 2 }], loads: [{ a: p('+'), b: p('−'), z: 1000 }], contacts: [sign(p('−'))],
+  pulse: [p('+')], gates: [{ a: p('+'), b: p('−'), on: 2 }], loads: [{ a: p('+'), b: p('−'), z: 1000 }], contacts: [sign(p('−'))], role: 'sound', min: 2,
 }), { keys: 'haut parleur buzzer passif son mélodie tone' });
 
 group('Éclairage et témoins');
@@ -446,11 +448,11 @@ bus('ds-tm', 'Afficheur 4 chiffres (TM1637)', 'P', 'TM1637', { w: 'CLK DIO VCC G
 group('Communication et stockage');
 bus('co-bt', 'Bluetooth série (HC-05)', 'A', 'HC-05', { w: 'EN=EN/KEY? VCC GND TXD RXD STATE?', glyph: G.blue }, 'VCC', 3.6, 6, 'bluetooth série hc-05 hc-06 sans fil', { z: 150 });
 bus('co-nrf', 'Radio 2,4 GHz (nRF24L01)', 'A', 'nRF24L01', { w: 'GND VCC CE CSN SCK MOSI MISO IRQ?', glyph: G.waves }, 'VCC', 1.9, 3.6, 'radio sans fil 2,4 ghz spi nrf24l01');
-bus('co-rfid', 'Lecteur RFID (RC522)', 'A', 'RC522', { w: 'SDA SCK MOSI MISO IRQ? GND RST 3V3=3.3V', glyph: G.tag, room: 46 }, '3V3', 2.5, 3.6, 'badge rfid nfc carte lecteur rc522 mfrc522 accès');
+bus('co-rfid', 'Lecteur RFID (RC522)', 'A', 'RC522', { w: 'SDA SCK MOSI MISO IRQ? GND RST 3V3=3.3V', glyph: G.tag, room: 46 }, '3V3', 2.5, 3.6, 'badge rfid nfc carte lecteur rc522 mfrc522 accès', { steps: ['Pas de badge', 'Badge 1', 'Badge 2', 'Badge 3'] });
 bus('co-sd', 'Lecteur de carte micro SD', 'A', 'micro SD', { w: 'GND VCC MISO MOSI SCK CS', glyph: G.card }, 'VCC', 3.3, 5.5, 'carte sd mémoire enregistreur stockage spi');
 bus('co-485', 'Interface RS-485 (MAX485)', 'A', 'RS-485', { w: 'RO RE DE DI', e: 'VCC B A GND', glyph: G.link, room: 42 }, 'VCC', 4.5, 5.5, 'rs485 rs-485 modbus max485 automate variateur bus');
 bus('co-can', 'Interface CAN (MCP2515)', 'A', 'CAN', { w: 'INT? SCK SI SO CS GND VCC', e: 'CANH=H - CANL=L', glyph: G.link, room: 34 }, 'VCC', 4.5, 5.5, 'bus can mcp2515 automobile tja1050');
-bus('co-ir', 'Récepteur infrarouge (télécommande)', 'B', 'Récepteur IR', { w: 'OUT GND VCC', glyph: G.remote, room: 32 }, 'VCC', 2.7, 5.5, 'infrarouge télécommande récepteur ky-022 vs1838b', { z: 5000 });
+bus('co-ir', 'Récepteur infrarouge (télécommande)', 'B', 'Récepteur IR', { w: 'OUT GND VCC', glyph: G.remote, room: 32 }, 'VCC', 2.7, 5.5, 'infrarouge télécommande récepteur ky-022 vs1838b', { z: 5000, sim: () => ({ by: 'pad', pad: [['CH−', 'CH', 'CH+'], ['|◂◂', '▸▸|', '▸||'], ['−', '+', 'EQ'], ['0', '100+', '200+'], ['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9']] }) });
 bus('co-mp3', 'Lecteur audio (DFPlayer Mini)', 'A', 'DFPlayer Mini', { w: 'VCC RX TX DAC_R? DAC_L? SPK_1=SPK1 GND SPK_2=SPK2', e: 'BUSY? USB−? USB+? ADKEY_2=ADKEY2? ADKEY_1=ADKEY1? IO_2=IO2? GND? IO_1=IO1?', glyph: G.note, room: 34 }, 'VCC', 3.2, 5.5, 'son audio mp3 lecteur dfplayer haut parleur', { sim: (p) => ({ contacts: tie(p('GND'), p('GND', 1)) }) });
 
 /* ───────────────────────── Alimentations ───────────────────────── */

@@ -10,8 +10,8 @@ const POT: Record<string, string> = {
 /** Symbole, liaisons « borne : nom du fil » (« GND#1 » pour la deuxième borne GND), réglages. */
 type Part = [def: string, nets: Record<string, string>, more?: Partial<SymInst>];
 
-/** Montage d'essai : chaque appareil sur son folio, raccordé par des renvois. Les noms de potentiels amènent leur source. */
-export function bench(parts: Record<string, Part>) {
+/** Montage d'essai : chaque appareil sur son folio, raccordé par des renvois. Les noms de potentiels amènent leur source. `code` : croquis de la carte A1. */
+export function bench(parts: Record<string, Part>, code?: string) {
   const p: Project = { ...emptyProject('essai'), folios: [] }, used = new Set<string>();
   let n = 0;
   for (const [key, [def, nets, more]] of Object.entries(parts)) {
@@ -31,14 +31,25 @@ export function bench(parts: Record<string, Part>) {
     f.syms.push(s);
     p.folios.push(f);
   }
+  if (code !== undefined) p.progs = [{ id: 'prog', dev: 'A1', vars: {}, parts: [{ k: 'code', id: 'code', name: 'Croquis', text: code }] }];
   const e = new Engine(p);
+  let now = 0;
   const idx = (key: string, name: string) => { const [t, nth] = name.split('#'); return termPositions(getDef(p, parts[key][0]), p.folios.find((f) => f.title === key)!.syms[0]).filter((q) => q.n === t)[Number(nth ?? 0)].i; };
-  return {
+  const kit = {
     p, e,
     get f() { return e.frame; },
+    /** Laisse passer `ms` millisecondes, par pas de 50 ms comme à l'écran. */
+    run: (ms: number, each = 50) => { for (const end = now + ms; now < end;) e.step(now = Math.min(end, now + each)); return e.frame; },
+    /** Croquis en cours, et ce qu'il a écrit sur la liaison série. */
+    get code() { return e.frame.progs.get('prog')!.code!; },
+    get said() { return e.frame.progs.get('prog')?.code?.serial?.text.replace(/\r/g, '') ?? ''; },
+    info: (key: string) => e.frame.motors.get(key)?.info,
+    says: (key: string) => e.frame.readings.get(key),
     /** Touche un appareil, ou une de ses broches. */
     tap: (key: string, pin?: string) => { e.press(key, pin ? idx(key, pin) : 0); e.release(key); return e.frame; },
     hold: (key: string) => { e.press(key); return e.frame; },
+    /** Tient un instant la touche `name` d'un clavier. */
+    key: (key: string, name: string, ms = 100) => { e.press(key, getDef(p, parts[key][0]).sim!.pad!.flat().indexOf(name) + 1); kit.run(ms); e.release(key); return kit.run(100); },
     free: (key: string) => { e.release(key); return e.frame; },
     /** Niveau affiché sur une broche. */
     pin: (key: string, name: string) => e.frame.pins.get(key)?.find((q) => q.i === idx(key, name))?.s,
@@ -46,4 +57,5 @@ export function bench(parts: Record<string, Part>) {
     dir: (key: string) => e.frame.motors.get(key)?.dir,
     on: (key: string) => e.frame.on.get(key) ?? 0,
   };
+  return kit;
 }

@@ -142,3 +142,6 @@ export function scanf(m: Vm, s: string, f: string, to: number[], esp: boolean): 
   }
   return n;
 }
+const decoder = new TextDecoder();
+/** Texte de la carte, rangé octet par octet, tel qu'il se lit : « é » y occupe deux octets. */
+export const readable = (s: string) => (/[\x80-\xff]/.test(s) ? decoder.decode(Uint8Array.from(s, (c) => c.charCodeAt(0))) : s);

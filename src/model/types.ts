@@ -46,6 +46,7 @@ export type Actuation =
   | 'thermal'   // relais thermique : un appui simule le déclenchement
   | 'drive'     // variateur, démarreur : obéit à son bornier de commande s'il est dessiné, sinon comme 'breaker'
   | 'level'     // réglage par crans : potentiomètre, capteur analogique
+  | 'pad'       // touches présentées à l'écran, actives tant qu'on les tient : clavier, manette, codeur
   | 'gpio'      // carte à microcontrôleur : chaque broche se règle au doigt
   | 'slave';    // suit l'appareil portant le même repère
 
@@ -110,6 +111,9 @@ export interface Sim {
   /** Crans d'un réglage ('level') : nombre ou noms (en pour cent à défaut), et cran de départ. */
   steps?: number | string[];
   start?: number;
+  /** Touches ('pad'), rangée par rangée, numérotées à partir de 1 ; une case vide n'en est pas une. `play` : positions que la touche d'un codeur fait défiler. */
+  pad?: string[][];
+  play?: Record<number, number[]>;
   fluid?: Fluid;
   /** Liaison par nom : les symboles de même repère sont au même potentiel. */
   link?: boolean;
