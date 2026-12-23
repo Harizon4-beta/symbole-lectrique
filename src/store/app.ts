@@ -52,6 +52,8 @@ export const useApp = create<State>(() => ({
   panel: 'symbols', inspector: false, rename: null, dialog: null, sim: false, saved: 'ok', toast: null, ghost: null, fit: 0, focus: null, viewCenter: { x: 594, y: 390 }, zoom: 1,
 }));
 const get = useApp.getState, set = useApp.setState;
+/** Un projet ne contient que du JSON ; structuredClone manque aux vues web de 2021. */
+const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
 export const defOf = (p: Project, id: string) => getDef(p, id);
 export const curFolio = (): Folio => { const s = get(); return s.project!.folios[s.folio]; };
@@ -114,7 +116,7 @@ export async function removeProject(id: string) {
   set((s) => ({ projects: s.projects.filter((p) => p.id !== id) }));
 }
 export async function duplicateProject(p: Project) {
-  const now = Date.now(), c: Project = { ...structuredClone(p), id: uid(), name: `${p.name} (copie)`, created: now, updated: now };
+  const now = Date.now(), c: Project = { ...clone(p), id: uid(), name: `${p.name} (copie)`, created: now, updated: now };
   await db.saveProject(c);
   set((s) => ({ projects: [c, ...s.projects] }));
 }
@@ -385,7 +387,7 @@ export function moveFolio(i: number, d: -1 | 1) {
   setFolio(j);
 }
 export function duplicateFolio(i: number) {
-  const p = get().project!, c: Folio = structuredClone(p.folios[i]);
+  const p = get().project!, c: Folio = clone(p.folios[i]);
   const g = uid(), re = <T extends { id: string; grp?: string }>(x: T) => ({ ...x, id: uid(), ...(x.grp ? { grp: x.grp + g } : {}) });
   const n: Folio = { ...c, id: uid(), title: `${c.title} (copie)`, syms: c.syms.map(re), wires: c.wires.map(re), texts: c.texts.map(re), frames: c.frames.map(re) };
   commit({ ...p, folios: [...p.folios.slice(0, i + 1), n, ...p.folios.slice(i + 1)] });

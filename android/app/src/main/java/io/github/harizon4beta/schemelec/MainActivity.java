@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
     /** Nom réservé par Android aux contenus embarqués : aucune requête ne quitte la tablette. */
     private static final String HOST = "appassets.androidplatform.net";
     /** En dessous de cette version, la vue web du système ne sait pas lire l'application. */
-    private static final int WEBVIEW_MIN = 105;
+    private static final int WEBVIEW_MIN = 91;
     private static final int OPEN = 1;
 
     private LinearLayout root;

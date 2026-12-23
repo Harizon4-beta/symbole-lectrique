@@ -35,7 +35,7 @@ function ProjectCard({ p }: { p: Project }) {
   }, [menu]);
   const act = (fn: () => unknown) => () => { setMenu(false); fn(); };
   return (
-    <div className="card" ref={ref} data-project={p.id}>
+    <div className={menu ? 'card open' : 'card'} ref={ref} data-project={p.id}>
       <button className="pic" onClick={() => openProject(p)} aria-label={`Ouvrir ${p.name}`}><Sheet p={p} /></button>
       <div className="meta">
         {mode === 'name' ? (

@@ -176,12 +176,15 @@ async function complet() {
     }
     await shot('06-exports');
   });
-  await scenario('partager, puis imprimer', async () => {
-    await tap('.toast button', 'Partager');
-    await until(() => /chooser|resolver/i.test(front()), 'feuille de partage'); await shot('07-partager');
+  await scenario('ouvrir, partager, imprimer', async () => {
+    await tap('[data-export=png]'); await tap('.toast button', 'Ouvrir');
+    await until(() => !front().startsWith(PKG), 'image ouverte par une autre application'); await sleep(2500); await shot('07-ouvrir');
+    sh(`am start -W -n ${PKG}/.MainActivity`); await until(() => front().startsWith(PKG), 'retour dans l’application');
+    await tap('[data-export=json]'); await tap('.toast button', 'Partager');
+    await until(() => /chooser|resolver/i.test(front()), 'feuille de partage'); await shot('08-partager');
     await key(4); await until(() => front().startsWith(PKG), 'retour dans l’application');
     await tap('[data-export=print]');
-    await until(() => front().includes('printspooler'), 'fenêtre d’impression'); await sleep(4000); await shot('08-imprimer');
+    await until(() => front().includes('printspooler'), 'fenêtre d’impression'); await sleep(4000); await shot('09-imprimer');
     await key(4); await until(() => front().startsWith(PKG), 'retour dans l’application');
     assert.ok(await box('.modal'), 'la fenêtre d’export est restée ouverte');
   });
@@ -202,7 +205,7 @@ async function complet() {
       await press(await see(/Show roots|Afficher les racines|Open navigation drawer/i, 'menu du sélecteur'));
       await press(await see(/^(Downloads|Téléchargements)$/, 'dossier Téléchargements'));
     }
-    await shot('09-selecteur');
+    await shot('10-selecteur');
     await press(await see(file, 'fichier projet'));
     await until(() => box('.editor'), 'projet rouvert');
     assert.equal((await saved()).folios.length, 3);
@@ -214,11 +217,11 @@ async function complet() {
     await js(() => { window.temoin = 1; });
     sh('settings put system accelerometer_rotation 0'); const r = +sh('settings get system user_rotation') || 0;
     sh(`settings put system user_rotation ${(r + 1) % 4}`); await sleep(2500);
-    assert.ok(await js(() => innerHeight > innerWidth), 'portrait'); await measure(); await shot('10-portrait');
+    assert.ok(await js(() => innerHeight > innerWidth), 'portrait'); await measure(); await shot('11-portrait');
     sh(`settings put system user_rotation ${r}`); await sleep(2500);
     assert.ok(await js(() => innerWidth > innerHeight), 'paysage'); await measure();
     sh('cmd uimode night yes'); await sleep(1500);
-    assert.equal(await js(() => getComputedStyle(document.documentElement).colorScheme), 'dark'); await shot('11-sombre');
+    assert.equal(await js(() => getComputedStyle(document.documentElement).colorScheme), 'dark'); await shot('12-sombre');
     sh('cmd uimode night no'); await sleep(1500);
     assert.equal(await js(() => getComputedStyle(document.documentElement).colorScheme), 'light');
     assert.equal(await js(() => window.temoin), 1, 'la page n’a pas été rechargée');
@@ -259,13 +262,13 @@ async function ancien() {
 }
 
 /* ── Déroulement ── */
-const api = +sh('getprop ro.build.version.sdk');
+const api = +sh('getprop ro.build.version.sdk'), moderne = api >= 31;
 console.log(`Android ${sh('getprop ro.build.version.release')} (API ${api}), ${sh('wm size')}, ${sh('wm density')}`);
 sh('input keyevent 82'); sh('logcat -c');
 adb('install', '-r', trial);
 console.log(`Vue web : ${sh('for p in com.google.android.webview com.android.webview com.android.chrome; do dumpsys package $p | grep -m1 versionName; done; true').replace(/\s+/g, ' ')}`);
 assert.ok(!/android\.permission\.INTERNET/.test(sh(`dumpsys package ${PKG}`)), 'aucun accès au réseau');
-await (api >= 33 ? complet() : ancien());
+await (moderne ? complet() : ancien());
 await scenario('aucun plantage dans le journal de la tablette', async () => {
   const log = sh('logcat -d'); writeFileSync(join(shots, 'journal.txt'), log);
   const bad = log.split('\n').filter((l) => /FATAL EXCEPTION|ANR in|Fatal signal/.test(l) || (/ E AndroidRuntime/.test(l) && l.includes(PKG)));
@@ -274,9 +277,11 @@ await scenario('aucun plantage dans le journal de la tablette', async () => {
 if (final) await scenario('l’APK à distribuer s’installe et s’ouvre', async () => {
   cdp?.close(); adb('uninstall', PKG); sh('logcat -c');
   adb('install', final); sh(`am start -W -n ${PKG}/.MainActivity`);
-  if (api >= 33) await see(/Nouveau schéma/); else await see(/Composant Android à mettre à jour/);
+  if (moderne) await see(/Nouveau schéma/); else await see(/Composant Android à mettre à jour/);
   await shot('30-apk-final');
   assert.ok(!/DEBUGGABLE/.test(sh(`dumpsys package ${PKG} | grep -i flags || true`)), 'non inspectable');
+  // La fiche de l'application montre l'icône et le nom tels que la tablette les affiche.
+  sh(`am start -W -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:${PKG}`); await see(/^Schémélec$/, 'fiche de l’application'); await shot('31-fiche');
 });
 console.log(failed ? `\n${failed} essai${failed > 1 ? 's' : ''} en échec` : '\nTous les essais passent');
 process.exit(failed ? 1 : 0);

@@ -51,7 +51,8 @@ jobs:
       matrix:
         include:
           - { api: 36, cible: google_apis }
-          - { api: 28, cible: default }
+          - { api: 31, cible: default } # la plus ancienne vue web acceptée
+          - { api: 28, cible: default } # vue web trop ancienne, à mettre à jour
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

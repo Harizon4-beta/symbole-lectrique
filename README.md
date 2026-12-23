@@ -34,9 +34,11 @@ Application tablette de schématisation électrique, pour l'industrie et le tert
 1. Copiez le fichier `schemelec-<version>.apk` sur la tablette, puis ouvrez-le.
 2. Android demande d'autoriser l'installation depuis cette source : acceptez, puis touchez **Installer**.
 
-L'application demande Android 7 ou plus récent, avec une vue web à jour (« Android System WebView » ou Chrome 105 et plus). Elle ne contacte jamais Internet : les projets restent sur la tablette, dans l'application. Les exports vont dans **Téléchargements**. Si la sauvegarde Google de la tablette est active, Android y joint les projets, comme pour toute application.
+L'application demande Android 7 ou plus récent, avec une vue web à jour (« Android System WebView » ou Chrome 91 et plus, ce qu'Android 12 et les suivants ont d'origine). Elle ne contacte jamais Internet : les projets restent sur la tablette, dans l'application. Les exports vont dans **Téléchargements**. Si la sauvegarde Google de la tablette est active, Android y joint les projets, comme pour toute application.
 
 Exportez le **Fichier projet** pour garder une copie, ou pour passer un schéma d'une tablette à l'autre et entre la version en ligne et l'APK : **Ouvrir un fichier**, sur l'accueil, le reprend.
+
+Google étend au monde entier, courant 2027, la [vérification des développeurs](https://developer.android.com/developer-verification). Quand elle s'appliquera, installer ou mettre à jour cet APK demandera, au choix, un réglage à faire une fois sur la tablette (avec un jour d'attente) ou l'enregistrement de l'application par un [compte gratuit](https://developer.android.com/developer-verification/guides), limité à 50 appareils.
 
 ### Construire l'APK
 

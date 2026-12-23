@@ -41,5 +41,6 @@ export default defineConfig(({ mode }) => ({
   resolve: { alias: unused },
   plugins: mode === 'single' ? [react(), strip(), viteSingleFile(), escaped()] : [react(), offline()],
   publicDir: mode === 'single' ? false : 'public',
-  build: { target: 'es2022', outDir: mode === 'single' ? 'dist-single' : 'dist', chunkSizeWarningLimit: 1500 },
+  // Vue web d'une tablette Android 12 jamais mise à jour, et iPad resté sous iPadOS 15.
+  build: { target: ['chrome91', 'safari15'], outDir: mode === 'single' ? 'dist-single' : 'dist', chunkSizeWarningLimit: 1500 },
 }));

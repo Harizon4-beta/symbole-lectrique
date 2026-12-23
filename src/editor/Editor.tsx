@@ -128,7 +128,7 @@ export function Editor() {
   useShortcuts();
   const close = useMemo(() => () => useApp.setState({ dialog: null }), []);
   return (
-    <div className={simOn ? 'editor sim' : 'editor'}>
+    <div className={`editor${simOn ? ' sim' : ''}${typeof dialog === 'string' ? ' dlg' : ''}`}>
       <TopBar name={p.name} />
       {!simOn && (
         <nav className="rail" aria-label="Bibliothèques">
@@ -140,7 +140,7 @@ export function Editor() {
           {panel === 'symbols' ? <SymbolsPanel api={api} /> : panel === 'wires' ? <WiresPanel /> : panel === 'text' ? <TextPanel /> : panel === 'mine' ? <MinePanel api={api} /> : panel === 'folios' ? <FoliosPanel /> : panel === 'bom' ? <BomPanel /> : <ProjectPanel />}
         </aside>
       )}
-      <main className="stage">
+      <main className={inspector ? 'stage insp' : 'stage'}>
         <Canvas sim={sim} api={api} />
         {simOn && <SimBar sim={sim} p={p} />}
         {!simOn && (
