@@ -1,6 +1,6 @@
 /**
  * Parcours complets dans un vrai navigateur, au doigt, sur un écran de tablette.
- *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,fluides,programme,securite,android,modeles,ecrans pour choisir)
+ *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,fluides,programme,arduino,securite,android,modeles,ecrans pour choisir)
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -794,6 +794,80 @@ await scenario(u, 'simulation : un cycle GRAFCET complet avec les vérins', asyn
 await u.ctx.close();
 }
 
+/** Croquis Arduino : éditeur, moniteur série, écrans et clavier des modules. */
+async function arduino() {
+const u = await open(), { page } = u;
+const texte = () => page.inputValue('[data-testid=code]'), garde = async () => (await u.saved()).progs[0].parts[0];
+/** Place le curseur juste après un texte. */
+const apres = (s) => page.evaluate((q) => { const t = document.querySelector('[data-testid=code]'), i = t.value.indexOf(q) + q.length; t.focus(); t.setSelectionRange(i, i); }, s);
+const nouveau = async (carte, genre) => { await page.tap('[data-testid=new-project]'); await page.waitForSelector('.editor'); await page.tap('[data-panel=prog]'); await page.tap(`.panel [data-sym="${carte}"]`); await page.tap(`[data-new=${genre}]`); };
+const accueil = async () => { await page.tap('.home-b'); await page.waitForSelector('.home'); };
+const menu = async (id) => { await page.tap('.prog [aria-label="Autres actions"]'); await page.tap(`[data-testid=${id}]`); };
+
+await scenario(u, 'un croquis écrit au doigt : retraits, mots proposés, touches de signes, erreur à sa ligne', async () => {
+  await nouveau('mcu-uno', 'code'); await page.waitForSelector('[data-testid=code]');
+  assert.match(await texte(), /const int led = 13;/, 'sans rien de raccordé, la LED de la carte clignote');
+  await page.tap('[data-testid=code]'); await page.keyboard.press('Control+a'); await page.keyboard.type('void setup() {');
+  await page.keyboard.press('Enter'); await page.keyboard.type('pinM'); await page.tap('[data-word=pinMode]'); await page.keyboard.type('4, '); await page.tap('[data-word=OUTPUT]');
+  assert.equal(await texte(), 'void setup() {\n  pinMode(4, OUTPUT);\n}');
+  await page.keyboard.press('Control+End'); await page.keyboard.press('Enter'); await page.keyboard.type('void loop() {'); await page.keyboard.press('Enter');
+  for (const k of ['{', '}', ';']) await page.tap(`[data-key="${k}"]`);
+  await page.tap('[data-move="-10"]'); await page.tap('[data-move="-10"]'); await page.keyboard.type('a');
+  assert.match(await texte(), /void loop\(\) \{\n {2}\{a\};\n\}$/);
+  await page.locator('[data-testid=code-msg]', { hasText: 'Ligne 5 :' }).waitFor(); assert.equal(await page.locator('[data-mark="5"]').count(), 1);
+  await u.shot('80-croquis-erreur');
+  await page.tap('[data-line="2"]'); await page.waitForSelector('[data-testid=code-msg]', { state: 'detached' });
+  assert.match((await garde()).text, /\n {2}\/\/ \{a\};\n\}$/);
+  await page.tap('[aria-label="Annuler"]'); assert.match(await texte(), /const int led = 13;/, 'une frappe continue s’annule d’un coup');
+  await page.tap('[aria-label="Rétablir"]'); assert.match(await texte(), /\/\/ \{a\};/);
+});
+
+await scenario(u, 'insérer un morceau de code, ouvrir un fichier .ino et l’exporter', async () => {
+  await apres('void loop() {'); await page.tap('[data-testid=code-insert]'); await page.fill('.vlist input', 'servo'); await u.shot('81-inserer'); await page.tap('[data-recipe=servo]');
+  assert.match(await texte(), /#include <Servo\.h>[^]*servo\.attach\(/); assert.match(await page.textContent('.toast'), /ajouté au croquis/);
+  await page.tap('.toast button'); assert.doesNotMatch(await texte(), /Servo/);
+  await page.setInputFiles('#sketch', { name: 'essai.ino', mimeType: 'text/plain', buffer: Buffer.from('\ufeffvoid setup() {\r\n\tSerial.begin(9600);\r\n}\r\nvoid loop() {}\r\n') });
+  await page.waitForFunction(() => document.querySelector('[data-testid=code]').value.includes('Serial'));
+  const t = 'void setup() {\n  Serial.begin(9600);\n}\nvoid loop() {}\n';
+  assert.equal(await texte(), t); assert.equal((await garde()).text, t);
+  await page.tap('.prog button:has-text("Exporter")');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.tap('[data-export=ino]')]);
+  assert.match(d.suggestedFilename(), /\.ino$/); assert.equal(readFileSync(await d.path(), 'utf8'), t);
+  await page.tap('.modal [aria-label=Fermer]'); await accueil();
+});
+
+await scenario(u, 'un programme Ladder de carte devient du code Arduino', async () => {
+  await nouveau('mcu-nano', 'lad'); await page.waitForSelector('[data-testid=prog]');
+  for (const [op, v] of [['no', 'D2'], ['out', 'D13']]) { await page.tap(`[data-insert=${op}]`); await page.tap(`[data-var="${v}"]`); }
+  await menu('to-code'); await page.waitForSelector('[data-testid=code]');
+  assert.match(await texte(), /void loop\(\)[^]*digitalWrite\(/); assert.equal((await garde()).k, 'code');
+  await page.tap('.toast button'); await page.waitForSelector('.rungs'); assert.equal((await garde()).k, 'lad');
+  await accueil();
+});
+
+await scenario(u, 'digicode simulé : touches du clavier, écran LCD, moniteur série, variables', async () => {
+  await page.setInputFiles('#import', { name: 'digicode.json', mimeType: 'application/json', buffer: readFileSync(new URL('./digicode.json', import.meta.url)) }); await page.waitForSelector('.editor');
+  const f = (await u.saved()).folios[0], pave = f.syms.find((s) => s.tag === 'S1'), ecran = page.locator('[data-screen=P1]');
+  await page.tap('[data-testid=sim]'); await ecran.waitFor(); await page.waitForTimeout(1500);
+  // Les conseils du croquis se lisent, puis se referment.
+  assert.match(await page.textContent('.simbar'), /A1, ligne \d+ : La broche 12/); await page.tap('[aria-label="Masquer ce message"]'); assert.equal(await page.locator('.simbar .warn').count(), 0);
+  const vide = await ecran.innerHTML();
+  await u.tap(pave.x + 60, pave.y + 60); await page.waitForSelector('[data-testid=pad]'); await u.shot('82-clavier');
+  for (const k of ['1', '2', '5', '#']) { const r = await page.locator('[data-testid=pad] .row button', { hasText: new RegExp(`^${k}$`) }).boundingBox(), c = await u.ctx.newCDPSession(page); await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: r.x + r.width / 2, y: r.y + r.height / 2 }] }); await page.waitForTimeout(140); await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(140); }
+  assert.notEqual(await ecran.innerHTML(), vide, 'le code s’affiche sur le LCD'); await u.shot('83-lcd');
+  await page.locator('.tabs [role=tab]', { hasText: 'Croquis' }).tap(); await page.waitForSelector('[data-testid=serial]');
+  const lignes = async () => (await page.textContent('[data-testid=serial]')).trim().split(/\r?\n/);
+  assert.deepEqual(await lignes(), ['1', '12', '125', '125#']);
+  await page.fill('[data-testid=serial-in]', 'été'); await page.tap('[data-testid=serial-send]'); await page.waitForFunction(() => document.querySelector('[data-testid=serial]').textContent.includes('Nouveau code : été'));
+  assert.equal(await page.inputValue('[data-testid=serial-in]'), ''); await u.shot('84-moniteur');
+  await page.tap('[data-mon=vars]'); assert.match(await page.textContent('.mon'), /code\s*"été"/);
+  assert.match(await page.textContent('.mon-n'), /Ligne \d+ : La broche 12/);
+  await page.tap('[data-testid=code-restart]'); await page.tap('[data-mon=usb]'); await page.waitForTimeout(300); assert.equal((await page.textContent('[data-testid=serial]')).trim(), '', 'relancé, le croquis repart de zéro');
+  await page.tap('[data-testid=sim]'); await page.waitForSelector('[data-testid=code]'); await accueil();
+});
+await u.ctx.close();
+}
+
 async function securite() {
 const u = await open(), { page } = u;
 const actifs = async () => (await page.$$eval('.act', (e) => e.map((x) => x.textContent))).sort().join();
@@ -852,7 +926,7 @@ await u.ctx.close();
 async function modeles() {
 const u = await open(), { page } = u;
 await scenario(u, 'tous les modèles s’ouvrent, se vérifient et se simulent', async () => {
-  for (const id of ['direct', 'reverse', 'star', 's7-ladder', 's7-grafcet', 'safety', 'plc', 'pneumatic', 'hydraulic', 'arduino', 'esp32', 'twoway', 'building']) {
+  for (const id of ['direct', 'reverse', 'star', 's7-ladder', 's7-grafcet', 'safety', 'plc', 'pneumatic', 'hydraulic', 'arduino', 'lights', 'esp32', 'twoway', 'building']) {
     await page.tap(`[data-template=${id}]`); await page.waitForSelector('.editor');
     await page.tap('[data-testid=check]'); await page.waitForSelector('.ok-box'); await page.tap('.modal [aria-label=Fermer]');
     await u.shot(`30-${id}`);
@@ -971,7 +1045,7 @@ async function tuiles() {
 }
 
 const ecrans = [['portrait', { width: 820, height: 1180 }, {}], ['paysage sombre', { width: 1180, height: 820 }, { colorScheme: 'dark' }], ['telephone', { width: 400, height: 800 }, {}]];
-const groupes = { edition, dossier, ensembles, fluides, programme, securite, android, modeles, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
+const groupes = { edition, dossier, ensembles, fluides, programme, arduino, securite, android, modeles, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
 const choix = process.env.ONLY?.split(',') ?? Object.keys(groupes);
 await Promise.all(choix.map((g) => groupes[g]()));
 

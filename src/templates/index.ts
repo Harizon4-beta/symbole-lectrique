@@ -1,6 +1,7 @@
 import type { Project } from '../model/types';
 import { Builder, emptyProject, pt } from './builder';
 import { s7Grafcet, s7Ladder } from './programs';
+import { crossroads, lampSketch, robotSketch } from './sketches';
 import { lightUnit, railsDC, safeCoils, safeFeed, stopUnit } from '../symbols/blocks';
 
 export interface Template { id: string; name: string; desc: string; tag: string; folio?: number; make: () => Project }
@@ -194,6 +195,7 @@ function arduino(): Project {
   // Circuit 230 V
   const src = b.s('src-1pn', 1000, 60, ''), q = b.s('q-mt1n', 1000, 140, 'Q1', { value: '10 A courbe C' }), e = b.s('t-lum', 1040, 400, 'E1', { rot: 180, params: { lamp: 'blanc' } });
   b.w('rouge', [src, 0], [q, 0]).w('bleu', [src, 1], [q, 1]).w('rouge', [q, 2], [k1, 4], [1000, 480]).w('bleu', [q, 3], [e, 1]).w('noir', [k1, 3], [e, 0], [1040, 460]);
+  b.p.progs = lampSketch();
   return b.p;
 }
 
@@ -219,6 +221,7 @@ function esp32(): Project {
   const s1 = b.s('sa-2', 1120, 420, 'S1'), f1 = b.s('f-1', 1120, 510, 'F1', { value: '5 A' }), g1 = b.s('g-12v', 1120, 600, 'G1');
   b.w('rouge', [g1, 0], [f1, 1]).w('rouge', [f1, 0], [s1, 1]).w('rouge', [s1, 0], [g2, 0], [1120, 180]).w('noir', [g1, 1], [gnd(1120, 680), 0]);
   b.w('rouge', [u, 11], pt(1120, 380), [940, 440], [940, 540], [1050, 540], [1050, 380]).w('noir', [u, 12], [gnd(920, 480), 0], [920, 460]).w('noir', [g2, 1], [gnd(880, 240), 0], [880, 220]);
+  b.p.progs = robotSketch();
   return b.p;
 }
 
@@ -315,8 +318,9 @@ export const TEMPLATES: Template[] = [
   { id: 'plc', name: 'Automate 24 V DC', desc: 'Entrées et sorties TOR', tag: 'Industriel', make: plc },
   { id: 'pneumatic', name: 'Vérin pneumatique', desc: 'Distributeur, capteurs, cycle par relais', tag: 'Pneumatique', make: pneumatic },
   { id: 'hydraulic', name: 'Groupe hydraulique', desc: 'Pompe, distributeur 4/3, vérin', tag: 'Hydraulique', make: hydraulic },
-  { id: 'arduino', name: 'Arduino et relais', desc: 'Carte UNO, écran, capteur, lampe 230 V', tag: 'Électronique', make: arduino },
-  { id: 'esp32', name: 'ESP32 et moteurs', desc: 'Driver, capteur, batterie 12 V', tag: 'Électronique', make: esp32 },
+  { id: 'arduino', name: 'Arduino et relais', desc: 'Écran, capteur, lampe 230 V, code simulé', tag: 'Électronique', make: arduino },
+  { id: 'lights', name: 'Carrefour à feux', desc: 'Carte UNO, deux feux, code simulé', tag: 'Électronique', make: crossroads },
+  { id: 'esp32', name: 'ESP32 et moteurs', desc: 'Robot, capteur de distance, code simulé', tag: 'Électronique', make: esp32 },
   { id: 'twoway', name: 'Va-et-vient', desc: 'Éclairage commandé de deux points', tag: 'Tertiaire', make: twoWay },
   { id: 'building', name: 'Tableau tertiaire', desc: 'Télérupteur, prises, chauffe-eau', tag: 'Tertiaire', make: building },
 ];

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import font from '../src/assets/draw-500.ttf?inline';
-import type { SymbolDef } from '../src/model/types';
+import { build } from '../src/ino/sketch';
+import type { Project, SymbolDef } from '../src/model/types';
+import { devices } from '../src/plc/io';
+import { modelOf } from '../src/sim/card';
 import { Engine, ohms } from '../src/sim/engine';
 import { LIBRARY, LIB_BY_ID, sectionsOf } from '../src/symbols/library';
 import { TEMPLATES } from '../src/templates';
@@ -487,13 +490,18 @@ describe('alimentations et adaptation', () => {
 });
 
 describe('modèles électroniques', () => {
-  const load = (id: string) => {
-    const p = TEMPLATES.find((t) => t.id === id)!.make(), e = new Engine(p), by = (tag: string) => p.folios[0].syms.find((s) => s.tag === tag)!;
+  /** `bare` : la carte sans son croquis, ses broches commandées au doigt. */
+  const load = (id: string, bare = false) => {
+    const { progs, ...rest } = TEMPLATES.find((t) => t.id === id)!.make(), p: Project = bare ? rest : { ...rest, progs }, e = new Engine(p), by = (tag: string) => p.folios[0].syms.find((s) => s.tag === tag)!;
     const pin = (tag: string, name: string) => { const s = by(tag); e.press(s.id, LIB_BY_ID[s.def].terms.findIndex((t) => t.n === name)); e.release(s.id); };
-    return { e, by, pin };
+    let now = 0;
+    /** Laisse tourner le croquis. */
+    const run = (ms: number) => { for (const end = now + ms; now < end;) e.step(now = Math.min(end, now + 50)); return e.frame; };
+    const lit = (tag: string) => (e.frame.lit.get(by(tag).id) ?? 0) > 0, dir = (tag: string) => e.frame.motors.get(by(tag).id)?.dir, live = () => [...e.frame.progs.values()][0].code!;
+    return { p, e, by, pin, run, lit, dir, live, tap: (tag: string) => { e.press(by(tag).id); run(100); e.release(by(tag).id); run(100); } };
   };
   it('Arduino : la LED, puis la lampe 230 V par le relais', () => {
-    const { e, by, pin } = load('arduino'), lit = (tag: string) => (e.frame.lit.get(by(tag).id) ?? 0) > 0;
+    const { e, lit, pin } = load('arduino', true);
     expect([lit('P1'), lit('B1'), lit('V1'), lit('E1')]).toEqual([true, true, false, false]);
     pin('A1', 'D6');
     expect([lit('V1'), lit('E1')]).toEqual([true, false]);
@@ -502,7 +510,7 @@ describe('modèles électroniques', () => {
     expect(e.frame.warnings).toEqual([]);
   });
   it('ESP32 : alimenté par la batterie, deux moteurs dans les deux sens', () => {
-    const { e, by, pin } = load('esp32'), dir = (tag: string) => e.frame.motors.get(by(tag).id)?.dir;
+    const { e, by, pin, dir } = load('esp32', true);
     expect(dir('M1')).toBeUndefined();
     e.press(by('S1').id);
     pin('A1', 'GPIO4');
@@ -513,5 +521,34 @@ describe('modèles électroniques', () => {
     expect(dir('M2')).toBe(1);
     expect(e.frame.warnings).toEqual([]);
     expect(e.frame.short).toBeNull();
+  });
+  it('leurs croquis se compilent sans remarque', () => {
+    for (const t of TEMPLATES) { const p = t.make(), d = devices(p); for (const g of p.progs ?? []) for (const x of g.parts) if (x.k === 'code') expect(build(x.text, modelOf(d.find((y) => y.tag === g.dev))), t.id).toMatchObject({ errors: [], notes: [], missing: [] }); }
+  });
+  it('croquis Arduino : S1 commande la lampe, l’alerte suit le réglage, l’écran montre tout', () => {
+    const { e, by, run, lit, tap, live } = load('arduino');
+    run(3000); expect(lit('E1')).toBe(false);
+    tap('S1'); expect(lit('E1')).toBe(true); expect(live().serial!.text).toMatch(/20\.0 °C {3}50 %[^]*Lampe allumée/);
+    const seen = e.frame.screens.get(by('P1').id)!; expect(seen.k === 'dots' && seen.bits.some((x) => x)).toBe(true);
+    expect(lit('V1')).toBe(false); for (let i = 0; i < 12 && !lit('V1'); i++) { tap('RP1'); run(100); } expect(lit('V1')).toBe(true);
+    tap('S1'); expect(lit('E1')).toBe(false);
+    expect([e.frame.warnings, live().hints, live().fault]).toEqual([[], [], undefined]);
+  });
+  it('croquis du carrefour : jamais deux voies ouvertes, et le piéton raccourcit l’attente', () => {
+    const { e, run, tap, live, by } = load('lights'), lights = () => ['H1', 'H2'].map((t) => ['R', 'O', 'V'].filter((_, i) => (e.frame.on.get(by(t).id) ?? 0) & (1 << i)).join('')).join(' '), seen: string[] = [];
+    for (let i = 0; i < 270; i++) { run(100); const l = lights(); if (l !== seen[seen.length - 1]) seen.push(l); }
+    expect(seen).toEqual(['V R', 'O R', 'R R', 'R V', 'R O', 'R R', 'V R']); expect(live().serial!.text.replace(/\r/g, '')).toBe('Phase 2\nPhase 3\nPhase 4\nPhase 5\nPhase 6\nPhase 1\n');
+    tap('S1'); run(1500); expect(live().serial!.text).toMatch(/Demande de passage\r?\nPhase 2/);
+    expect([e.frame.warnings, live().hints, live().fault]).toEqual([[], [], undefined]);
+  });
+  it('croquis ESP32 : le robot avance, puis recule et tourne devant un obstacle', () => {
+    const { e, by, run, dir, tap, live } = load('esp32');
+    e.press(by('S1').id); run(1500); expect([dir('M1'), dir('M2')]).toEqual([undefined, undefined]);
+    tap('S2'); run(300); expect([dir('M1'), dir('M2')]).toEqual([1, 1]);
+    const seen = new Set<string>();
+    for (let i = 0; i < 60; i++) { if (i % 8 === 0 && dir('M1') === 1 && dir('M2') === 1) tap('B1'); run(100); seen.add(`${dir('M1')} ${dir('M2')}`); }
+    expect([...seen]).toEqual(expect.arrayContaining(['1 1', '-1 -1', '1 -1']));
+    for (let i = 0; i < 4 && dir('M1'); i++) { tap('S2'); run(300); } expect(dir('M1')).toBeUndefined();
+    expect([e.frame.warnings, live().hints, live().fault]).toEqual([[], [], undefined]);
   });
 });

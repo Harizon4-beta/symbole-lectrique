@@ -169,12 +169,17 @@ export function commit(p: Project, sel?: string[], more = false) {
   set({ project: n, past: more ? s.past : [...s.past.slice(-99), s.project], future: [], ...(sel ? { sel } : {}), ...(s.toast?.undo ? { toast: null } : {}) });
   scheduleSave(n);
 }
+/** Partie de programme à montrer dans `p` : la même, sinon la première du même programme. */
+function viewIn(p: Project): State['view'] {
+  const v = get().view, g = v && p.progs?.find((x) => x.id === v.prog);
+  return g && v.part !== 'vars' && !g.parts.some((x) => x.id === v.part) ? { prog: g.id, part: g.parts[0].id } : v;
+}
 export function undo() {
   settle();
   const s = get(), prev = s.past[s.past.length - 1];
   if (!prev || !s.project) return;
   const n = { ...prev, updated: Date.now() };
-  set({ project: n, past: s.past.slice(0, -1), future: [s.project, ...s.future], sel: [], rename: null, folio: Math.min(s.folio, n.folios.length - 1), ...(s.toast?.undo ? { toast: null } : {}) });
+  set({ project: n, past: s.past.slice(0, -1), future: [s.project, ...s.future], sel: [], rename: null, view: viewIn(n), folio: Math.min(s.folio, n.folios.length - 1), ...(s.toast?.undo ? { toast: null } : {}) });
   scheduleSave(n);
 }
 export function redo() {
@@ -182,7 +187,7 @@ export function redo() {
   const s = get(), next = s.future[0];
   if (!next || !s.project) return;
   const n = { ...next, updated: Date.now() };
-  set({ project: n, past: [...s.past, s.project], future: s.future.slice(1), sel: [], rename: null, folio: Math.min(s.folio, n.folios.length - 1), ...(s.toast?.undo ? { toast: null } : {}) });
+  set({ project: n, past: [...s.past, s.project], future: s.future.slice(1), sel: [], rename: null, view: viewIn(n), folio: Math.min(s.folio, n.folios.length - 1), ...(s.toast?.undo ? { toast: null } : {}) });
   scheduleSave(n);
 }
 export const withFolio = (p: Project, i: number, f: Folio): Project => ({ ...p, folios: p.folios.map((x, j) => (j === i ? f : x)) });

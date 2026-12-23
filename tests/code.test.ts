@@ -44,7 +44,8 @@ describe('croquis dans le projet', () => {
     const p = { ...now(), progs: [program('A1', [sfc('Cycle', init(0), tr('D2'), step(1, [on('D13')]), tr('5s/X1'), go(0)), lad('Voyants', rung('/D13 M0.5 (D4)'))])] };
     openProject(p); openPart(p.progs[0].id, p.progs[0].parts[0].id); toCode(p.progs[0].id);
     expect(now().progs![0].parts).toHaveLength(1); expect(part().k).toBe('code'); expect(build(text(), 'uno')).toMatchObject({ errors: [], notes: [], missing: [] }); expect(useApp.getState().view?.part).toBe(part().id);
-    undo(); expect(now().progs![0].parts.map((x) => x.k)).toEqual(['sfc', 'lad']);
+    undo(); expect(now().progs![0].parts.map((x) => x.k)).toEqual(['sfc', 'lad']); expect(useApp.getState().view?.part).toBe(now().progs![0].parts[0].id);
+    redo(); expect(useApp.getState().view?.part).toBe(part().id);
   });
   it('un programme en défaut ne se convertit pas', () => {
     const p = { ...now(), progs: [program('A1', [lad('Voyants', rung('D2 (D44)'))])] };
