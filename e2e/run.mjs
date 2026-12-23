@@ -624,6 +624,16 @@ await scenario(u, 'conduite de pilotage en trait interrompu, diamètre et régla
   assert.ok((await page.$$eval('.canvas text', (t) => t.map((x) => x.textContent))).includes('5,5 bar'));
 });
 
+await scenario(u, 'vérin, distributeur et source s’enchaînent en trois touchers', async () => {
+  await page.tap('.tabs .add');
+  await u.add('fl-cyl2s', 'fluid'); await u.add('pn-52-ev'); await u.add('pn-src');
+  const f = await folio(3), [a, v, s] = f.syms;
+  assert.deepEqual(f.wires.map((w) => [w.pts[0], w.pts.at(-1)]), [
+    [{ x: a.x, y: a.y + 60 }, { x: v.x, y: v.y }], [{ x: a.x + 80, y: a.y + 60 }, { x: v.x + 40, y: v.y }], [{ x: v.x + 20, y: v.y + 80 }, { x: s.x, y: s.y }],
+  ]);
+  await u.shot('65-enchaine');
+});
+
 await scenario(u, 'le modèle hydraulique vit avec sa commande électrique', async () => {
   await page.tap('.home-b'); await page.waitForSelector('.home');
   await page.tap('[data-template=hydraulic]'); await page.waitForSelector('.editor');

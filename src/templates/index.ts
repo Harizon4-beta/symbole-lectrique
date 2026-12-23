@@ -263,14 +263,14 @@ function hydraulic(): Project {
   b.w('noir', [p1, 1], [tank(220, 670), 0]).w('noir', [v1, 1], [tank(430, 670), 0]).w('noir', [z1, 1], [tank(540, 670), 0]);
 
   const p = b.s('link', 640, 70, '24V~', { rot: 90 }), n = b.s('link', 640, 710, '0V~', { rot: 90 });
-  b.w('rouge', [p, 0], pt(1000, 70)).w('bleu', [n, 0], pt(1080, 710));
+  b.w('rouge', [p, 0], pt(1000, 70)).w('bleu', [n, 0], pt(1100, 710));
   const fc = b.s('f-th-nc', 760, 90, 'F1'), s1 = b.s('bp-nc', 760, 180, 'S1', { label: 'Arrêt' }), s2 = b.s('bp-no', 760, 300, 'S2', { label: 'Marche' }), k = b.s('k-no', 860, 300, 'KM1', { terms: { 0: '13', 1: '14' } }), c = b.s('km-coil', 760, 580, 'KM1', { label: 'Pompe' });
   b.w('rouge', pt(760, 70), [fc, 0]).w('rouge', [fc, 1], [s1, 0]).w('rouge', [s1, 1], [s2, 0]).w('rouge', [s2, 1], [c, 0]).w('bleu', [c, 1], pt(760, 710));
   b.w('rouge', pt(760, 270), [k, 0], [860, 270]).w('rouge', [k, 1], pt(760, 390), [860, 390]);
   // Pas de mouvement sans pompe ; le commutateur interdit de commander les deux bobines à la fois.
-  const k2 = b.s('k-no', 1000, 180, 'KM1', { terms: { 0: '23', 1: '24' } }), s3 = b.s('sa-3', 1000, 400, 'S3', { label: 'Vérin' }), y1 = b.s('y-dist', 960, 580, 'YV1', { label: 'Sortie' }), y2 = b.s('y-dist', 1080, 580, 'YV2', { label: 'Rentrée' });
+  const k2 = b.s('k-no', 1000, 180, 'KM1', { terms: { 0: '23', 1: '24' } }), s3 = b.s('sa-3', 1000, 400, 'S3', { label: 'Vérin' }), y1 = b.s('y-dist', 960, 580, 'YV1', { label: 'Sortie' }), y2 = b.s('y-dist', 1100, 580, 'YV2', { label: 'Rentrée' });
   b.w('rouge', pt(1000, 70), [k2, 0]).w('rouge', [k2, 1], [s3, 0]).w('rouge', pt(1000, 370), [s3, 2], [1040, 370]);
-  b.w('rouge', [s3, 1], [y1, 0], [1000, 520], [960, 520]).w('rouge', [s3, 3], [y2, 0], [1040, 520], [1080, 520]).w('bleu', [y1, 1], pt(960, 710)).w('bleu', [y2, 1], pt(1080, 710));
+  b.w('rouge', [s3, 1], [y1, 0], [1000, 520], [960, 520]).w('rouge', [s3, 3], [y2, 0], [1040, 520], [1100, 520]).w('bleu', [y1, 1], pt(960, 710)).w('bleu', [y2, 1], pt(1100, 710));
 
   onePower(b, 'Pompe hydraulique', '1,5 kW', '2,5 à 4 A');
   return b.p;

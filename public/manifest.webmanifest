@@ -1,7 +1,7 @@
 {
   "name": "Schémélec",
   "short_name": "Schémélec",
-  "description": "Schémas électriques industriels et tertiaires sur tablette",
+  "description": "Schémas électriques, électroniques, pneumatiques et hydrauliques sur tablette",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",

@@ -146,7 +146,7 @@ export function Inspector() {
             <Field id="i-ref" label="Référence fabricant" value={s.ref ?? ''} placeholder={isFluid(def) ? 'Référence du catalogue' : 'Ex. LC1D09B7'} onSave={(v) => patchSyms([s.id], { ref: v.trim() || undefined })} />
             {def.marks && <h3>Repères des organes</h3>}
             {def.marks?.map((m, i) => {
-              const now = s.params?.marks?.[i] ?? '', free = partners(p, m.pre).filter((x) => x !== now).slice(0, 6);
+              const marks = s.params?.marks ?? [], now = marks[i] ?? '', free = partners(p, m.pre).filter((x) => !marks.includes(x)).slice(0, 6);
               return (
                 <div key={i} className="mark">
                   <Field id={`i-m${i}`} label={m.name} value={now} onSave={(v) => renameSym(s.id, v, i)} />

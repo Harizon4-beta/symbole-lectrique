@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { Folio, Frame, Project, Pt, Rot, SymbolDef, SymInst, SymParams, TextItem, Wire, WireColor } from '../model/types';
 import { boxOf, hitBoxes, snap, symBox, termPositions, textBox, uid, unionBox, type Box, type TermPos } from '../model/geom';
-import { healWires, insertInWires, wireValid } from '../model/routing';
+import { healWires, insertInWires, simplify, wireValid } from '../model/routing';
 import { orientSelection } from '../model/autoroute';
 import { buildNetlist, normTag } from '../model/netlist';
 import { allSyms, auxTerms, crossRefs, isFluid, isMaster, isPoles, marksFor, nextTag, organs, renameScope, sameDevice, settingOf, tagFor } from '../model/devices';
@@ -193,7 +193,7 @@ export function placeSymbol(def: SymbolDef, at: Pt | null) {
   const f = p.folios[st.folio];
   const base = { rot: 0 as Rot };
   const b0 = symBox(def, { x: 0, y: 0, ...base });
-  let pos: Pt, wires = f.wires, from: SymInst | undefined;
+  let pos: Pt, wires = f.wires, from: SymInst | undefined, pair = false;
   if (at) pos = { x: snap(at.x - (b0.x + b0.w / 2)), y: snap(at.y - (b0.y + b0.h / 2)) };
   else {
     // Enchaînement : le nouveau symbole se place sous la sélection et s'y raccorde.
@@ -201,8 +201,11 @@ export function placeSymbol(def: SymbolDef, at: Pt | null) {
     from = st.chain && s.length === 1 && def.terms.some((t) => t.dir === 'N') ? s[0] : undefined;
     const down = from ? sortPorts(def, freeTerms(p, f, from, 'S')) : [];
     const tops = def.terms.filter((t) => t.dir === 'N').sort((a, b) => a.x - b.x);
+    // Un vérin et son distributeur n'ont pas le même entraxe : on centre l'un sous l'autre, chaque conduite se décale à mi-chemin.
+    const mean = (l: Pt[]) => l.reduce((n, q) => n + q.x, 0) / l.length;
+    pair = !!from && isFluid(def) && isFluid(getDef(p, from.def)) && down.length > 1 && down.length === tops.length && down.some((d, i) => d.x - down[0].x !== tops[i].x - tops[0].x);
     if (from && down.length && tops.length) {
-      pos = { x: down[0].x - tops[0].x, y: Math.max(...down.map((d) => d.y)) + 40 - tops[0].y };
+      pos = { x: pair ? mean(down) - mean(tops) : down[0].x - tops[0].x, y: Math.max(...down.map((d) => d.y)) + (pair ? 60 : 40) - tops[0].y };
       if (pos.y + b0.y + b0.h > sheet.area.y + sheet.area.h) { from = undefined; pos = { x: st.viewCenter.x, y: st.viewCenter.y }; }
     } else { from = undefined; const up = f.syms.length ? 0 : 200 / st.zoom; pos = { x: snap(st.viewCenter.x - (b0.x + b0.w / 2)), y: snap(st.viewCenter.y - up - (b0.y + b0.h / 2)) }; }
     // Évite d'empiler deux symboles au même endroit.
@@ -227,18 +230,20 @@ export function placeSymbol(def: SymbolDef, at: Pt | null) {
   if (from) {
     const down = freeTerms(p, f, from, 'S'), tops = terms.filter((t) => t.dir === 'N').sort((x, y) => x.x - y.x);
     wires = [...wires];
-    for (const d of down) {
-      const t = tops.find((x) => x.x === d.x && x.y > d.y);
-      const pilot = getDef(p, from.def).terms[d.i].fl === 'pilot' || (t && def.terms[t.i].fl === 'pilot');
-      if (t) wires.push({ id: uid(), color: isPe(d) || isPe(t) ? 'vertjaune' : st.wireColor, pts: [{ x: d.x, y: d.y }, { x: t.x, y: t.y }], ...(pilot ? { dash: true } : {}) });
-    }
+    down.forEach((d, i) => {
+      const t = pair ? tops[i] : tops.find((x) => x.x === d.x && x.y > d.y);
+      if (!t) return;
+      const pilot = getDef(p, from!.def).terms[d.i].fl === 'pilot' || def.terms[t.i].fl === 'pilot', y = snap((d.y + t.y) / 2);
+      wires.push({ id: uid(), color: isPe(d) || isPe(t) ? 'vertjaune' : st.wireColor, pts: simplify([{ x: d.x, y: d.y }, { x: d.x, y }, { x: t.x, y }, { x: t.x, y: t.y }]), ...(pilot ? { dash: true } : {}) });
+    });
   } else wires = insertInWires(wires, terms, uid);
   commit(withFolio(p, st.folio, { ...f, syms: [...f.syms, s], wires }), [s.id]);
   set({ tool: 'select', rename: null });
   // Un repère commun relie les deux schémas : on le dit, car l'autre moitié est souvent sur un autre folio.
-  const to = organs(get().project!).find((o) => o.mates.some((m) => m.s.id === s.id));
+  const os = organs(get().project!), to = os.find((o) => o.mates.some((m) => m.s.id === s.id));
+  if (os.some((o) => o.i < 0 && o.d.s.id === s.id && o.mates.length)) linked.push(s.tag);
   if (linked.length) toast(`${linked.join(', ')} : ${linked.length > 1 ? 'repères repris' : 'repère repris'} du schéma électrique.`);
-  else if (to) toast(`${s.tag} : relié à ${to.d.s.tag || to.d.def.name}, au folio ${to.d.folio + 1}.`);
+  else if (to) toast(`${s.tag} : relié à ${to.i < 0 || !to.d.s.tag ? `« ${to.d.def.name} »` : to.d.s.tag}, au folio ${to.d.folio + 1}.`);
 }
 /** Sous un distributeur, une source va d'abord à l'alimentation, un silencieux ou un réservoir à l'échappement. */
 function sortPorts(def: SymbolDef, down: TermPos[]): TermPos[] {

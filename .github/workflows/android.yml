@@ -40,6 +40,8 @@ jobs:
           outils=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
           "$outils/apksigner" verify --verbose "apk/schemelec-$v$SUFFIXE.apk"
           "$outils/aapt2" dump badging "apk/schemelec-$v$SUFFIXE.apk"
+          # Contenu et sommes de contrôle : de quoi vérifier qu'un APK signé ailleurs porte bien ces fichiers.
+          unzip -v "apk/schemelec-$v$SUFFIXE.apk"
       - uses: actions/upload-artifact@v7
         with: { name: apk, path: apk, if-no-files-found: error }
   essai:

@@ -64,7 +64,11 @@ export function organs(p: Project): Organ[] {
 /** Symboles qui attendent leur organe : une bobine sans distributeur, un moteur sans pompe. */
 const lonely = (p: Project, bond: Bond, os = organs(p)) => {
   const done = new Set(os.flatMap((o) => o.mates.map((m) => m.s.id)));
-  return allSyms(p).filter((d) => d.s.tag && natural(d.def) === bond && !done.has(d.s.id)).sort((a, b) => Number(b.def.id === 'm-pump') - Number(a.def.id === 'm-pump')).map((d) => d.s.tag);
+  const list = allSyms(p).filter((d) => d.s.tag && natural(d.def) === bond && !done.has(d.s.id));
+  if (bond !== 'M') return list.map((d) => d.s.tag);
+  // Un moteur entraîne bien d'autres choses qu'une pompe : on ne retient que celui qui le dit, ou le seul du projet.
+  const pump = list.filter((d) => d.def.id === 'm-pump' || /pomp|hydrau|compress|central|vide|aéro/i.test(d.s.label ?? ''));
+  return (pump.length || list.length > 1 ? pump : list).map((d) => d.s.tag);
 };
 /** Repère d'un organe déjà dessiné, que ce symbole vient représenter ; ou celui d'un symbole qui attendait cet organe. */
 export function awaitedTag(p: Project, def: SymbolDef): string | undefined {

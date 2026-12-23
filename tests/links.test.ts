@@ -4,7 +4,7 @@ import type { Project } from '../src/model/types';
 import { addFolio, copySel, duplicateSel, openProject, paste, placeBlock, placeSymbol, removeSel, renameSym, select, setFolio, setValue, undo, useApp } from '../src/store/app';
 import { LIB_BY_ID } from '../src/symbols/library';
 import { wireNumbers } from '../src/model/numbers';
-import { pipesOf } from '../src/model/netlist';
+import { folioNets, pipesOf } from '../src/model/netlist';
 import { buildWires, type Anchor } from '../src/editor/anchors';
 import { termPositions } from '../src/model/geom';
 import { getDef } from '../src/symbols/registry';
@@ -51,6 +51,23 @@ describe('repères communs aux deux schémas', () => {
     expect([put('m-3'), put('m-1')].map((id) => get(id).tag)).toEqual(['M1', 'M2']);
     expect(marks(put('pn-comp'))).toEqual(['M2']);
     expect(issues()).toEqual([]);
+  });
+
+  it('une pompe ne prend pas n’importe quel moteur', () => {
+    const label = (id: string, l: string) => useApp.setState({ project: { ...now(), folios: now().folios.map((f) => ({ ...f, syms: f.syms.map((s) => (s.id === id ? { ...s, label: l } : s)) })) } });
+    put('m-3'); put('m-3');
+    // Deux moteurs, aucun n'est désigné : la pompe garde un repère à elle.
+    expect([marks(put('hy-pumpm')), said()]).toEqual([['M3'], '']);
+    label(put('m-3'), 'Groupe'); label(put('m-3'), 'Pompe hydraulique');
+    expect(all().filter((d) => d.def.id === 'm-3').map((d) => d.s.tag)).toEqual(['M1', 'M2', 'M3', 'M4']);
+    expect([marks(put('hy-unit')), said()]).toEqual([['M4'], 'M4 : repère repris du schéma électrique.']);
+  });
+
+  it('un pressostat et son contact se nomment l’un l’autre à la pose', () => {
+    put('fl-ps'); put('b-p-no');
+    expect(said()).toBe('B1 : relié à « Pressostat », au folio 1.');
+    put('b-n-nc'); expect(get(put('fl-ls')).tag).toBe('B2');
+    expect(said()).toBe('B2 : repère repris du schéma électrique.');
   });
 
   it("le moteur d'un ensemble est celui qu'attend la pompe", () => {
@@ -229,5 +246,19 @@ describe('conduites', () => {
     const h = put('hy-43e-ev'), q = (i: number) => termPositions(LIB_BY_ID['hy-43e-ev'], get(h))[i];
     select([h]); placeSymbol(LIB_BY_ID['hy-tank'], null);
     expect(ends()[2]).toEqual([q(3).x, q(3).y]);
+  });
+
+  it('un vérin et son distributeur se raccordent d’un coup, orifice à orifice', () => {
+    for (const chain of [['fl-cyl2s', 'pn-52-ev'], ['fl-cyl2', 'fl-pock2', 'hy-43h-ev'], ['fl-cyl2', 'hy-42-ev', 'hy-unit']]) {
+      openProject({ ...emptyProject('Essai'), format: 'A3' });
+      placeSymbol(LIB_BY_ID[chain[0]], { x: 700, y: 160 });
+      for (const id of chain.slice(1)) placeSymbol(LIB_BY_ID[id], null);
+      const f = now().folios[0], n = folioNets((id) => getDef(now(), id), f), node = (k: number, name: string) => n.term.get(`${f.syms[k].id}:${LIB_BY_ID[chain[k]].terms.findIndex((t) => t.n === name)}`);
+      const want = chain[1] === 'pn-52-ev' ? [[0, 'A', 1, '4'], [0, 'B', 1, '2']] : chain[1] === 'fl-pock2' ? [[0, 'A', 1, 'C1'], [0, 'B', 1, 'C2'], [1, 'V1', 2, 'A'], [1, 'V2', 2, 'B']] : [[0, 'A', 1, 'A'], [0, 'B', 1, 'B'], [1, 'P', 2, 'P'], [1, 'T', 2, 'T']];
+      expect(f.wires, chain.join()).toHaveLength(want.length);
+      for (const [a, x, b, y] of want as [number, string, number, string][]) expect(node(a, x), `${chain} ${x}-${y}`).toBe(node(b, y));
+      expect(new Set(want.map(([a, x]) => node(a as number, x as string))).size, chain.join()).toBe(want.length);
+      expect(f.wires.every((w) => w.pts.every((q, i) => !i || q.x === w.pts[i - 1].x || q.y === w.pts[i - 1].y))).toBe(true);
+    }
   });
 });
