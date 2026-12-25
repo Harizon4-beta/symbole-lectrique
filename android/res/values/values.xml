@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Atelier CAO</string>
+    <color name="fond">#1668C7</color>
+    <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ecran</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:statusBarColor">#E3E8ED</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#E3E8ED</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <color name="ecran">#EEF1F4</color>
+</resources>

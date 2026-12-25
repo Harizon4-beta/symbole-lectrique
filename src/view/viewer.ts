@@ -70,28 +70,31 @@ export class Viewer {
   }
 
   // ---- navigation
-  pan(dx: number, dy: number) { this.basis(); this.target.addScaledVector(this.bx, -dx / this.zoom).addScaledVector(this.by, dy / this.zoom); this.draw(); }
-  zoomAt(k: number, sx: number, sy: number) {
+  pan(dx: number, dy: number) { this.halt(); this.basis(); this.target.addScaledVector(this.bx, -dx / this.zoom).addScaledVector(this.by, dy / this.zoom); this.draw(); }
+  zoomAt(k: number, sx: number, sy: number) { this.halt();
     const z = Math.min(4000, Math.max(0.02, this.zoom * k)); k = z / this.zoom; this.basis(); const u = (sx - this.w / 2) / this.zoom, v = -(sy - this.h / 2) / this.zoom; this.target.addScaledVector(this.bx, u * (1 - 1 / k)).addScaledVector(this.by, v * (1 - 1 / k)); this.zoom = z; this.draw();
   }
   private pivot = new THREE.Vector3();
-  startRotate(sx: number, sy: number) { const h = this.pick(sx, sy, { face: true }, 0); if (h) this.pivot.set(...h.p); else if (this.mesh?.solids) this.pivot.set(...[0, 1, 2].map(i => (this.mesh!.min[i] + this.mesh!.max[i]) / 2) as V3); else this.pivot.set(0, 0, 0); cancelAnimationFrame(this.anim); }
+  startRotate(sx: number, sy: number) { const h = this.pick(sx, sy, { face: true }, 0); if (h) this.pivot.set(...h.p); else if (this.mesh?.solids) this.pivot.set(...[0, 1, 2].map(i => (this.mesh!.min[i] + this.mesh!.max[i]) / 2) as V3); else this.pivot.set(0, 0, 0); }
   rotate(dx: number, dy: number) {
-    this.basis(); const k = 0.0085; const q = q0.setFromAxisAngle(this.by, -dx * k).clone().multiply(new THREE.Quaternion().setFromAxisAngle(this.bx, -dy * k)); this.target.sub(this.pivot).applyQuaternion(q).add(this.pivot); this.quat.premultiply(q).normalize(); this.draw();
+    this.halt(); this.basis(); const k = 0.0085; const q = q0.setFromAxisAngle(this.by, -dx * k).clone().multiply(new THREE.Quaternion().setFromAxisAngle(this.bx, -dy * k)); this.target.sub(this.pivot).applyQuaternion(q).add(this.pivot); this.quat.premultiply(q).normalize(); this.draw();
   }
-  roll(a: number, sx: number, sy: number) { this.basis(); const u = (sx - this.w / 2) / this.zoom, v = -(sy - this.h / 2) / this.zoom; const c = this.target.clone().addScaledVector(this.bx, u).addScaledVector(this.by, v), q = new THREE.Quaternion().setFromAxisAngle(this.bz, a); this.target.sub(c).applyQuaternion(q).add(c); this.quat.premultiply(q).normalize(); this.draw(); }
+  roll(a: number, sx: number, sy: number) { this.halt(); this.basis(); const u = (sx - this.w / 2) / this.zoom, v = -(sy - this.h / 2) / this.zoom; const c = this.target.clone().addScaledVector(this.bx, u).addScaledVector(this.by, v), q = new THREE.Quaternion().setFromAxisAngle(this.bz, a); this.target.sub(c).applyQuaternion(q).add(c); this.quat.premultiply(q).normalize(); this.draw(); }
 
   /** points supplémentaires à garder visibles (esquisses) */ extra: (() => V3[]) | null = null;
   bounds(extra: V3[] = []): V3[] { const m = this.mesh, o = [...extra, ...(this.extra?.() ?? [])]; if (m?.solids) for (const x of [m.min[0], m.max[0]]) for (const y of [m.min[1], m.max[1]]) for (const z of [m.min[2], m.max[2]]) o.push([x, y, z]); if (!o.length) for (const p of this.planes) for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) o.push(toWorld(p.frame, a * p.half, b * p.half)); return o; }
+  /** orientation visée pendant une animation */
+  private goal: THREE.Quaternion | null = null;
+  private halt() { cancelAnimationFrame(this.anim); this.goal = null; }
   /** Oriente et cadre la vue. `pts` : points à cadrer (défaut : toute la pièce). */
   goTo(q: THREE.Quaternion | null, pts?: V3[] | null, ms = 350) {
-    const Q = (q ?? this.quat).clone(); if (Q.dot(this.quat) < 0) Q.set(-Q.x, -Q.y, -Q.z, -Q.w); const P = pts === null ? null : (pts ?? this.bounds()); let T = this.target.clone(), Z = this.zoom;
+    const Q = (q ?? this.goal ?? this.quat).clone(); if (Q.dot(this.quat) < 0) Q.set(-Q.x, -Q.y, -Q.z, -Q.w); const P = pts === null ? null : (pts ?? this.bounds()); let T = this.target.clone(), Z = this.zoom;
     if (P?.length) {
       const x = new THREE.Vector3(1, 0, 0).applyQuaternion(Q), y = new THREE.Vector3(0, 1, 0).applyQuaternion(Q); let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; const m = new THREE.Vector3(); for (const p of P) { const v = new THREE.Vector3(...p); m.add(v); a = Math.min(a, v.dot(x)); b = Math.max(b, v.dot(x)); c = Math.min(c, v.dot(y)); d = Math.max(d, v.dot(y)); } m.divideScalar(P.length);
       T = m.clone().addScaledVector(x, (a + b) / 2 - m.dot(x)).addScaledVector(y, (c + d) / 2 - m.dot(y)); Z = Math.min(this.w * 0.74 / Math.max(b - a, 1e-3), this.h * 0.7 / Math.max(d - c, 1e-3), 60);
     }
     cancelAnimationFrame(this.anim); if (matchMedia('(prefers-reduced-motion: reduce)').matches) ms = 0; const t0 = performance.now(), q1 = this.quat.clone(), z1 = this.zoom, a1 = this.target.clone();
-    const step = () => { const u = ms ? Math.min(1, (performance.now() - t0) / ms) : 1, e = u < 0.5 ? 2 * u * u : 1 - (2 - 2 * u) ** 2 / 2; this.quat.slerpQuaternions(q1, Q, e); this.target.lerpVectors(a1, T, e); this.zoom = z1 * (Z / z1) ** e; this.draw(); if (u < 1) this.anim = requestAnimationFrame(step); }; step();
+    this.goal = Q; const step = () => { const u = ms ? Math.min(1, (performance.now() - t0) / ms) : 1, e = u < 0.5 ? 2 * u * u : 1 - (2 - 2 * u) ** 2 / 2; this.quat.slerpQuaternions(q1, Q, e); this.target.lerpVectors(a1, T, e); this.zoom = z1 * (Z / z1) ** e; this.draw(); if (u < 1) this.anim = requestAnimationFrame(step); else this.goal = null; }; step();
   }
   /** Vue normale à un plan, du côté le plus proche de l'orientation courante si `keep`. */
   normalTo(f: Frame, pts?: V3[] | null) { this.goTo(viewQuat(f.z, f.y), pts); }

@@ -1,1 +1,44 @@
-# symbole-lectrique
+# Atelier CAO
+
+Modeleur 3D de pièces pour tablette Android (pensé pour la Galaxy Tab S9), dans l'esprit de SolidWorks : esquisses cotées, fonctions, arbre de création, mise en plan. Tout fonctionne hors ligne, sans compte.
+
+## Ce que l'application sait faire
+
+- **Esquisses** sur plan, face ou plan décalé : ligne, rectangles, cercle, arcs, polygone, oblong, ajuster, décaler, congé, chanfrein, symétrie, conversion d'arêtes, relations et cotes pilotantes (les cotes acceptent un calcul, par exemple `40/2+3`).
+- **Fonctions** : bossage et enlèvement (extrudé, révolution, balayé), lissage, perçage (simple, lamé, fraisé, avant-trou de taraudage), congé, chanfrein, coque, répétitions linéaire et circulaire, symétrie, plan de référence.
+- **Arbre** modifiable : éditer, renommer, déplacer, désactiver, barre de reprise.
+- **Évaluer** : mesure, propriétés de masse, vue en coupe.
+- **Mise en plan** : vues, cotes, cartouche, PDF.
+
+| Format | Ouvrir | Enregistrer |
+|---|---|---|
+| STEP (.step, .stp) | oui, comme volume importé modifiable par de nouvelles fonctions | oui, AP214, s'ouvre dans SolidWorks |
+| .atelier | oui, avec esquisses et fonctions | oui |
+| STL, 3MF | non | oui, pour l'impression 3D |
+| PDF | non | oui, mise en plan |
+| .sldprt | non : format fermé, lisible seulement par SolidWorks | non |
+
+Entre SolidWorks et la tablette, le fichier d'échange est le **STEP** : la géométrie est exacte, mais les esquisses et les fonctions d'origine ne sont pas transmises.
+
+## Développer
+
+```bash
+npm install
+npm run dev      # version navigateur
+npm test         # tests du solveur, du noyau et des exports
+npm run build    # produit dist/
+npm run apk      # produit android/build/AtelierCAO-*.apk (voir android/build.sh)
+```
+
+L'APK se construit sans Android Studio, avec les paquets Debian/Ubuntu cités dans `android/build.sh`. La clé de signature n'est pas dans le dépôt : pour publier une mise à jour installable par-dessus la version existante, indiquez-la avec `ANDROID_KEYSTORE` et augmentez `VERSION_CODE`.
+
+## Organisation
+
+- `src/core` : modèle de document, solveur de contraintes, contours, cotes
+- `src/kernel` : reconstruction des pièces avec Open CASCADE, dans un Web Worker
+- `src/view` : vue 3D, gestes, outils d'esquisse
+- `src/ui` : interface
+- `src/export` : STL, 3MF, PDF
+- `android` : enveloppe Android (WebView, fichiers, partage)
+
+Licences des composants : [public/LICENCES.txt](public/LICENCES.txt). SolidWorks est une marque de Dassault Systèmes ; ce projet est indépendant.

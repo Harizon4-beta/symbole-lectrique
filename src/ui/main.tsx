@@ -1,5 +1,6 @@
 import { render } from 'preact';
 import { VIEWS, viewQuat } from '../view/viewer';
+import { incomingFile } from '../platform/files';
 import { app, useApp } from './app';
 import { DrawingScreen } from './drawing';
 import { Overlays } from './dialogs';
@@ -7,6 +8,7 @@ import { Home } from './home';
 import { Icon } from './icons';
 import { CmdPanel, SketchPanel } from './props';
 import { Ribbon, TitleBar } from './ribbon';
+import { restoreTaps } from './taps';
 import { Tree } from './tree';
 import { StatusBar, Viewport } from './viewport';
 import './style.css';
@@ -23,4 +25,5 @@ window.addEventListener('keydown', e => {
   else if (!c && app.sketch && 'lrcadt'.includes(k)) app.skTool(({ l: 'line', r: 'rect', c: 'circle', a: 'arct', d: 'dim', t: 'trim' } as const)[k as 'l']); else ok = false; if (ok) e.preventDefault();
 }); document.addEventListener('visibilitychange', () => { if (document.hidden) app.save(); });
 (window as any).__back = () => app.back(); if (import.meta.env.DEV || location.search.includes('test')) (window as any).app = app;
-render(<App />, document.getElementById('root')!); app.boot();
+const incoming = async () => { const f = await incomingFile().catch(() => null); if (f) app.importFile(f.name, f.data); }; (window as any).__incoming = incoming;
+restoreTaps(); render(<App />, document.getElementById('root')!); app.boot(); incoming();

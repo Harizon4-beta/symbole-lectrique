@@ -1,0 +1,9 @@
+Atelier CAO utilise les logiciels libres suivants :
+
+- Open CASCADE Technology (moteur géométrique), LGPL 2.1 avec exception — https://dev.opencascade.org
+  compilé en WebAssembly par replicad-opencascadejs (non modifié), LGPL 2.1 — https://github.com/sgenoud/replicad
+- three.js, licence MIT — https://threejs.org
+- Preact, licence MIT — https://preactjs.com
+- fflate, licence MIT — https://github.com/101arrowz/fflate
+
+SolidWorks est une marque de Dassault Systèmes. Atelier CAO est un projet indépendant, sans lien avec Dassault Systèmes.
