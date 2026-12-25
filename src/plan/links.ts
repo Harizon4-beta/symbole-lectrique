@@ -27,7 +27,8 @@ export const sectionFor = (a: number, home = false) => ((home ? HOME : IZ).find(
 export const wireOd = (mm2: number) => (mm2 <= 0.75 ? 2.6 : mm2 <= 1 ? 2.8 : mm2 <= 1.5 ? 3.3 : mm2 <= 2.5 ? 3.9 : mm2 <= 4 ? 4.5 : mm2 <= 6 ? 5.1 : mm2 <= 10 ? 6.6 : mm2 <= 16 ? 7.7 : 1.2 * Math.sqrt(mm2) + 3.6);
 const CORES = [2, 3, 4, 5, 7, 12, 18, 25, 34, 50], LAY: Record<number, number> = { 2: 2, 3: 2.16, 4: 2.42, 5: 2.7, 7: 3, 12: 4.16, 18: 5, 25: 6, 34: 7, 50: 8.4 };
 export const coresFor = (n: number) => CORES.find((c) => c >= n) ?? Math.ceil(n / 10) * 10;
-const cableOd = (n: number, mm2: number) => Math.round((wireOd(mm2) * (LAY[n] ?? 1.2 * Math.sqrt(n)) + 2) * 10) / 10;
+/** Diamètre d'un câble. `thin` : câble de commande, aux conducteurs moins isolés que ceux d'un câble de puissance. */
+const cableOd = (n: number, mm2: number, thin = false) => (n < 2 ? wireOd(mm2) : Math.round(((wireOd(mm2) - (thin ? 0.75 : 0)) * (LAY[n] ?? 1.2 * Math.sqrt(n)) + 2) * 10) / 10);
 export const glandFor = (od: number) => (od <= 9 ? 'M16' : od <= 12 ? 'M20' : od <= 16 ? 'M25' : od <= 21 ? 'M32' : od <= 28 ? 'M40' : od <= 35 ? 'M50' : 'M63');
 
 /**
@@ -112,6 +113,12 @@ export function linksOf(p: Project, net: Netlist, grid: Grid, list: Fit[], place
     const hub = o.feed ? inlet : boxes.has(main) ? main : [...boxes][0]; for (const b of boxes) if (b !== hub) lead(hub, b, { kind: o.kind, net: o });
     if (o.feed && (any || out.size)) lead(inlet, '~réseau', { kind: o.kind, net: o });
   }
+  // Derrière un connecteur ou un sectionneur de proximité, la terre de l'appareil suit ses phases : pas de câble pour elle seule.
+  for (const [k, g] of [...groups]) {
+    if (g.to[0] !== '~' || g.cores.some((c) => c.kind !== 'pe')) continue;
+    const way: (typeof g)[] = []; for (let to = g.to; to[0] === '~';) { const up = [...groups.values()].find((x) => x.to === to && x !== g && !way.includes(x) && x.cores.some((c) => c.kind !== 'pe')); if (!up) break; way.push(up); to = up.from; }
+    if (way.length) { groups.delete(k); for (const x of way) if (!x.cores.some((c) => c.kind === 'pe' && c.net)) x.cores = [...x.cores.filter((c) => c.kind !== 'pe'), { ...g.cores[0] }]; }
+  }
   const cables: Cable[] = [], rank = { ph: 0, n: 1, ac: 2, dc: 3, pe: 4 }, order = new Intl.Collator('fr', { numeric: true });
   for (const g of groups.values()) {
     const feed = g.to === '~réseau', box = !g.to.startsWith('~'), pw = g.cores.some((c) => c.kind === 'ph');
@@ -124,7 +131,8 @@ export function linksOf(p: Project, net: Netlist, grid: Grid, list: Fit[], place
     for (const l of parts) {
       l.sort((a, b) => rank[a.kind] - rank[b.kind] || order.compare(a.net?.name ?? '', b.net?.name ?? '') || (a.net?.root ?? 0) - (b.net?.root ?? 0));
       // Le neutre d'un circuit a la section de sa phase, même s'il est commun à plusieurs disjoncteurs.
-      const ph = l.some((c) => c.kind === 'ph'), mm2 = Math.max(...l.map((c) => (c.kind === 'pe' || (ph && c.kind === 'n') ? 0 : c.net?.mm2 ?? 1)), 0.75), pe = l.some((c) => c.kind === 'pe'), n = coresFor(pe ? Math.max(3, l.length) : l.length), od = cableOd(n, mm2);
+      // Une terre qui voyage seule est un conducteur vert/jaune de 4 mm².
+      const alone = l.every((c) => c.kind === 'pe'), ph = l.some((c) => c.kind === 'ph'), mm2 = Math.max(...l.map((c) => (c.kind === 'pe' || (ph && c.kind === 'n') ? 0 : c.net?.mm2 ?? 1)), alone ? 4 : 0.75), pe = l.some((c) => c.kind === 'pe'), n = alone ? 1 : coresFor(pe ? Math.max(3, l.length) : l.length), od = cableOd(n, mm2, !l.some((c) => c.kind === 'ph' || c.kind === 'n'));
       cables.push({ id: '', from: g.from, to: g.to, tag: feed ? 'Réseau' : box ? g.to : g.f!.g.m.s.tag || '—', name: feed ? 'Arrivée du réseau' : box ? (l.some((c) => c.kind === 'ph' || c.kind === 'n') ? 'Liaison de puissance' : 'Liaison de commande') : g.f!.g.label || g.f!.g.name, cores: l, mm2, text: `${n}${pe ? 'G' : '×'}${fr(mm2)}`, od, gland: glandFor(od), ...(feed ? { feed } : {}) });
     }
   }

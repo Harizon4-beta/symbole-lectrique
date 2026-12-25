@@ -3,7 +3,7 @@ import { getDef } from '../src/symbols/registry';
 import type { Project } from '../src/model/types';
 import { buildNetlist, nameNets } from '../src/model/netlist';
 import { Builder, emptyProject } from '../src/templates/builder';
-import { ALL, BIG, tpl } from './plans';
+import { ALL, BIG, frame, tpl } from './plans';
 import { faults, logement } from './hasard';
 import { FAMILIES } from '../src/plan/catalog';
 import { encById, enclosures } from '../src/plan/enclosures';
@@ -94,6 +94,25 @@ describe('borniers dessinés', () => {
     const j = planOf(BIG.jonction()), box = at(j, '+BJ1'), n = names(box).filter((x) => !x.endsWith('PE')); expect(new Set(n).size).toBe(n.length);
     // Quatre capteurs : le 24 V commun occupe quatre bornes pontées, chaque signal une seule.
     expect(n.length).toBe(8); expect(termRows(j).filter((r) => r[0] === '+BJ1' && r[2] === '2').map((r) => r.slice(4))).toEqual([['W1 +AR1 X2:5', 'W3', 'B1:14']]);
+  });
+  it('fait suivre la terre du moteur derrière un sectionneur de proximité', () => {
+    for (const pe of [false, true]) {
+      const b = new Builder('Proximité'), N = 'noir' as const; b.folio('A'); const s = b.s('src-3ppe', 100, 100, ''), q = b.s('q-gv', 100, 240, 'Q1'), d = b.s('q-is3', 100, 420, 'QS1', { place: 'out' }), m = b.s('m-3', 100, 600, 'M1');
+      [0, 1, 2].forEach((i) => b.w(N, [s, i], [q, i]).w(N, [q, 3 + i], [d, i]).w(N, [d, 3 + i], [m, i])); if (pe) b.w('vertjaune', [s, 3], [m, 3], [300, 160], [300, 580]);
+      const o = planOf(b.p); expect(faults(o)).toEqual([]); expect(cableRows(o).slice(1).map((r) => r.slice(1, 4))).toEqual([['+AR1', 'QS1', '4G1,5'], ['QS1', 'M1', '4G1,5']]);
+      expect(o.links.cables.slice(1).map((c) => c.cores.filter((x) => x.kind === 'pe').map((x) => x.net?.name ?? ''))).toEqual(pe ? [['PE'], ['PE']] : [[''], ['']]);
+    }
+  });
+  it('limite une boîte à boutons à deux câbles', () => {
+    // Chaque bouton part vers un coffret différent.
+    const pads = (n: number) => { const b = new Builder('Boutons'); b.folio('A'); for (let i = 1; i <= n; i++) { const x = 100 + i * 200, a = b.s('pot-24', x, 100, '+24V'), s = b.s('bp-no', x, 200, `S${i}`), k = b.s('ka-coil', x, 320, `KA${i}`), z = b.s('pot-0', x, 460, '0V'); b.w('bleu', [a, 0], [s, 0]).w('bleu', [s, 1], [k, 0]).w('bleu', [k, 1], [z, 0]); } let p = frame(b.p, 'boutons', (t) => t[0] === 'S'); for (let i = 2; i <= n; i++) p = frame(p, 'coffret', (t) => t === `KA${i}`); return at(planOf(p), '+BB1'); };
+    expect([1, 2, 3].map((n) => pads(n).enc!.kind)).toEqual(['buttons', 'buttons', 'wall']); expect(pads(2).glands.map((g) => [g.y, !!g.up])).toEqual([[106, false], [0, true]]); expect(pads(3).items.filter((i) => i.look === 'term').length).toBeGreaterThan(3);
+  });
+  it('range les presse-étoupe sur plusieurs rangs, ou prend une boîte plus grande', () => {
+    // Capteurs réunis dans une boîte de jonction, un câble chacun.
+    const box = (n: number) => { const b = new Builder('Capteurs', 'A3'); b.folio('A'); for (let i = 0; i < n; i++) { const x = 60 + (i % 14) * 100, y = 60 + Math.floor(i / 14) * 360, a = b.s('pot-24', x, y, '+24V'), t = b.s('x-1', x, y + 80, 'X9'), s = b.s('b-fc-no', x, y + 160, `B${i + 1}`), k = b.s('ka-coil', x, y + 260, `KA${i + 1}`), z = b.s('pot-0', x, y + 330, '0V'); b.w('bleu', [a, 0], [t, 0]).w('bleu', [t, 1], [s, 0]).w('bleu', [s, 1], [k, 0]).w('bleu', [k, 1], [z, 0]); } return planOf(frame(b.p, 'jonction', (t) => t === 'X9')); };
+    const l = [3, 8, 16, 26].map((n) => { const o = box(n), c = at(o, '+BJ1'); expect(faults(o)).toEqual([]); expect(c.over).toBeUndefined(); return { rows: new Set(c.glands.map((g) => g.z)).size, face: c.w * c.d, n: c.glands.length }; });
+    expect(l[0].rows).toBe(1); expect(l[2].rows).toBeGreaterThan(1); expect(l[3].face).toBeGreaterThan(l[0].face); expect(l.map((x) => x.n)).toEqual([4, 9, 17, 27]);
   });
   it('amène les deux fils d’un capteur alimenté par des repères +24V et 0V', () => {
     const b = new Builder('Sans alimentation'); b.folio('Un'); const a = b.s('pot-24', 200, 100, '+24V'), s = b.s('b-fc-no', 200, 200, 'B1'), k = b.s('ka-coil', 200, 320, 'KA1'), z = b.s('pot-0', 200, 460, '0V'); b.w('rouge', [a, 0], [s, 0]).w('rouge', [s, 1], [k, 0]).w('bleu', [k, 1], [z, 0]); const q = planOf(b.p);

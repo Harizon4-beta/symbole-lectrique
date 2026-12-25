@@ -73,7 +73,7 @@ function fittings(c: Cabinet, b: Group, cover: Mesh) {
     for (const [x, y, w, h] of walls) { m.box(I, x, y, z0, w, h, 14, DUCT, 255, false); m.box(I, x, y, z1 - 3, w, h, 3, DUCT); for (let i = 0; i < n; i++) { const a = (i + 0.2) * (L / n); if (q.v) m.box(I, x, y + a, z0 + 14, w, 7, z1 - z0 - 17, DUCT, 255, false); else m.box(I, x + a, y, z0 + 14, 7, h, z1 - z0 - 17, DUCT, 255, false); } }
     cover.box(I, q.x, q.y, z1, q.w, q.h, 8, '#d9dee3');
   }
-  for (const g of c.glands) { const z = glandZ(c), r = Math.max(8, g.od * 0.8); m.rod(I, 'y', g.x, c.h, z, r, 5, '#3f454b'); m.rod(I, 'y', g.x, c.h + 5, z, r * 0.86, 13, '#4a5057', r * 0.7); m.rod(I, 'y', g.x, c.h - 7, z, r * 0.92, 5, '#8f979f'); }
+  for (const { x, y, z, nut, up } of c.glands) { const r = nut / 2; if (up) { m.rod(I, 'y', x, y - 5, z, r, 5, '#3f454b'); m.rod(I, 'y', x, y - 18, z, r * 0.7, 13, '#4a5057', r * 0.86); } else { m.rod(I, 'y', x, y, z, r, 5, '#3f454b'); m.rod(I, 'y', x, y + 5, z, r * 0.86, 13, '#4a5057', r * 0.7); } if (c.enc) m.rod(I, 'y', x, up ? y + 2 : y - 7, z, r * 0.95, 5, '#8f979f'); }
 }
 const glandZ = (c: Cabinet) => Math.min(c.d - 24, BACK + 47.5);
 /** Châssis de la machine, ou mur des locaux, derrière les appareils extérieurs. */
@@ -119,13 +119,15 @@ function link(o: Plan, cabs: CabScene[], g: Group, mesh: Mesh, ids: Map<string, 
   };
   const spot = (key: string, k: Cable): P3 | null => {
     if (key === '~réseau') return null; const c = by.get(key);
-    if (c && key !== '~') { const n = c.c.glands.find((q) => q.cable === k); if (n) return apply(c.m, n.x, c.c.h + (c.c.base > 60 ? 16 : -30), glandZ(c.c)); const box = c.c.items.find((i) => i.id === `${key}|bornes`); return box ? apply(c.m, box.x + box.w / 2, box.y + box.h, box.z + box.d / 2) : apply(c.m, c.c.w * 0.3, c.c.h * 0.8, 20); }
+    if (c && key !== '~') { const n = c.c.glands.find((q) => q.cable === k); return n ? apply(c.m, n.x, n.up ? n.y - 16 : n.y + (c.c.base < 60 ? -30 : 16), n.z) : apply(c.m, c.c.w * 0.3, c.c.h * 0.8, 20); }
     if (!field || !key.startsWith('~')) return null; const i = field.c.items.find((q) => `~${q.id}` === key); return i ? apply(field.m, i.x + (i.look === 'curtain' && i.w > 100 ? 20 : i.w * (i.look === 'motor' ? 0.44 : 0.5)), i.look === 'motor' ? i.y + 14 : i.y + i.h, i.z + (i.look === 'motor' ? i.d * 0.3 : i.d / 2)) : null;
   };
+  /** Un câble pris par le dessus contourne la boîte pour redescendre. */
+  const over = (key: string, k: Cable, p: P3): P3[] => { const c = by.get(key)?.c; return c?.glands.some((g) => g.up && g.cable === k) ? [p, [p[0], p[1] + 26, p[2]], [p[0] + c.w / 2 + 24, p[1] + 26, p[2]]] : [p]; };
   for (const k of o.links.cables) {
-    let a = spot(k.from, k), b = spot(k.to, k); if (k.feed) b = a && [x0, ty, 60]; if (!a || !b) continue; if (k.feed) [a, b] = [b, a]; const z = 34 + (lane % 9) * 12, y = ty + 4 + Math.floor((lane % 27) / 9) * 9; lane++;
+    let a = spot(k.from, k), b = spot(k.to, k); if (k.feed) b = a && [x0, ty, 60]; if (!a || !b) continue; const A = over(k.from, k, a), B = over(k.to, k, b); a = A[A.length - 1]; b = B[B.length - 1]; if (k.feed) [a, b] = [b, a]; const z = 34 + (lane % 9) * 12, y = ty + 4 + Math.floor((lane % 27) / 9) * 9; lane++;
     // Un appareil posé au sol est pris par l'arrière : le câble remonte derrière lui.
-    const path = k.feed ? [[x0, y, z] as P3, [b[0], y, z] as P3, [b[0], y, b[2]] as P3, b]  : [a, [a[0], y, a[2]] as P3, [a[0], y, z] as P3, ...tail(k.to, b, y, z)]; far = Math.max(far, a[0], b[0]); mesh.id = first + lane; ids.set(`câble|${k.id}`, mesh.id); mesh.tube(I, soften(path, 34), Math.max(2, k.od / 2), k.cores.some((c) => c.kind === 'ph' || c.kind === 'n') ? '#30353a' : '#7d858d'); const t = k.feed ? b : a; g.labels.push({ m: [1, 0, 0, t[0], 0, -1, 0, t[1] - 26, 0, 0, 1, t[2] + k.od / 2 + 1], x: 0, y: 0, z: 0, s: k.id, fs: 9, c: '#1b2a44', bg: '#fff7d1', bold: true, tag: true });
+    const path = k.feed ? [[x0, y, z] as P3, [b[0], y, z] as P3, [b[0], y, b[2]] as P3, b] : [...A, [a[0], y, a[2]] as P3, [a[0], y, z] as P3, ...tail(k.to, b, y, z), ...B.slice(0, -1).reverse()]; far = Math.max(far, a[0], b[0]); mesh.id = first + lane; ids.set(`câble|${k.id}`, mesh.id); mesh.tube(I, soften(path, 34), Math.max(2, k.od / 2), k.cores.some((c) => c.kind === 'ph' || c.kind === 'n') ? '#30353a' : '#7d858d'); const t = k.feed ? b : a; g.labels.push({ m: [1, 0, 0, t[0], 0, -1, 0, t[1] - 26, 0, 0, 1, t[2] + k.od / 2 + 1], x: 0, y: 0, z: 0, s: k.id, fs: 9, c: '#1b2a44', bg: '#fff7d1', bold: true, tag: true });
   }
   if (lane) { const L = far - x0 + 60; g.solid.box(I, x0, ty - 3, 14, L, 2, 124, ZINC); g.solid.box(I, x0, ty - 3, 14, L, 34, 1.5, ZINC); g.solid.box(I, x0, ty - 3, 136.5, L, 34, 1.5, ZINC); for (let q = x0 + 200; q < far; q += 900) { g.solid.box(I, q, ty - 13, 2, 26, 10, 136, '#9aa2aa'); } }
   mesh.id = 0;

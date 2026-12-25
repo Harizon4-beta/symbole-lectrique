@@ -24,7 +24,7 @@ export interface Item {
 }
 export interface Duct { x: number; y: number; w: number; h: number; d: number; v?: boolean; /** remplissage, de 0 à 1 */ fill: number }
 export interface Rail { x: number; y: number; w: number; spare?: boolean }
-export interface Gland { x: number; od: number; size: string; cable: Cable }
+export interface Gland { x: number; y: number; z: number; od: number; size: string; /** écrou, sur plats */ nut: number; /** sur la face supérieure */ up?: boolean; cable: Cable }
 export interface Cabinet {
   key: string; tag: string; kind: BoxKind | 'armoire' | 'terrain'; title: string;
   /** Coffret ajouté par l'application pour séparer les fluides de l'électricité. */
@@ -174,7 +174,7 @@ function build(j: Job, e: Enclosure, duct: [number, number], merge: number[][], 
   const ph = desk ? 520 : e.ph, ox = (e.w - e.pw) / 2, oy = desk ? e.h - 540 : (e.h - e.ph) / 2, low = tr.reduce((n, r) => n + r.up + r.dn, 0) + Math.max(0, tr.length - 1) * dh, sheet = j.cables.length ? (e.kind === 'junction' ? 12 : 60) : 15;
   const deep = Math.max(0, ...devs.map((u) => u.d), ...ends.map((u) => u.d)), behind = desk ? 0 : Math.max(0, ...j.doors.map((f) => f.product.d + 8)), extra = 125 + dh;
   let free = ph - dh - rows.reduce((n, r) => n + r.up + r.dn + (ducted ? dh : 10), 0) - low - sheet;
-  const over = free < 0 || BACK + deep + Math.max(12, behind) > e.d; if (over && !force) return null;
+  const glands = glandsOf(e, j.cables), over = !glands || free < 0 || BACK + deep + Math.max(12, behind) > e.d; if (over && !force) return null;
   free = Math.max(0, free);
   // Place libre : rangées de réserve, puis air autour des rangées et hauteur pour épanouir les câbles sous les borniers.
   let spare = 0, head = 0, sink = 0; if (ducted && rows.length) while (free >= extra) { spare++; free -= extra; }
@@ -208,7 +208,7 @@ function build(j: Job, e: Enclosure, duct: [number, number], merge: number[][], 
   j.tops.forEach((f, i) => items.push(itemOf(f, e.w - 60 - i * 130 - f.product.w, -f.product.h, e.d / 2, 'top')));
   const ends_ = new Set(tr.map((t) => t.y)), dev = rails.filter((r) => !ends_.has(r.y)), used = dev.length ? items.filter((i) => i.on === 'rail' && i.look !== 'overload' && i.look !== 'term').reduce((n, i) => n + i.w, 0) / dev.reduce((n, r) => n + r.w - 12, 0) : 0;
   const c: Cabinet = { key: j.key, tag: j.tag, kind: j.kind, title: j.title, ...(j.auto ? { auto: true } : {}), enc: e, w: e.w, h: e.h, d: e.d, base: 0, items, ducts, rails, glands: [], strands: [], used, loss: 0, dT: 0, sizes: [], ...(over || !set ? { over: true } : {}) };
-  return { ...c, ...warm(c), base: baseOf(c), glands: glandsOf(c, j.cables) };
+  return { ...c, ...warm(c), base: baseOf(c), glands: glands ?? glandsOf(e, j.cables, true)! };
 }
 /** Hauteur de pose : appareils entre 0,4 et 2 m, poignée du sectionneur entre 0,6 et 1,7 m, bornes à plus de 0,2 m. */
 function baseOf(c: Cabinet): number {
@@ -216,8 +216,24 @@ function baseOf(c: Cabinet): number {
   const aim = c.kind === 'boutons' ? 1200 : c.kind === 'jonction' ? 1000 : c.kind === 'pneu' ? 1250 : 1400, knob = c.items.find((i) => i.id.endsWith('|poignée')), b = Math.min(Math.max(300, aim - e.h / 2), 2000 - e.h + (e.h - e.ph) / 2);
   const reach = knob ? Math.min(b, 1700 - (e.h - knob.y - knob.h / 2)) : b; return Math.round(Math.max(300, reach) / 50) * 50;
 }
-/** Presse-étoupe sur la face inférieure, dans l'ordre des câbles. */
-function glandsOf(c: Pick<Cabinet, 'w'>, cables: Cable[]): Gland[] { const pitch = cables.map((k) => Math.max(26, k.od * 1.6 + 12)), sum = pitch.reduce((n, x) => n + x, 0), k = Math.min(1, (c.w - 40) / Math.max(1, sum)); let x = (c.w - sum * k) / 2; return cables.map((cable, i) => { x += (pitch[i] * k) / 2; const g = { x, od: cable.od, size: cable.gland, cable }; x += (pitch[i] * k) / 2; return g; }); }
+const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
+/** Écrous de presse-étoupe, en mm sur plats. */
+const NUTS: Record<string, number> = { M16: 24, M20: 27, M25: 35, M32: 41, M40: 50, M50: 60, M63: 75 };
+/**
+ * Presse-étoupe sur la face inférieure, dans l'ordre des câbles : un rang, sinon plusieurs en quinconce. Rien si la face est trop petite.
+ * `bare` : câbles côte à côte dans une plaque passe-câbles.
+ */
+function glandsOf(c: { w: number; h: number; d: number }, cables: Cable[], bare = false): Gland[] | undefined {
+  const plastic = c.d < 140, edge = c.w < 260 ? 10 : 20, back = plastic ? 5 : 10, front = c.d - (plastic ? 15 : 40), size = cables.map((k) => (bare ? k.od + 3 : NUTS[k.gland] * 1.155)), sum = size.reduce((n, x) => n + x, 0), room = c.w - 2 * edge;
+  const make = (cable: Cable, x: number, z: number): Gland => ({ x, y: c.h, z, od: cable.od, size: cable.gland, nut: bare ? cable.od + 2 : NUTS[cable.gland], cable }), row = (k: number) => { let x = (c.w - sum * k) / 2; return cables.map((o, i) => { x += size[i] * k; return make(o, x - (size[i] * k) / 2, clamp(BACK + 47.5, back + size[i] / 2, Math.max(back + size[i] / 2, front - size[i] / 2))); }); };
+  if (sum <= room && Math.max(0, ...size) <= front - back) return row(1);
+  const put: { x: number; z: number; r: number }[] = [];
+  for (const s of size) {
+    const r = s / 2; let hit = false; for (let x = edge + r; !hit && x <= c.w - edge - r; x += 2) for (let z = back + r; !hit && z <= front - r; z += 2) if (put.every((q) => Math.hypot(q.x - x, q.z - z) >= q.r + r)) { put.push({ x, z, r }); hit = true; }
+    if (!hit) return bare ? row(Math.min(1, room / sum)) : undefined;
+  }
+  const slack = (c.w - edge - Math.max(...put.map((q) => q.x + q.r))) / 2; return cables.map((o, i) => make(o, put[i].x + slack, put[i].z));
+}
 
 const cost = (e: Enclosure) => e.w * e.h * (1 + e.d / 2000);
 const DUCTS: [number, number][] = [[25, 40], [40, 40], [40, 60], [60, 60], [60, 80], [80, 80]];
@@ -249,7 +265,7 @@ function modular(j: Job): Cabinet {
   if (j.cables.length) bar('PE', 'Barrette de terre', cores.filter((k) => k.kind === 'pe').length + j.ends.filter((u) => u.parts[0].more?.text === 'PE').length + devs.filter((u) => u.parts[0].f.product.look === 'spd').length, e.h - oy / 2, 'vert'); if (lost.length) bar('N', 'Barrette de neutre', lost.length + 1, oy / 2, 'bleu');
   const c: Cabinet = { key: j.key, tag: j.tag, kind: j.kind, title: j.kind === 'armoire' ? 'Tableau électrique' : j.title, enc: e, w: e.w, h: e.h, d: e.d, base: 0, items, ducts: [], rails, glands: [], strands: [], used: total / (e.rows! * e.mods!), loss: 0, dT: 0, sizes: list, ...(rows.length > e.rows! ? { over: true } : {}) };
   // Organes de manœuvre entre 0,9 et 1,8 m.
-  return { ...c, ...warm(c), base: Math.round(Math.max(900, 1750 - oy - (rows.length - 0.5) * pitch - (e.h - e.ph) / 2) / 50) * 50 - (e.h > 700 ? 200 : 0), glands: glandsOf(c, j.cables) };
+  return { ...c, ...warm(c), base: Math.round(Math.max(900, 1750 - oy - (rows.length - 0.5) * pitch - (e.h - e.ph) / 2) / 50) * 50 - (e.h > 700 ? 200 : 0), glands: glandsOf(e, j.cables) ?? glandsOf(e, j.cables, true)! };
 }
 
 // ————— Boîte à boutons —————
@@ -261,7 +277,9 @@ function buttons(j: Job): Cabinet {
   const holes = holesOf(j.doors);
   const list = enclosures('buttons', j.house), asked = encById(j.asked), e = asked?.kind === 'buttons' && asked.holes! >= holes ? asked : list.find((x) => x.holes! >= holes)!, step = j.house === 'legrand' ? 33 : 30, y0 = (e.h - (e.holes! - 1) * step) / 2;
   const items: Item[] = []; let k = 0; for (const f of [...j.doors].sort((a, b) => Number(a.product.look === 'mush') - Number(b.product.look === 'mush') || reading(a, b))) { const big = f.product.look === 'mush' && j.doors.length > 1; items.push(itemOf(f, (e.w - f.product.w) / 2, y0 + (k + (big ? 0.7 : 0)) * step - f.product.h / 2, e.d, 'door', { mini: true })); k += big ? 2 : 1; }
-  const c: Cabinet = { key: j.key, tag: j.tag, kind: j.kind, title: j.title, enc: e, w: e.w, h: e.h, d: e.d, base: 1100 - e.h / 2, items, ducts: [], rails: [], glands: [], strands: [], used: 0, loss: 0, dT: 0, sizes: list.filter((x) => x.holes! >= holes) }; return { ...c, glands: glandsOf(c, j.cables) };
+  const c: Cabinet = { key: j.key, tag: j.tag, kind: j.kind, title: j.title, enc: e, w: e.w, h: e.h, d: e.d, base: 1100 - e.h / 2, items, ducts: [], rails: [], glands: [], strands: [], used: 0, loss: 0, dT: 0, sizes: list.filter((x) => x.holes! >= holes) };
+  // Deux entrées défonçables : une en bas, une en haut.
+  return { ...c, glands: j.cables.map((cable, i) => ({ x: e.w / 2, y: i ? 0 : e.h, z: e.d * 0.45, od: cable.od, size: cable.gland, nut: NUTS[cable.gland], ...(i ? { up: true } : {}), cable })) };
 }
 
 // ————— Centrale hydraulique —————
@@ -276,8 +294,12 @@ function hydraulic(j: Job, list: Fit[]): Cabinet {
   side.forEach((f, i) => items.push(itemOf(f, 245 + i * 45, top - 72 - 8, z + 30, 'hold'))); dial.forEach((f, i) => items.push(itemOf(f, 40 + i * 75, top - block - stack.length * 50 - 70, z + 10, 'hold')));
   other.forEach((f, i) => items.push(itemOf(f, Math.min(w - f.product.w, 30 + i * 115), top - f.product.h, 20, 'hold'))); acc.forEach((f, i) => items.push(itemOf(f, w + 20 + i * 150, high - f.product.h - 60, 60, 'hold')));
   // Électrovannes et capteurs aboutissent à une boîte à bornes fixée sur le bac.
-  if (j.ends.length) { const e = enclosures('junction', j.house).find((q) => q.pw - 20 >= j.ends.length * 5.2) ?? enclosures('junction', j.house).slice(-1)[0]; items.push({ id: `${j.key}|bornes`, tag: 'X', name: `Boîte à bornes ${e.name}`, ref: e.ref, maker: 'Legrand', text: '', look: 'case', x: Math.max(10, w * 0.46 - e.w - 20), y: top + Math.max(30, (tank - e.h) / 2), z: size.d, w: e.w, h: e.h, d: e.d, on: 'hold', ids: j.ends.flatMap((u) => u.parts[0].more?.ids ?? []) }); }
-  const c: Cabinet = { key: j.key, tag: j.tag, kind: 'hydrau', title: j.title, ...(j.auto ? { auto: true } : {}), w: W, h: high, d: size.d, base: 60, items, ducts: [], rails: [], glands: [], strands: [], used: 0, loss: 0, dT: 0, sizes: [] }; return c;
+  let glands: Gland[] = [];
+  if (j.ends.length) {
+    const all = enclosures('junction', j.house), e = all.find((q) => q.pw - 20 >= j.ends.length * 5.2 && glandsOf(q, j.cables)) ?? all[all.length - 1]; items.push({ id: `${j.key}|bornes`, tag: 'X', name: `Boîte à bornes ${e.name}`, ref: e.ref, maker: 'Legrand', text: '', look: 'case', x: Math.max(10, w * 0.46 - e.w - 20), y: top + Math.max(30, (tank - e.h) / 2), z: size.d, w: e.w, h: e.h, d: e.d, on: 'hold', ids: j.ends.flatMap((u) => u.parts[0].more?.ids ?? []) });
+    const box = items[items.length - 1]; glands = (glandsOf(e, j.cables) ?? glandsOf(e, j.cables, true)!).map((g) => ({ ...g, x: g.x + box.x, y: box.y + box.h, z: g.z + box.z }));
+  }
+  const c: Cabinet = { key: j.key, tag: j.tag, kind: 'hydrau', title: j.title, ...(j.auto ? { auto: true } : {}), w: W, h: high, d: size.d, base: 60, items, ducts: [], rails: [], glands, strands: [], used: 0, loss: 0, dT: 0, sizes: [] }; return c;
 }
 
 // ————— Sur la machine, ou dans les locaux —————
@@ -354,7 +376,9 @@ function compute(p: Project): Plan {
     const best = rank(touch.filter((q) => q.term))[0], all = rank(touch), to = best ?? all.find((b) => /^(armoire|coffret)$/.test(boxes.get(b)!.kind)) ?? all.find(able); if (to) home.set(f.g.key, to);
   }
   // Bâtiment ou machine : les protections et les bornes sont communes aux deux, le reste du matériel décide.
-  const tert = (f: Fit) => /^(t-|a-)/.test(f.def), homely = list.filter(tert).length > list.filter((f) => !tert(f) && !/^(mcb|rccb|fuse|spd|switch|term|meter|modul)$/.test(f.product.look)).length, held = (b: string) => list.filter((f) => where.get(f.g.key) === b), board = (b: string) => /^(armoire|coffret)$/.test(boxes.get(b)?.kind ?? '') && isBoard(held(b)), pad = (b: string) => boxes.get(b)?.kind === 'boutons' && isPad(held(b)), links = linksOf(p, net, grid, list, (f) => where.get(f.g.key)!, (f) => home.get(f.g.key) ?? where.get(f.g.key)!, main, source, roomy, (b) => (board(b) ? 'board' : pad(b) ? 'pad' : undefined), homely), cabs: Cabinet[] = [];
+  const dense = new Set<string>(), tert = (f: Fit) => /^(t-|a-)/.test(f.def), homely = list.filter(tert).length > list.filter((f) => !tert(f) && !/^(mcb|rccb|fuse|spd|switch|term|meter|modul)$/.test(f.product.look)).length, held = (b: string) => list.filter((f) => where.get(f.g.key) === b), board = (b: string) => /^(armoire|coffret)$/.test(boxes.get(b)?.kind ?? '') && isBoard(held(b)), pad = (b: string) => boxes.get(b)?.kind === 'boutons' && !dense.has(b) && isPad(held(b)), wire = () => linksOf(p, net, grid, list, (f) => where.get(f.g.key)!, (f) => home.get(f.g.key) ?? where.get(f.g.key)!, main, source, roomy, (b) => (board(b) ? 'board' : pad(b) ? 'pad' : undefined), homely), cabs: Cabinet[] = [];
+  // Une boîte à boutons n'a que deux entrées de 12 mm ; au-delà, un coffret à bornes la remplace.
+  let links = wire(); for (const b of boxes.keys()) if (pad(b)) { const l = links.cables.filter((c) => c.from === b || c.to === b); if (l.length > 2 || l.some((c) => c.od > 12)) dense.add(b); } if (dense.size) links = wire();
   for (const [key, b] of [...boxes].sort(([a], [c]) => Number(c === main) - Number(a === main))) {
     const mine = held(key), tops = mine.filter(onTop), doors = mine.filter((f) => onDoor(f) && !tops.includes(f)), units = unitsOf(mine.filter((f) => !onDoor(f) && !tops.includes(f)), net);
     const cables = links.cables.filter((c) => c.from === key || c.to === key), j0 = { key, ...b, units, doors, tops, terms: links.terms.get(key) ?? [], bar: links.bars.get(key), cables, house, asked: p.plan?.size?.[key] }, j: Job = { ...j0, ends: termUnits(j0) };

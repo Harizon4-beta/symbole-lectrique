@@ -13,5 +13,6 @@ describe('implantation de schémas tirés au hasard', () => {
     const o = planOf(machine(1)), c = o.cabs[0], less = (i: number) => faults({ ...o, cabs: [{ ...c, strands: c.strands.filter((_, k) => k !== i) }, ...o.cabs.slice(1)] });
     expect(c.strands.length).toBeGreaterThan(5); c.strands.forEach((s, i) => expect(less(i).length, `${s.a.tag}:${s.a.n} → ${s.b.tag}:${s.b.n}`).toBeGreaterThan(0));
     const i = c.items.findIndex((q) => q.look === 'contactor'); expect(i).toBeGreaterThanOrEqual(0); expect(faults({ ...o, cabs: [{ ...c, items: c.items.filter((_, k) => k !== i) }, ...o.cabs.slice(1)] }).join()).toMatch(/placé 0 fois/);
+    expect(c.glands.length).toBeGreaterThan(1); expect(faults({ ...o, cabs: [{ ...c, glands: c.glands.map((g) => ({ ...g, x: c.glands[0].x + 5, z: c.glands[0].z })) }, ...o.cabs.slice(1)] }).join()).toMatch(/se touchent/);
   });
 });

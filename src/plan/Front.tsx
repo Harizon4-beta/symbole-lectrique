@@ -97,7 +97,7 @@ export const Front = memo(function Front({ c, door, whole, dims = true, tags = t
       {open && c.ducts.map((d, k) => <DuctFace key={k} d={d} />)}
       {list.map((i) => <g key={i.id} data-item={i.id} transform={`translate(${n1(i.x)} ${n1(i.y)})`} {...(onPick ? { onClick: (ev) => { ev.stopPropagation(); onPick(i); }, style: { cursor: 'pointer' } } : {})}><ItemFace i={i} />{pick === i.id && <rect x={-2} y={-2} width={i.w + 4} height={i.h + 4} rx={2} fill="none" stroke="#7c2de8" strokeWidth={Math.max(1.5, fs * 0.16)} />}</g>)}
       {tags && open && <><Tags list={list} fs={fs} /><Strips c={c} /></>}{tags && !open && <Tags list={list} fs={fs} door />}
-      {!soil && open && c.glands.map((g, k) => <rect key={k} x={g.x - g.od * 0.8} y={c.h} width={g.od * 1.6} height={10} rx={1.5} fill="#4a5057" />)}
+      {!soil && open && c.enc && [...c.glands].sort((a, b) => a.z - b.z).map((g, k) => <rect key={k} x={g.x - g.nut / 2} y={g.up ? -10 : c.h} width={g.nut} height={10} rx={1.5} fill="#4a5057" stroke="#23282d" strokeWidth={0.4} />)}
       {dims && !soil && <Fragment>
         <Dim x1={o.x} y1={o.h} x2={o.x + o.w} y2={o.h} off={fs * 2.6} fs={fs} />
         <Dim x1={o.x + o.w} y1={0} x2={o.x + o.w} y2={o.h} off={fs * 1.6} fs={fs} />

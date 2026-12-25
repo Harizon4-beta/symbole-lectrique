@@ -99,6 +99,14 @@ export function faults(o: Plan): string[] {
     }
     if (net.kind !== 'pe' && new Set(want.map(find)).size > 1 && !(net.feed && !o.links.cables.some((k) => k.feed))) bad.push(`${net.name} (${net.kind}) coupé : ${[...new Set(want)].join(' ')}`);
   }
+  // Un presse-étoupe par câble, sous le coffret, sans toucher ses voisins ; deux entrées au plus dans une boîte à boutons.
+  for (const c of o.cabs) {
+    const l = c.glands, box = c.enc ?? c.items.find((i) => i.id.endsWith('|bornes')); if (!box) continue; const n = o.links.cables.filter((k) => k.from === c.key || k.to === c.key).length, x0 = c.enc ? 0 : c.items.find((i) => i.id.endsWith('|bornes'))!.x; if (l.length !== n) bad.push(`${c.key} : ${l.length} presse-étoupe pour ${n} câbles`);
+    l.forEach((a, k) => { if (a.x - a.nut / 2 < x0 || a.x + a.nut / 2 > x0 + box.w || a.z < a.nut / 2 || (c.enc && a.z + a.nut / 2 > c.d)) bad.push(`${c.key} ${a.cable.id} : presse-étoupe hors de la face`); for (const b of l.slice(k + 1)) if (!!a.up === !!b.up && Math.hypot(a.x - b.x, a.z - b.z) < (a.nut + b.nut) / 2) bad.push(`${c.key} : presse-étoupe ${a.cable.id} et ${b.cable.id} se touchent`); });
+    if (c.enc?.kind === 'buttons' && (l.length > 2 || l.some((g) => g.nut > 27))) bad.push(`${c.key} : ${l.length} câbles dans une boîte à boutons`);
+  }
+  // La terre d'un appareil voyage avec ses autres conducteurs.
+  for (const k of o.links.cables) if (k.to[0] === '~' && k.cores.every((q) => q.kind === 'pe') && o.links.cables.some((q) => q !== k && q.to === k.to && q.cores.some((x) => x.kind === 'ph'))) bad.push(`${k.id} ${k.tag} : terre seule dans son câble`);
   for (const c of o.cabs) {
     if (!c.enc) continue; const at = c.key, box = c.enc.kind === 'buttons', T = terms(c), rail = c.items.filter((i) => i.on === 'rail').sort((a, b) => a.x - b.x), door = c.items.filter((i) => i.on === 'door' && !i.id.endsWith('|poignée'));
     // Rien ne se recouvre, rien ne sort du coffret.
