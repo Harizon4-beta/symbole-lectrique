@@ -135,6 +135,14 @@ describe('contrôle des normes', () => {
     const p = tpl('twoway'), bare: Project = { ...p, folios: p.folios.map((f) => ({ ...f, syms: f.syms.map((s) => (s.tag === 'Q1' ? { ...s, def: 'q-mt1n' } : s)) })) };
     expect(checks(planOf(p)).filter((c) => c.level !== 'ok')).toEqual([]); expect(checks(planOf(bare)).some((c) => c.level === 'warn' && /différentiel/.test(c.text))).toBe(true);
   });
+  it('dit ce qui reste sous tension quand la coupure générale est ouverte', () => {
+    const say = (l: [def: string, tag: string][]) => { const b = new Builder('Tête'); b.folio('A'); const s = b.s('src-3ppe', 100, 100, ''); l.forEach(([def, tag], i) => { const x = 100 + i * 160, d = b.s(def, x, 260, tag); [0, 1, 2].forEach((k) => b.w('noir', [s, k], [d, k], [100 + k * 40, 160 + k * 20], [x + k * 40, 160 + k * 20])); }); return checks(planOf(b.p)).filter((c) => /arrivée|avant/.test(c.text)).map((c) => `${c.level} ${c.text}`); };
+    expect(say([['q-s3', 'Q1']])).toEqual(['ok Coupure générale par Q1, en tête de l’arrivée.']);
+    expect(say([['q-gv', 'Q1']])[0]).toMatch(/^info L’arrivée aboutit à Q1\. Ajoutez un interrupteur-sectionneur général/);
+    expect(say([['q-gv', 'Q1'], ['q-gv', 'Q2'], ['q-mt3', 'Q3']])).toEqual([expect.stringMatching(/^info L’arrivée se partage entre Q1, Q2 et Q3, sans organe qui coupe l’ensemble/)]);
+    expect(say([['q-s3', 'Q1'], ['q-gv', 'Q2']])).toEqual([expect.stringMatching(/^info Q2 : raccordé avant Q1, donc encore sous tension/), 'ok Coupure générale par Q1, en tête de l’arrivée.']);
+    expect(say([['km-3p', 'KM1'], ['q-gv', 'Q2']])).toEqual(['warn Aucun organe de coupure générale sur l’arrivée du réseau : KM1 y est raccordé directement.']);
+  });
   it('les modèles et les blocs fournis suivent le code couleur', () => { for (const [id, make] of ALL) expect(checks(planOf(make())).filter((c) => c.color).map((c) => c.text), id).toEqual([]); });
   it('refuse le vert/jaune hors de la terre et signale les couleurs inhabituelles', () => {
     const b = new Builder('Couleurs'); b.folio('A'); const s = b.s('src-3ppe', 100, 100, 'X0'), q = b.s('q-mt3', 100, 240, 'Q1'), m = b.s('m-3', 100, 480, 'M1');

@@ -1,9 +1,9 @@
 import type { Project, WireColor } from '../model/types';
 import { fr } from './catalog';
 import { isPad } from './enclosures';
+import type { Fit } from './choose';
 import type { Cabinet, Item, Plan } from './layout';
 import type { LinkNet, WireKind } from './links';
-import type { Strand } from './route';
 
 /** Point contrôlé. `ids` : symboles à montrer ; `color` : se corrige en recolorant les fils. */
 export interface Check { box: string; level: 'ok' | 'info' | 'warn'; text: string; norm?: string; ids?: string[]; color?: boolean }
@@ -59,15 +59,21 @@ export function checks(plan: Plan): Check[] {
     if (dev.some((i) => i.look === 'drive') && dev.some((i) => i.look === 'plc')) say(c.key, 'ok', 'Variateur et automate sur des rangées différentes ; 50 mm libres au-dessus et au-dessous du variateur.');
     else if (dev.some((i) => i.look === 'drive')) say(c.key, 'ok', '50 mm libres au-dessus et au-dessous du variateur.');
   }
-  // Tête d'installation.
-  const feed = links.cables.find((k) => k.feed), inlet = cabs.find((c) => c.key === feed?.from) ?? main, heads = inlet ? inlet.strands.filter((s) => s.cable?.feed && s.kind !== 'pe').flatMap((s) => s.b.ids) : [], first = inlet?.items.find((i) => i.f && i.ids.some((id) => heads.includes(id)));
-  // Arrivée sur un bornier dessiné : l'appareil de tête est celui que rejoignent ses fils.
-  const holds = (i: Item, s: Strand) => [s.a, s.b].some((t) => t.ids.some((id) => i.ids.includes(id))), head = first?.look !== 'term' ? first : inlet!.items.find((i) => i.f && i.look !== 'term' && inlet!.strands.some((s) => !s.cable && holds(first, s) && holds(i, s)));
+  // Tête d'installation : appareils que la tension du réseau atteint sans passer par un autre.
+  const feed = links.cables.find((k) => k.feed), inlet = cabs.find((c) => c.key === feed?.from) ?? main;
   if (feed && inlet) {
     if (home) { const rc = cabs.flatMap((c) => c.items).filter((i) => i.look === 'rccb' || /différentiel/i.test(i.name)); if (rc.length) say(inlet.key, 'ok', `Protection différentielle : ${list(rc.map((i) => i.tag))}.`, 'NF C 15-100', rc.flatMap((i) => i.ids)); else say(inlet.key, 'warn', 'Aucun dispositif différentiel 30 mA dans le tableau.', 'NF C 15-100'); }
-    else if (head && (/^(switch|fuse)$/.test(head.look) || head.f?.def === 'q-sf3')) say(inlet.key, 'ok', `Coupure générale par ${head.tag}, en tête de l’arrivée.`, 'NF EN 60204-1, § 5.3', head.ids);
-    else if (head && /^(gv|gvp|mcb|rccb)$/.test(head.look)) say(inlet.key, 'info', `L’arrivée aboutit à ${head.tag}. Ajoutez un interrupteur-sectionneur général, ou vérifiez que ce disjoncteur convient au sectionnement.`, 'NF EN 60204-1, § 5.3', head.ids);
-    else say(inlet.key, 'warn', 'Aucun organe de coupure générale sur l’arrivée du réseau.', 'NF EN 60204-1, § 5.3');
+    else {
+      const wide = net.uf.clone(); for (const y of net.syms) if (/^x-/.test(y.def.id)) for (const c of y.def.sim?.contacts ?? []) wide.union(y.nodes[c.a], y.nodes[c.b]);
+      const hot = new Set(links.nets.filter((o) => o.feed && o.kind !== 'n' && o.kind !== 'pe').map((o) => wide.find(o.root))), taps = fits.filter((f) => !/^x-/.test(f.def) && links.nets.some((o) => hot.has(wide.find(o.root)) && o.ends.some((e) => e.f === f)));
+      const isCut = (f: Fit) => f.product.look === 'switch' || f.def === 'q-sf3', isGuard = (f: Fit) => /^(gv|gvp|mcb|rccb|fuse)$/.test(f.product.look), cut = taps.filter(isCut), rest = taps.filter((f) => !isCut(f)), bare = rest.filter((f) => !isGuard(f));
+      const who = (l: Fit[]) => { const u = [...new Set(l.map((f) => f.g.m.s.tag || f.g.name))]; return u.length > 1 && u.length < 7 ? `${u.slice(0, -1).join(', ')} et ${u[u.length - 1]}` : list(u); }, ids = (l: Fit[]) => l.flatMap((f) => f.g.all.map((d) => d.s.id)), norm = 'NF EN 60204-1, § 5.3', one = rest.length < 2;
+      if (cut.length > 1) say(inlet.key, 'info', `L’arrivée se partage entre ${who(cut)} : aucun ne coupe toute l’installation. Un seul sectionneur général, en tête, est plus sûr.`, norm, ids(cut));
+      else if (cut.length) say(inlet.key, 'ok', `Coupure générale par ${who(cut)}, en tête de l’arrivée.`, norm, ids(cut));
+      if (cut.length && rest.length) say(inlet.key, 'info', `${who(rest)} : ${one ? 'raccordé' : 'raccordés'} avant ${who(cut)}, donc encore sous tension quand la coupure générale est ouverte. À réserver aux circuits qui doivent rester alimentés, avec une étiquette d’avertissement.`, 'NF EN 60204-1, § 5.3.5', ids(rest));
+      if (!cut.length && (bare.length || !rest.length)) say(inlet.key, 'warn', `Aucun organe de coupure générale sur l’arrivée du réseau${bare.length ? ` : ${who(bare)} y ${bare.length > 1 ? 'sont raccordés' : 'est raccordé'} directement` : ''}.`, norm, ids(bare));
+      else if (!cut.length) say(inlet.key, 'info', one ? `L’arrivée aboutit à ${who(rest)}. Ajoutez un interrupteur-sectionneur général, ou vérifiez que cet appareil convient au sectionnement.` : `L’arrivée se partage entre ${who(rest)}, sans organe qui coupe l’ensemble. Ajoutez un interrupteur-sectionneur général.`, norm, ids(rest));
+    }
   }
   if (feed && !home && fits.some((f) => /^(motor|cyl|drive)$/.test(f.product.look)) && !net.syms.some((y) => /^au-/.test(y.def.id) || y.def.id === 'sec-rope')) say(main?.key ?? '', 'info', 'Aucun arrêt d’urgence sur le schéma. L’analyse des risques dit s’il est nécessaire.', 'NF EN 60204-1, § 9.2');
   // Schéma incomplet : ce qui manque sur le plan n'est pas passé sous silence.
