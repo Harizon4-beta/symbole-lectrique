@@ -1,15 +1,36 @@
-import { Bold, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Pencil, Plus, RotateCw, SlidersHorizontal, SquareTerminal, Trash2 } from 'lucide-react';
+import { ArrowRightToLine, Bold, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Pencil, Plus, RotateCw, SlidersHorizontal, SquareTerminal, Trash2 } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ALL_WIRE_COLORS, MORE_WIRE_COLORS, WIRE_COLORS } from '../model/colors';
-import type { WireColor } from '../model/types';
-import { linkTargets } from '../model/devices';
+import type { SymInst, WireColor } from '../model/types';
+import { farEnds, isJump, linkTargets, locate } from '../model/devices';
 import { pipesOf } from '../model/netlist';
 import { blockIds, wholeBlock } from '../model/insert';
 import { getDef } from '../symbols/registry';
-import { duplicateSel, flipSel, patchText, patchWires, removeSel, renameSym, rotateSel, select, toast, useApp } from '../store/app';
+import { duplicateSel, flipSel, focusOn, patchText, patchWires, removeSel, renameSym, reportTo, rotateSel, select, toast, useApp } from '../store/app';
 import { isProgrammable } from '../plc/io';
 import { programOf } from '../store/prog';
 import { swatch } from './Canvas';
+
+/** Renvoi sélectionné : aller à son autre bout, ou le poser sur un folio. */
+function Jump({ s }: { s: SymInst }) {
+  const p = useApp((x) => x.project)!, folio = useApp((x) => x.folio), is = getDef(p, s.def).sim?.jump, [open, setOpen] = useState(false);
+  const ends = useMemo(() => farEnds(p, s.id), [p, s.id]), only = is && ends.length === 1 ? ends[0] : undefined;
+  const name = only ? locate(p, only) : ends.length ? (is ? `${ends.length} ${is === 'out' ? 'arrivées' : 'départs'}` : 'Suite') : is === 'out' ? "Créer l'arrivée" : is ? 'Créer le départ' : 'Reporter';
+  return (
+    <span className="pop-host">
+      <button className="tag" data-testid="jump" title={only ? `Aller au folio ${only.folio + 1}` : 'Renvoi vers un autre folio'} aria-expanded={only ? undefined : open} onClick={() => (only ? focusOn(only.folio, [only.s.id]) : setOpen(!open))}><ArrowRightToLine size={18} /><b>{name}</b></button>
+      {open && (
+        <div className="pop" role="menu">
+          {ends.length > 0 && <><p>Aller à :</p><div className="chips">{ends.map((d) => <button key={d.s.id} className="chip" onClick={() => focusOn(d.folio, [d.s.id])}>{locate(p, d)}</button>)}</div></>}
+          {is !== 'in' || !ends.length ? <>
+            <p>{is === 'out' ? "Poser l'arrivée sur :" : is ? 'Poser le départ sur :' : 'Reporter ce potentiel sur :'}</p>
+            <div className="chips">{p.folios.map((f, i) => i !== folio && <button key={f.id} className="chip" onClick={() => reportTo(s.id, i)}>Folio {i + 1}</button>)}<button className="chip" data-testid="jump-new" onClick={() => reportTo(s.id, -1)}>Nouveau folio</button></div>
+          </> : null}
+        </div>
+      )}
+    </span>
+  );
+}
 
 /** Barre contextuelle, à place fixe pour ne jamais masquer les éléments voisins de la sélection. */
 export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => void }) {
@@ -32,7 +53,7 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
   const frame = sel.length === 1 ? folio.frames.find((t) => t.id === sel[0]) : undefined;
   const one = sel.length === 1 && syms.length === 1 ? syms[0] : undefined;
   const def = one && getDef(p, one.def);
-  const targets = def?.family === 'slave' && !def.sim?.coil ? linkTargets(p, def) : [];
+  const targets = def ? linkTargets(p, def) : [];
   const onlyWires = wires.length > 0 && !syms.length;
   // Élément d'un ensemble ou d'un bloc commande : on peut reprendre le bloc entier.
   const grp = [...syms, ...wires].find((x) => x.grp)?.grp, block = grp ? blockIds(folio, grp) : [], whole = wholeBlock(folio, sel);
@@ -55,12 +76,13 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
         </button>
       )}
       {one && def && isProgrammable(def) && <button className="tag" title="Programmer cet appareil" data-testid="program" onClick={() => programOf(one.id)}><SquareTerminal size={18} /><b>Programmer</b></button>}
-      {targets.length > 0 && one && (
+      {one && def && isJump(def) && one.tag && <Jump key={one.id} s={one} />}
+      {one && targets.length > 0 && !(def?.sim?.jump && targets.every((t) => t === one.tag)) && (
         <span className="pop-host">
           <button className="ico" onClick={() => setLinks(!links)} title="Rattacher à un appareil" aria-expanded={links}><Link2 size={20} /></button>
           {links && (
             <div className="pop" role="menu">
-              <p>Contact de :</p>
+              <p>{def?.sim?.jump ? 'Suite du départ :' : 'Contact de :'}</p>
               <div className="chips">{targets.map((t) => <button key={t} className={t === one.tag ? 'chip on' : 'chip'} onClick={() => { renameSym(one.id, t); setLinks(false); }}>{t}</button>)}</div>
             </div>
           )}

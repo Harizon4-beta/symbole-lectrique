@@ -3,7 +3,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as 
 import type { SymbolDef, WireColor } from '../model/types';
 import { MORE_WIRE_COLORS, WIRE_COLORS, type WireColorDef } from '../model/colors';
 import { snap, symBox } from '../model/geom';
-import { bom, crossRefs } from '../model/devices';
+import { bom, crossRefs, jumpList, locate } from '../model/devices';
 import { folioDots } from '../model/netlist';
 import { sheetOf } from '../model/sheet';
 import { BLOCK_CATS, blockOf, BLOCKS, drawn, type Block } from '../symbols/blocks';
@@ -209,9 +209,9 @@ export function MinePanel({ api }: { api: RefObject<CanvasApi | null> }) {
   );
 }
 
-export function FoliosPanel() {
+export function FoliosPanel({ api }: { api: RefObject<CanvasApi | null> }) {
   const p = useApp((s) => s.project)!, cur = useApp((s) => s.folio);
-  const s = sheetOf(p.format);
+  const s = sheetOf(p.format), jumps = useMemo(() => jumpList(p), [p]);
   return (
     <PanelShell title="Folios">
       <button className="primary" onClick={addFolio}><Plus size={20} /> Ajouter un folio</button>
@@ -233,6 +233,18 @@ export function FoliosPanel() {
           </li>
         ))}
       </ol>
+      <h3>Renvois de folio</h3>
+      <div className="tiles">{['rv-out', 'rv-in'].map((id) => <Tile key={id} def={LIB_BY_ID[id]} api={api} />)}</div>
+      {jumps.length ? (
+        <ul className="jumps">
+          {jumps.map((l) => (
+            <li key={l.tag}>
+              <b>{l.tag}</b>{l.label && <span>{l.label}</span>}
+              <span className="chips">{(['out', 'in'] as const).map((k) => (l[k].length ? l[k].map((d) => <button key={d.s.id} className="chip" onClick={() => focusOn(d.folio, [d.s.id])}>{k === 'out' ? 'Départ' : 'Arrivée'} {locate(p, d)}</button>) : <em key={k}>{k === 'out' ? 'départ' : 'arrivée'} à poser</em>))}</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="note">Un départ et une arrivée de même repère relient deux folios : l'emplacement de l'un s'écrit à côté de l'autre et suit vos modifications.</p>}
     </PanelShell>
   );
 }

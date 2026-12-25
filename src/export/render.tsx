@@ -2,11 +2,12 @@ import type { ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { Project } from '../model/types';
-import { crossRefs } from '../model/devices';
+import { allSyms, crossRefs, farEnds, isJump } from '../model/devices';
 import { buildNetlist } from '../model/netlist';
 import { wireNumbers } from '../model/numbers';
 import { sheetOf } from '../model/sheet';
 import { FolioContent, SheetFrame } from '../render/FolioSvg';
+import { fullBox } from '../render/SymbolG';
 import { progSheets, type ProgSheet } from '../plc/sheets';
 import { ProgSheetArt } from '../program/Sheet';
 import regular from '../assets/draw-500.ttf?inline';
@@ -63,6 +64,8 @@ export async function pngBlob(p: Project, index: number): Promise<Blob> {
 export async function pdfBlob(p: Project): Promise<Blob> {
   const [{ jsPDF }, { svg2pdf }] = await Promise.all([import('jspdf'), import('svg2pdf.js')]);
   const s = sheetOf(p.format), { whole, progs } = dossier(p);
+  // Toucher un renvoi de folio ouvre la page de son autre bout.
+  const refs = crossRefs(p), jumps = p.opts.refs ? allSyms(p).filter((d) => isJump(d.def)).flatMap((d) => farEnds(p, d.s.id).slice(0, 1).map((to) => ({ from: d.folio, to: to.folio, b: fullBox(d.def, d.s, refs.contacts.get(d.s.id)) }))) : [];
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [s.mmW, s.mmH], compress: true });
   doc.addFileToVFS('r.ttf', b64(regular)); doc.addFont('r.ttf', FAMILY, 'normal');
   doc.addFileToVFS('b.ttf', b64(bold)); doc.addFont('b.ttf', FAMILY, 'bold');
@@ -76,6 +79,7 @@ export async function pdfBlob(p: Project): Promise<Blob> {
       const extra = progs[i - p.folios.length], svg = extra ? page(p, <><SheetFrame p={whole} index={i} /><ProgSheetArt sheet={extra} format={p.format} /></>) : folioSvg(p, i, whole);
       host.replaceChildren(svg);
       await svg2pdf(svg, doc, { x: 0, y: 0, width: s.mmW, height: s.mmH });
+      for (const { b, to } of jumps.filter((j) => j.from === i)) doc.link(b.x / 4, b.y / 4, b.w / 4, b.h / 4, { pageNumber: to + 1 });
       doc.outline.add(null, `${i + 1}. ${whole.folios[i].title}`, { pageNumber: i + 1 });
     }
   } finally { host.remove(); }

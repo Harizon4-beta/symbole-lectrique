@@ -1,11 +1,11 @@
 import { create } from 'zustand';
 import type { Folio, Frame, Project, Pt, Rot, SymbolDef, SymInst, SymParams, TextItem, Wire, WireColor } from '../model/types';
-import { boxOf, hitBoxes, snap, symBox, termPositions, textBox, uid, unionBox, type Box, type TermPos } from '../model/geom';
+import { boxOf, hitBoxes, snap, symBox, termPositions, textBox, tfDir, uid, unionBox, type Box, type TermPos } from '../model/geom';
 import { healWires, insertInWires, simplify, wireValid } from '../model/routing';
 import { orientSelection } from '../model/autoroute';
 import { buildNetlist, normTag } from '../model/netlist';
-import { allSyms, auxTerms, crossRefs, isFluid, isMaster, isPoles, marksFor, nextTag, organs, renameScope, sameDevice, settingOf, tagFor } from '../model/devices';
-import { blockTitle, land, lockSpot, planBlock, spare } from '../model/insert';
+import { allSyms, auxTerms, crossRefs, farEnds, isFluid, isMaster, isPoles, locate, marksFor, nextPotential, nextTag, organs, renameScope, sameDevice, settingOf, tagFor } from '../model/devices';
+import { blockTitle, freeSpot, land, lockSpot, planBlock, spare } from '../model/insert';
 import { sheetOf } from '../model/sheet';
 import { emptyFolio } from '../templates/builder';
 import { addressed, devices, followTags, isProgrammable } from '../plc/io';
@@ -271,6 +271,27 @@ export function placeSymbol(def: SymbolDef, at: Pt | null) {
   if (os.some((o) => o.i < 0 && o.d.s.id === s.id && o.mates.length)) linked.push(s.tag);
   if (linked.length) toast(`${linked.join(', ')} : ${linked.length > 1 ? 'repères repris' : 'repère repris'} du schéma électrique.`);
   else if (to) toast(`${s.tag} : relié à ${to.i < 0 || !to.d.s.tag ? `« ${to.d.def.name} »` : to.d.s.tag}, au folio ${to.d.folio + 1}.`);
+  if (def.sim?.jump) {
+    const [far] = farEnds(get().project!, s.id), out = def.sim.jump === 'out';
+    toast(far ? `${s.tag} : relié ${out ? 'à l’arrivée' : 'au départ'} du folio ${far.folio + 1} (${locate(get().project!, far)}).` : `${s.tag} : touchez « ${out ? 'Créer l’arrivée' : 'Créer le départ'} » pour choisir l’autre folio.`);
+  }
+}
+
+const BACK = { N: 'S', S: 'N', E: 'W', W: 'E' } as const;
+/** Pose l'autre bout d'un renvoi sur un folio, ou sur un nouveau (`to` : -1), et y va : en face du premier, du côté où le circuit entre dans la page ou en sort. */
+export function reportTo(id: string, to: number) {
+  const p0 = get().project!, me = allSyms(p0).find((x) => x.s.id === id)!, is = me.def.sim?.jump, def = getDef(p0, is === 'out' ? 'rv-in' : is ? 'rv-out' : me.def.id);
+  const p = to < 0 ? { ...p0, folios: [...p0.folios, emptyFolio(`Folio ${p0.folios.length + 1}`)] } : p0, folio = to < 0 ? p0.folios.length : to, f = p.folios[folio], a = sheetOf(p.format).area;
+  // Un potentiel entre toujours par la gauche ou par le haut.
+  const tip = tfDir(me.s, 'S'), flat = tip === 'E' || tip === 'W', side = is === 'in' ? tip : is ? BACK[tip] : flat ? 'W' : 'N';
+  const s: SymInst = { id: uid(), def: def.id, x: 0, y: 0, rot: is ? me.s.rot : flat ? 90 : 180, tag: me.s.tag, ...(me.s.label ? { label: me.s.label } : {}) };
+  const b = unionBox(contentBoxes(p, { ...emptyFolio(''), syms: [s] }, { coil: new Map(), contacts: new Map([[s.id, ['88-88M']]]) }));
+  const want = flat ? { x: snap(side === 'W' ? a.x + 20 - b.x : a.x + a.w - 20 - b.x - b.w), y: me.s.y } : { x: me.s.x, y: snap(side === 'N' ? a.y + 20 - b.y : a.y + a.h - 20 - b.y - b.h) };
+  const at = freeSpot(p, f, b, want, 10);
+  if (!at) { toast(`Plus de place sur le folio ${folio + 1}.`); return; }
+  commit(withFolio(p, folio, { ...f, syms: [...f.syms, { ...s, ...at }] }));
+  focusOn(folio, [s.id]);
+  toast(`${s.tag} : ${is === 'out' ? 'arrivée posée' : is ? 'départ posé' : 'renvoi posé'} sur le folio ${folio + 1}. Raccordez-y ${is === 'in' ? "l'origine" : 'la suite'} du circuit.`, false, [{ label: `Revenir au folio ${me.folio + 1}`, run: () => focusOn(me.folio, [id]) }]);
 }
 /** Sous un distributeur, une source va d'abord à l'alimentation, un silencieux ou un réservoir à l'échappement. */
 function sortPorts(def: SymbolDef, down: TermPos[]): TermPos[] {
@@ -359,6 +380,11 @@ export function paste(c: Clip | null = clip) {
     const k = normTag(t);
     if (k && !tags.has(k)) tags.set(k, worn.has(k) ? nextTag(p, k.replace(/\d+$/, '') || getDef(p, x.def).marks?.[i]?.pre || 'X', [...tags.values()]) : t);
   });
+  // Un départ de renvoi copié prend un autre repère, que suivent les arrivées copiées avec lui ; une arrivée seule reste liée au même départ.
+  for (const x of c.syms) if (getDef(p, x.def).sim?.jump === 'out') {
+    const k = normTag(x.tag);
+    if (k && !tags.has(k)) tags.set(k, allSyms(p).some((q) => q.def.sim?.jump === 'out' && normTag(q.s.tag) === k) ? nextPotential(p, k.replace(/\d+$/, '') || 'RF', [...tags.values()]) : x.tag);
+  }
   const mv = <T extends { x: number; y: number }>(o: T) => ({ ...o, id: nid(), x: o.x + at.x, y: o.y + at.y });
   const syms = c.syms.map((x) => ({
     ...mv(x), tag: tags.get(normTag(x.tag)) ?? x.tag, grp: grp(x.grp),
@@ -420,7 +446,8 @@ export function renameSym(id: string, tag: string, i = -1) {
   commit(isProgrammable(me.def) ? followTags(p, next) : next);
   const also = all.filter((x) => x.s.id !== id && (k.has(x.s.id) || scope.marks.some(([m]) => m === x.s.id))), slaves = also.filter((x) => x.def.family === 'slave').length;
   const twin = also.find((x) => x.def.family !== 'slave');
-  if (twin) toast(`${tag} : renommé aussi ${twin.def.marks ? `sur ${twin.s.tag || twin.def.name}` : isFluid(twin.def) ? `sur « ${twin.def.name} »` : 'au schéma électrique'}`, true);
+  if (me.def.sim?.jump) { if (also.length) toast(`${tag} : ${also.length > 1 ? `${also.length} arrivées renommées` : 'arrivée renommée'} aussi`, true); }
+  else if (twin) toast(`${tag} : renommé aussi ${twin.def.marks ? `sur ${twin.s.tag || twin.def.name}` : isFluid(twin.def) ? `sur « ${twin.def.name} »` : 'au schéma électrique'}`, true);
   else if (slaves) toast(`${tag} : appareil et ${slaves} contact${slaves > 1 ? 's' : ''} renommés`, true);
   if (clash) toast(`Attention : ${tag} existe déjà dans le projet`, true);
 }

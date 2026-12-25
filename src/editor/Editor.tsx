@@ -163,7 +163,7 @@ export function Editor() {
       )}
       {!simOn && panel && (
         <aside className="panel" key={panel}>
-          {panel === 'symbols' ? <SymbolsPanel api={api} /> : panel === 'wires' ? <WiresPanel /> : panel === 'text' ? <TextPanel /> : panel === 'mine' ? <MinePanel api={api} /> : panel === 'folios' ? <FoliosPanel /> : panel === 'bom' ? <BomPanel /> : panel === 'prog' ? <ProgPanel api={api} /> : <ProjectPanel />}
+          {panel === 'symbols' ? <SymbolsPanel api={api} /> : panel === 'wires' ? <WiresPanel /> : panel === 'text' ? <TextPanel /> : panel === 'mine' ? <MinePanel api={api} /> : panel === 'folios' ? <FoliosPanel api={api} /> : panel === 'bom' ? <BomPanel /> : panel === 'prog' ? <ProgPanel api={api} /> : <ProjectPanel />}
         </aside>
       )}
       <main className={`stage${inspector ? ' insp' : ''}${split ? ' split' : alone ? ' alone' : ''}`}>

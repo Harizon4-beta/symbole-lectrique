@@ -117,6 +117,8 @@ export interface Sim {
   fluid?: Fluid;
   /** Liaison par nom : les symboles de même repère sont au même potentiel. */
   link?: boolean;
+  /** Renvoi de folio : départ, ou arrivée d'un départ de même repère. */
+  jump?: 'out' | 'in';
   /** Bornier de commande d'un variateur ou d'un démarreur : ordres de marche, chacun entre une entrée et le commun. */
   drive?: { fwd: [number, number]; rev?: [number, number] };
   /** Verrouillage mécanique : les deux points du symbole posés sur les contacteurs liés. */

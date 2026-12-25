@@ -137,6 +137,8 @@ input[type=search]::-webkit-search-cancel-button{display:none}
 .fact{display:flex;justify-content:flex-end}
 .bom{margin-bottom:16px}.bom li+li{border-top:1px solid var(--line)}
 .bom button{display:flex;gap:12px;width:100%;text-align:left;padding:10px 4px;font-size:15px;line-height:1.35;border-radius:8px}.bom button:hover{background:var(--tile)}
+.jumps li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:10px 4px;font-size:15px}.jumps li+li{border-top:1px solid var(--line)}.jumps .chip{min-height:36px;font-size:14px}.jumps em{font-style:normal;color:var(--mute);font-size:14px;align-self:center}
+.tiles+.jumps,.tiles+.note{margin-top:12px}
 .bom b{display:block}.bom small{display:block;color:var(--mute);font-size:13.5px}
 .qty{min-width:32px;height:32px;border-radius:8px;background:var(--accent-soft);color:var(--accent-ink);font-weight:800;display:grid;place-items:center;flex:none}
 

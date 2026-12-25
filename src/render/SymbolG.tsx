@@ -73,7 +73,8 @@ export function labelOf(def: SymbolDef, s: SymInst, ref?: string, more: string[]
   if (s.label) lines.push({ s: s.label, size: 10 });
   const v = valueOf(def, s);
   if (v) lines.push({ s: v, size: 10 });
-  for (const r of ref ? [ref, ...more] : more) lines.push({ s: r, size: 8.5, color: '#5b6472' });
+  // L'emplacement est l'essentiel d'un renvoi de folio ; ailleurs, il complète le repère.
+  for (const r of ref ? [ref, ...more] : more) lines.push(def.sim?.jump ? { s: r, size: 11 } : { s: r, size: 8.5, color: '#5b6472' });
   const z = s.rot % 180 ? undefined : def.tagBox, b = z ? boxOf([tf(s, z), tf(s, { x: z.x + z.w, y: z.y + z.h })]) : symBox(def, s);
   const h = lines.reduce((n, l) => n + l.size, 0);
   let x: number, y: number, anchor: LabelPos['anchor'];

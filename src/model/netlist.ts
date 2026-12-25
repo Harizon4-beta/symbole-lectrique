@@ -138,7 +138,8 @@ export function nameNets(p: Project, net: Netlist): Map<number, string> {
   const root = (n: number) => net.uf.find(n);
   for (const { s, def, nodes, terms } of net.syms) {
     if (def.sim?.fluid) nodes.forEach((n) => pipes.add(root(n)));
-    else if (def.family === 'potential' && s.tag) nodes.forEach((n) => names.set(root(n), s.tag.trim()));
+    // Un renvoi de folio ne nomme pas le fil : il garde son numéro d'un folio à l'autre.
+    else if (def.family === 'potential' && s.tag && !def.sim?.jump) nodes.forEach((n) => names.set(root(n), s.tag.trim()));
     else if (def.family === 'none' && def.sim?.src) terms.forEach((t, i) => names.set(root(nodes[i]), t.n));
   }
   const used = new Set<string>();

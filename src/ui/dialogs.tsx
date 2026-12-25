@@ -76,6 +76,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
     ['Renommer', 'Touchez deux fois le symbole. Renommer une bobine renomme aussi ses contacts.'],
     ['Relier', 'Touchez un symbole puis tirez depuis l’un de ses points violets, ou utilisez l’outil Fil.'],
     ['Changer la couleur d’un fil', 'Touchez le fil, puis une pastille de couleur.'],
+    ['Continuer un circuit sur un autre folio', 'Posez un « Renvoi de folio : départ » au bout du fil, puis touchez « Créer l’arrivée ». Chacun affiche où se trouve l’autre (folio, colonne, ligne) et y conduit, même dans le dossier PDF.'],
     ['Se déplacer', 'Un doigt dans le vide pour faire glisser le folio, deux doigts pour zoomer.'],
     ['Sélectionner plusieurs éléments', 'Appui long sur un élément puis touchez les autres, ou outil Zone.'],
     ['Simuler', 'Touchez les boutons, capteurs et disjoncteurs. Un poussoir reste actif tant que le doigt est posé.'],
@@ -107,7 +108,7 @@ export function RenameCard() {
   const id = useApp((s) => s.rename), p = useApp((s) => s.project)!, folio = p.folios[useApp((s) => s.folio)];
   const s = folio.syms.find((x) => x.id === id), t = folio.texts.find((x) => x.id === id), r = folio.frames.find((x) => x.id === id);
   if (!id || (!s && !t && !r)) return null;
-  const def = s && getDef(p, s.def), targets = def?.family === 'slave' && !def.sim?.coil ? linkTargets(p, def) : [];
+  const def = s && getDef(p, s.def), targets = def ? linkTargets(p, def) : [];
   return <RenameForm key={id} id={id} tag={s?.tag ?? t?.s ?? r!.label} label={s?.label ?? ''} value={s?.value ?? ''} kind={s ? 'sym' : t ? 'text' : 'frame'} name={def?.name ?? (t ? 'Texte' : 'Cadre')} targets={targets} eg={example(def)} organs={def?.marks ?? []} marks={(def?.marks ?? []).map((_, i) => s?.params?.marks?.[i] ?? '')} />;
 }
 function RenameForm({ id, tag, label, value, kind, name, targets, eg, organs, marks }: { id: string; tag: string; label: string; value: string; kind: 'sym' | 'text' | 'frame'; name: string; targets: string[]; eg: string; organs: Mark[]; marks: string[] }) {

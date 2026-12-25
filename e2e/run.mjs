@@ -1,6 +1,6 @@
 /**
  * Parcours complets dans un vrai navigateur, au doigt, sur un écran de tablette.
- *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,ensembles,fluides,programme,arduino,securite,android,modeles,ecrans pour choisir)
+ *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,renvois,ensembles,fluides,programme,arduino,securite,android,modeles,ecrans pour choisir)
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -361,6 +361,52 @@ await scenario(u, 'renommer, dupliquer et supprimer un projet', async () => {
   assert.equal(await page.locator('.card[data-project]').count(), n);
 });
 
+await u.ctx.close();
+}
+
+async function renvois() {
+const u = await open(), { page } = u;
+
+await scenario(u, 'renvoi de folio : créer l’arrivée, passer de l’un à l’autre, simuler', async () => {
+  await page.tap('[data-testid=new-project]');
+  await page.waitForSelector('.editor');
+  await u.add('pot-24', 'alim'); await u.add('sa-2', 'cmd'); await u.add('rv-out', 'alim');
+  assert.equal((await u.saved()).folios[0].wires.length, 2, 'le renvoi se raccorde sous la sélection');
+  await page.tap('[data-testid=jump]');
+  await u.shot('70-renvoi');
+  await page.tap('[data-testid=jump-new]');
+  await page.waitForFunction(() => document.querySelector('.selbar [data-testid=jump] b')?.textContent.startsWith('1-'));
+  let p = await u.saved();
+  const [out, back] = [p.folios[0].syms[2], p.folios[1].syms[0]];
+  assert.deepEqual([out.def, back.def, out.tag, back.tag], ['rv-out', 'rv-in', 'RF1', 'RF1']);
+  // La suite du circuit se raccorde comme d'habitude.
+  await u.add('h-lamp', 'sig'); await u.add('pot-0', 'alim');
+  assert.equal((await u.saved()).folios[1].wires.length, 1);
+  await page.tap('[data-testid=rotate]'); await page.tap('[data-testid=rotate]');
+  p = await u.saved();
+  const lamp = p.folios[1].syms[1], zero = p.folios[1].syms[2];
+  await page.tap('[data-tool=select]');
+  await u.drag(zero.x, zero.y + 4, lamp.x, lamp.y + 100);
+  await u.shot('71-arrivee');
+  // D'un bout à l'autre, d'un seul toucher.
+  await u.tap(back.x, back.y + 12);
+  await page.tap('[data-testid=jump]');
+  await page.waitForFunction(() => document.querySelector('.selbar [data-testid=jump] b')?.textContent.startsWith('2-'));
+  assert.match(await page.textContent('.canvas svg'), /RF1.*2-/);
+  // Le panneau Folios les liste.
+  await page.tap('[data-panel=folios]');
+  assert.deepEqual(await page.locator('.jumps .chip').allTextContents().then((l) => l.map((x) => x.split(' ')[0])), ['Départ', 'Arrivée']);
+  await page.locator('.jumps .chip').last().scrollIntoViewIfNeeded();
+  await u.shot('72-folios');
+});
+
+await scenario(u, 'le PDF conduit d’un renvoi à l’autre', async () => {
+  await page.tap('[data-testid=export]');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.tap('[data-export=pdf]')]);
+  const pdf = readFileSync(await d.path()).toString('latin1');
+  assert.equal(pdf.match(/\/Subtype \/Link/g)?.length, 2);
+  await page.tap('.modal [aria-label=Fermer]');
+});
 await u.ctx.close();
 }
 
@@ -1062,7 +1108,7 @@ async function tuiles() {
 }
 
 const ecrans = [['portrait', { width: 820, height: 1180 }, {}], ['paysage sombre', { width: 1180, height: 820 }, { colorScheme: 'dark' }], ['telephone', { width: 400, height: 800 }, {}]];
-const groupes = { edition, dossier, ensembles, fluides, programme, arduino, securite, android, modeles, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
+const groupes = { edition, dossier, renvois, ensembles, fluides, programme, arduino, securite, android, modeles, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
 const choix = process.env.ONLY?.split(',') ?? Object.keys(groupes);
 await Promise.all(choix.map((g) => groupes[g]()));
 

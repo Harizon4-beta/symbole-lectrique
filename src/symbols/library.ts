@@ -2,7 +2,7 @@ import type { Prim, SimContact, SymbolDef, Term } from '../model/types';
 import { defBox } from '../model/geom';
 import {
   analog, bar, bladeNO, bot, box, C, cNC, cNO, cross, D, diamond, fuseOnBlade, linkNC, linkNO, moon, NC, NO, numIn, numOut, opt, P, PH_IN, PH_OUT,
-  poles, polesSim, R, T, term, top, xs, zig, type Extra,
+  poles, polesSim, R, T, term, tip, top, xs, zig, type Extra,
 } from './dsl';
 import { ELECTRONICS } from './electronics';
 import { FLUID } from './fluid';
@@ -12,7 +12,7 @@ import { SAFETY } from './safety';
 export interface Category { id: string; name: string; hint: string; color: string; icon: string }
 
 export const CATEGORIES: Category[] = [
-  { id: 'alim', name: 'Alimentation', hint: 'Réseau, 24\u00a0V, bornes', color: '#d95f00', icon: 't-mono' },
+  { id: 'alim', name: 'Alimentation', hint: 'Réseau, bornes, renvois', color: '#d95f00', icon: 't-mono' },
   { id: 'prot', name: 'Protection', hint: 'Disjoncteurs, fusibles', color: '#e0202b', icon: 'q-mt3' },
   { id: 'pre', name: 'Préactionneurs', hint: 'Contacteurs, relais', color: '#7d2ae8', icon: 'km-3p' },
   { id: 'cmd', name: 'Commande', hint: 'Boutons, commutateurs', color: '#0a8f5b', icon: 'bp-no' },
@@ -65,6 +65,15 @@ add('pe', 'Terre (PE)', 'PE', [P('M0 0V18M-12 18H12M-8 23H8M-4 28H4')], [{ ...to
 });
 add('link', 'Renvoi de potentiel', 'P', [P('M0 0V10M-8 10H8V22L0 30L-8 22Z')], [{ ...top(0, ''), hide: true }], {
   family: 'potential', keys: 'renvoi folio report liaison suite flèche', sim: { link: true },
+});
+
+group('alim', 'Renvois de folio');
+// La pointe suit le circuit : le fil s'arrête au départ et reprend à l'arrivée de même repère.
+add('rv-out', 'Renvoi de folio : départ', 'RF', [P('M0 0V8M-9 8H9V24L0 34L-9 24Z'), tip(0, 28, 0, 1, 14)], [{ ...top(0, ''), hide: true }], {
+  family: 'potential', keys: 'renvois folios report liaison suite flèche page départ vers', sim: { link: true, jump: 'out' },
+});
+add('rv-in', 'Renvoi de folio : arrivée', 'RF', [P('M-9 0H9V16L0 26L-9 16ZM0 26V40'), tip(0, 20, 0, 1, 14)], [{ ...bot(0, '', 40), hide: true }], {
+  family: 'potential', keys: 'renvois folios report liaison suite flèche page arrivée venant provenance', sim: { link: true, jump: 'in' },
 });
 
 group('alim', 'Transformateurs et sources');

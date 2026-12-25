@@ -109,6 +109,8 @@ export function renameScope(p: Project, id: string, i: number, to: string): Scop
   const out: Scope = i < 0 ? { syms: [id], marks: [] } : { syms: [], marks: [[id, i]] };
   if (!old) return out;
   if (i < 0 && isMaster(me.def)) out.syms.push(...all.filter((d) => d.s.id !== id && normTag(d.s.tag) === old && d.def.family === 'slave').map((d) => d.s.id));
+  // Les arrivées d'un renvoi suivent leur départ.
+  if (i < 0 && me.def.sim?.jump === 'out' && !jumps(p, 'out').some((d) => d.s.id !== id && normTag(d.s.tag) === old)) out.syms.push(...jumps(p, 'in').filter((d) => normTag(d.s.tag) === old).map((d) => d.s.id));
   const os = organs(p), same = os.filter((o) => normTag(o.tag) === old), mine = same.find((o) => o.d.s.id === id && o.i === i);
   const ties = mine ? [mine] : same.filter((o) => o.mates.some((m) => m.s.id === id));
   // Un repère qui a déjà son pendant de l'autre côté : on s'y rattache, sans rien emmener. De même si un autre appareil garde l'ancien.
@@ -127,8 +129,10 @@ export function nextTag(p: Project, prefix: string, extra: string[] = []): strin
   return `${prefix}${n}`;
 }
 
-/** Appareils auxquels un contact esclave peut être rattaché. */
+/** Appareils auxquels un contact peut être rattaché, ou départs dont ce renvoi peut être l'arrivée. */
 export function linkTargets(p: Project, def: SymbolDef): string[] {
+  if (def.sim?.jump) return def.sim.jump === 'in' ? [...new Set(jumps(p, 'out').map((d) => d.s.tag))] : [];
+  if (def.family !== 'slave' || def.sim?.coil) return [];
   const wants = def.linkTo ?? [];
   const tags: string[] = [];
   for (const d of allSyms(p)) {
@@ -137,6 +141,51 @@ export function linkTargets(p: Project, def: SymbolDef): string[] {
     if (ok && !tags.includes(d.s.tag)) tags.push(d.s.tag);
   }
   return tags;
+}
+
+/* ── Renvois de folio ── */
+/** Départs ou arrivées de renvois de folio. */
+const jumps = (p: Project, is: 'out' | 'in') => allSyms(p).filter((d) => d.def.sim?.jump === is && d.s.tag);
+/** Repère d'un départ qui attend son arrivée, ou l'inverse. */
+function lonelyJump(p: Project, is: 'out' | 'in'): string | undefined {
+  const done = new Set(jumps(p, is).map((d) => normTag(d.s.tag)));
+  return jumps(p, is === 'out' ? 'in' : 'out').find((d) => !done.has(normTag(d.s.tag)))?.s.tag;
+}
+/** Symbole qui affiche où continue son potentiel : renvoi de folio ou de potentiel, mais pas une source. */
+export const isJump = (d: SymbolDef) => !!d.sim?.jump || d.id === 'link';
+/** Potentiels reliés par leur nom : les symboles qui portent chacun d'eux, dans l'ordre des folios. */
+function byName(p: Project): Map<string, Placed[]> {
+  const by = new Map<string, Placed[]>();
+  for (const d of allSyms(p)) if (d.def.sim?.link && d.s.tag) { const k = normTag(d.s.tag), g = by.get(k); if (g) g.push(d); else by.set(k, [d]); }
+  return by;
+}
+/** Autres bouts d'un renvoi : les arrivées d'un départ, le départ d'une arrivée ; à défaut le même potentiel, sur les folios d'avant et d'après. */
+function endsOf(d: Placed, same: Placed[]): Placed[] {
+  const is = d.def.sim!.jump, pair = is ? same.filter((x) => x.def.sim!.jump === (is === 'out' ? 'in' : 'out')) : [];
+  if (pair.length) return pair;
+  const away = same.filter((x) => x.folio !== d.folio && !(is && x.def.sim!.jump)), before = away.filter((x) => x.folio < d.folio), after = away.filter((x) => x.folio > d.folio);
+  return [...before.slice(-1), ...after.slice(0, 1)];
+}
+/** Où continue le potentiel d'un renvoi. */
+export function farEnds(p: Project, id: string): Placed[] {
+  const d = allSyms(p).find((x) => x.s.id === id);
+  return d && isJump(d.def) && d.s.tag ? endsOf(d, byName(p).get(normTag(d.s.tag))!) : [];
+}
+export interface JumpLine { tag: string; label: string; out: Placed[]; in: Placed[] }
+/** Renvois de folio du projet, par repère. */
+export function jumpList(p: Project): JumpLine[] {
+  const num = new Intl.Collator('fr', { numeric: true }), pick = (g: Placed[], is: string) => g.filter((d) => d.def.sim!.jump === is);
+  return [...byName(p).values()].filter((g) => g.some((d) => d.def.sim!.jump)).map((g) => ({ tag: g[0].s.tag, label: g.map((d) => d.s.label).find(Boolean) ?? '', out: pick(g, 'out'), in: pick(g, 'in') })).sort((a, b) => num.compare(a.tag, b.tag));
+}
+/** Un départ, au moins une arrivée, et un seul départ par repère. */
+function checkJumps(p: Project): Issue[] {
+  const out: Issue[] = allSyms(p).filter((d) => d.def.sim?.jump && !d.s.tag).map((d) => ({ level: 'warn', msg: `${d.def.name} sans repère.`, folio: d.folio, ids: [d.s.id] })), by = byName(p);
+  for (const l of jumpList(p)) {
+    const [d] = [...l.out, ...l.in], alone = by.get(normTag(l.tag))!.every((x) => x.def.sim!.jump);
+    if (l.out.length > 1) out.push({ level: 'warn', msg: `Renvoi ${l.tag} : ${l.out.length} départs portent ce repère (${l.out.map((x) => locate(p, x)).join(', ')}).`, folio: l.out[1].folio, ids: [l.out[1].s.id] });
+    else if (alone && !(l.out.length && l.in.length)) out.push({ level: 'warn', msg: `Renvoi ${l.tag} : ${l.out.length ? 'aucune arrivée' : 'aucun départ'} de ce repère.`, folio: d.folio, ids: [d.s.id] });
+  }
+  return out;
 }
 
 /** Émetteurs ou récepteurs de barrière immatérielle, par repère. */
@@ -150,7 +199,7 @@ function lonelyLight(p: Project, def: SymbolDef): string | undefined {
 /** Repère proposé à la pose. Un contact est rattaché à l'appareil le plus récent qui lui convient. */
 export function tagFor(p: Project, def: SymbolDef, prefer?: string): string {
   if (def.family === 'none') return '';
-  if (def.family === 'potential') return def.tag ?? nextPotential(p);
+  if (def.family === 'potential') return def.tag ?? (def.sim?.jump && lonelyJump(p, def.sim.jump)) ?? nextPotential(p, def.prefix);
   if (def.sim?.light) return lonelyLight(p, def) ?? nextTag(p, def.prefix);
   if (def.family === 'slave' && !def.sim?.coil) {
     const t = linkTargets(p, def);
@@ -178,11 +227,11 @@ export function tagFor(p: Project, def: SymbolDef, prefer?: string): string {
   }
   return nextTag(p, def.prefix);
 }
-function nextPotential(p: Project) {
-  const used = new Set(allSyms(p).map((d) => normTag(d.s.tag)));
+export function nextPotential(p: Project, pre: string, extra: string[] = []) {
+  const used = new Set([...allSyms(p).map((d) => d.s.tag), ...extra].map(normTag));
   let n = 1;
-  while (used.has(`P${n}`)) n++;
-  return `P${n}`;
+  while (used.has(`${pre}${n}`.toUpperCase())) n++;
+  return `${pre}${n}`;
 }
 
 const AUX: Record<string, [string, string]> = {
@@ -231,6 +280,11 @@ export function crossRefs(p: Project): Refs {
   for (const o of organs(p)) for (const m of o.mates) {
     if (!coil.has(m.s.id)) coil.set(m.s.id, `(${o.i < 0 ? '' : `${o.d.s.tag} `}${locate(p, o.d)})`);
     add(contacts, o.d.s.id, `${o.i < 0 ? '' : `${o.tag} : `}${locate(p, m)}`);
+  }
+  // Un renvoi dit où continue le fil.
+  for (const g of byName(p).values()) for (const d of g) if (isJump(d.def)) {
+    const l = endsOf(d, g).map((x) => locate(p, x));
+    if (l.length) contacts.set(d.s.id, l.length > 6 ? [...l.slice(0, 5), `+ ${l.length - 5}`] : l);
   }
   return { coil, contacts };
 }
@@ -292,7 +346,7 @@ function checkFluids(net: Netlist): Issue[] {
   for (const x of net.syms) for (const n of x.nodes) { const r = uf.find(n), l = touch.get(r); if (l) l.push(x); else touch.set(r, [x]); }
   for (const l of touch.values()) {
     // Un renvoi peut faire passer une conduite d'un folio à l'autre.
-    const pipe = l.find((x) => isFluid(x.def)), wire = l.find((x) => !isFluid(x.def) && x.def.cat !== 'fluid' && x.def.id !== 'link');
+    const pipe = l.find((x) => isFluid(x.def)), wire = l.find((x) => !isFluid(x.def) && x.def.cat !== 'fluid' && !isJump(x.def));
     if (pipe && wire) out.push({ level: 'error', msg: `Une conduite de ${pipe.s.tag || pipe.def.name} est reliée à une borne électrique de ${wire.s.tag || wire.def.name}.`, folio: pipe.folio, ids: [pipe.s.id, ...(wire.folio === pipe.folio ? [wire.s.id] : [])] });
   }
   // Un appareil sans fluide imposé (étrangleur, vérin…) transmet celui de ses conduites.
@@ -367,7 +421,7 @@ export function check(p: Project, net: Netlist = buildNetlist(p)): Issue[] {
     // Un pressostat et son contact électrique portent le même repère : c'est un seul appareil.
     if (real.length > 1 && !(real.length === 2 && sameDevice(real[0].def, real[1].def))) out.push({ level: 'error', msg: `Le repère ${real[0].s.tag} est utilisé par ${real.length} appareils.`, folio: real[1].folio, ids: real.map((d) => d.s.id) });
   }
-  out.push(...checkOrgans(p, masters), ...checkFluids(net), ...checkPlc(p, net), ...checkSafety(p, net));
+  out.push(...checkOrgans(p, masters), ...checkFluids(net), ...checkPlc(p, net), ...checkSafety(p, net), ...checkJumps(p));
   for (const d of all) {
     if (d.def.family === 'main' && !d.s.tag && d.def.cat !== 'plan') out.push({ level: 'warn', msg: `${d.def.name} sans repère.`, folio: d.folio, ids: [d.s.id] });
     if (d.def.family === 'slave' && !d.def.sim?.coil && !masters.has(normTag(d.s.tag))) out.push({ level: 'error', msg: `${d.def.name} ${d.s.tag} : aucun appareil ${d.s.tag || 'maître'} dans le projet.`, folio: d.folio, ids: [d.s.id] });
@@ -376,7 +430,7 @@ export function check(p: Project, net: Netlist = buildNetlist(p)): Issue[] {
     const { s, def, folio, terms } = x;
     if (def.sim?.lock && lockEnds(net.syms, x).some((d) => !d)) out.push({ level: 'warn', msg: 'Verrouillage mécanique : à placer entre deux contacteurs.', folio, ids: [s.id] });
     if (!terms.length || def.family === 'potential' || def.family === 'none') {
-      if (def.family === 'potential' && !net.links.get(`${s.id}:0`)) out.push({ level: 'warn', msg: `Potentiel ${s.tag} non raccordé.`, folio, ids: [s.id] });
+      if (def.family === 'potential' && !net.links.get(`${s.id}:0`)) out.push({ level: 'warn', msg: `${def.sim?.jump ? 'Renvoi' : 'Potentiel'} ${s.tag} non raccordé.`, folio, ids: [s.id] });
       continue;
     }
     const bare = terms.filter((t) => !net.links.get(`${s.id}:${t.i}`)), free = bare.filter((t) => !def.terms[t.i].opt);
