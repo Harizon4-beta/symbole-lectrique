@@ -11,6 +11,7 @@ import { programIssues } from '../plc/context';
 import { adrOf, devices, isProgrammable, rangesOf } from '../plc/io';
 import { openPart, programOf } from '../store/prog';
 import { bomCsv, projectFile, saveFile, slug } from '../export/files';
+import { Material } from '../plan/PartPicker';
 import { programFiles } from '../export/program';
 import { focusOn, patchFrame, patchParams, patchSyms, patchText, patchWires, renameSym, setValue, toast, useApp } from '../store/app';
 import { Field, Modal, Segmented, Switch } from './bits';
@@ -182,6 +183,7 @@ export function Inspector() {
             <Field id="i-label" label="Désignation" value={s.label ?? ''} placeholder="Ex. Marche convoyeur" onSave={(v) => patchSyms([s.id], { label: v.trim() || undefined })} />
             <Field id="i-value" label="Calibre ou valeur" value={s.value ?? ''} placeholder={example(def)} onSave={(v) => setValue(s.id, v)} />
             <Field id="i-ref" label="Référence fabricant" value={s.ref ?? ''} placeholder={def.ref ?? (isFluid(def) ? 'Référence du catalogue' : 'Ex. LC1D09B7')} onSave={(v) => patchSyms([s.id], { ref: v.trim() || undefined })} />
+            <Material s={s} />
             {def.marks && <h3>Repères des organes</h3>}
             {def.marks?.map((m, i) => {
               const marks = s.params?.marks ?? [], now = marks[i] ?? '', free = partners(p, m.pre).filter((x) => !marks.includes(x)).slice(0, 6);

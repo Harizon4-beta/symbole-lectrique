@@ -637,5 +637,5 @@ export function dropGhost() {
   if (gh?.block) placeBlock(gh.block, { x: gh.x, y: gh.y });
   if (!gh?.def) return;
   const b = symBox(gh.def, { x: gh.x, y: gh.y, rot: 0 });
-  placeSymbol(gh.def, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
+  placeSymbol(gh.def, { x: b.x + b.w / 2, y: b.y + b.h / 2 }, gh.more);
 }

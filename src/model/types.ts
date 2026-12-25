@@ -304,11 +304,15 @@ export type WireColor = 'rouge' | 'bleu' | 'noir' | 'vertjaune' | 'vert' | 'jaun
 /** `dash` : trait interrompu, pour une conduite de pilotage ou de drain. */
 export interface Wire { id: string; pts: Pt[]; color: WireColor; section?: string; num?: string; grp?: string; dash?: boolean }
 export interface TextItem { id: string; x: number; y: number; s: string; size: number; bold?: boolean; color?: string }
-export interface Frame { id: string; x: number; y: number; w: number; h: number; label: string }
+/** Genre de coffret que représente un cadre : son contenu quitte l'armoire principale. Absent : simple cadre de repérage. */
+export type BoxKind = 'coffret' | 'pupitre' | 'boutons' | 'jonction' | 'pneu' | 'hydrau';
+export interface Frame { id: string; x: number; y: number; w: number; h: number; label: string; box?: BoxKind }
 
 export interface Folio { id: string; title: string; syms: SymInst[]; wires: Wire[]; texts: TextItem[]; frames: Frame[] }
 
 export type Format = 'A4' | 'A3';
+/** Réglages de l'implantation : marque de l'appareillage électrique et, par coffret, taille imposée. */
+export interface PlanOpts { brand?: 'schneider' | 'legrand'; size?: Record<string, string> }
 export interface ProjectMeta { client: string; author: string; company: string; number: string; date: string; rev: string }
 export interface Project {
   v: 1;
@@ -322,6 +326,7 @@ export interface Project {
   custom: Record<string, SymbolDef>;
   /** Programmes des automates et des cartes. */
   progs?: Program[];
+  plan?: PlanOpts;
   created: number;
   updated: number;
 }

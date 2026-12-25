@@ -42,7 +42,7 @@ interface State {
   saved: 'ok' | 'saving' | 'error';
   toast: { msg: string; undo?: boolean; actions?: ToastAction[]; id: number } | null;
   /** symbole ou bloc en cours de pose par glisser-déposer */
-  ghost: { def?: SymbolDef; block?: string; x: number; y: number } | null;
+  ghost: { def?: SymbolDef; block?: string; more?: Pick<SymInst, 'value' | 'ref'>; x: number; y: number } | null;
   /** demande de cadrage : le plan se recentre quand la valeur change */
   fit: number;
   focus: { ids: string[]; n: number } | null;
@@ -203,7 +203,8 @@ function freeTerms(p: Project, f: Folio, s: SymInst, dir: 'N' | 'S'): TermPos[] 
   return termPositions(getDef(p, s.def), s).filter((t) => t.dir === dir && !used.has(`${t.x},${t.y}`)).sort((a, b) => a.x - b.x);
 }
 
-export function placeSymbol(def: SymbolDef, at: Pt | null) {
+/** `more` : calibre et référence d'un article choisi dans le catalogue. */
+export function placeSymbol(def: SymbolDef, at: Pt | null, more: Pick<SymInst, 'value' | 'ref'> = {}) {
   const st = get(), { sheet, p0 } = { sheet: sheetOf(st.project!.format), p0: st.project! };
   if (def.sim?.lock) {
     const k = lockSpot(p0, st.folio, at), f = p0.folios[st.folio];
@@ -249,7 +250,7 @@ export function placeSymbol(def: SymbolDef, at: Pt | null) {
   pos.x = snap(Math.max(a.x + 10 - b0.x, Math.min(a.x + a.w - 10 - b0.x - b0.w, pos.x)));
   pos.y = snap(Math.max(a.y + 10 - b0.y, Math.min(a.y + a.h - 10 - b0.y - b0.h, pos.y)));
   const prefer = selSyms(f)[0]?.tag;
-  let s: SymInst = { id: uid(), def: def.id, ...pos, ...base, tag: tagFor(p, def, prefer) };
+  let s: SymInst = { id: uid(), def: def.id, ...pos, ...base, tag: tagFor(p, def, prefer), ...more };
   s = addressed(p, auxTerms(p, s, def), def);
   const { marks, linked } = marksFor(p, def);
   if (marks.length) s.params = { ...s.params, marks };

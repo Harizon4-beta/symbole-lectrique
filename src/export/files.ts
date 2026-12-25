@@ -1,5 +1,5 @@
 import type { Project } from '../model/types';
-import { bom } from '../model/devices';
+import { partList, stateOf } from '../plan/parts';
 import { toast } from '../store/app';
 import { android, saveOnTablet } from '../android';
 import { zip } from './zip';
@@ -53,7 +53,7 @@ const cell = (s: string | number) => {
   return /[;"\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 export function bomCsv(p: Project): string {
-  const rows = [['Repères', 'Quantité', 'Désignation', 'Calibre / valeur', 'Référence', 'Fonction'], ...bom(p).map((l) => [l.tags.join(', '), l.qty, l.name, l.value, l.ref, l.label])];
+  const rows = [['Repères', 'Quantité', 'Désignation', 'Calibre / valeur', 'Marque', 'Référence', 'Choix', 'Encombrement', 'Fonction'], ...partList(p).map((l) => [l.tags.join(', '), l.qty, l.name, l.value, l.maker, l.ref, stateOf(l), l.size, l.label])];
   return `\ufeff${rows.map((r) => r.map(cell).join(';')).join('\r\n')}\r\n`;
 }
 export const projectFile = (p: Project) => JSON.stringify(p, null, 1);

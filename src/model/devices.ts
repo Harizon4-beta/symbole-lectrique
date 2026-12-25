@@ -289,9 +289,9 @@ export function crossRefs(p: Project): Refs {
   return { coil, contacts };
 }
 
-export interface BomLine { key: string; tags: string[]; name: string; value: string; ref: string; label: string; qty: number; ids: string[] }
-/** Nomenclature : un appareil par repère, regroupé par article identique. */
-export function bom(p: Project): BomLine[] {
+/** Appareil réel : tous les symboles de même repère, dont `m` porte la bobine ou l'organe principal. */
+export interface Gear { key: string; m: Placed; all: Placed[]; name: string; value: string; ref: string; label: string }
+export function gears(p: Project): Gear[] {
   const dev = new Map<string, Placed[]>(), list = allSyms(p).filter((d) => d.def.family !== 'potential' && d.def.family !== 'none');
   // Une bobine dessinée au schéma électrique fait partie de son distributeur : elle n'est pas comptée à part.
   const part = new Map(organs(p).flatMap((o) => (o.bond === 'YV' ? o.mates.map((m) => [m.s.id, o.d] as const) : [])));
@@ -299,12 +299,19 @@ export function bom(p: Project): BomLine[] {
     const w = part.get(d.s.id) ?? d, k = w.s.tag ? normTag(w.s.tag) : w.s.id;
     dev.set(k, [...(dev.get(k) ?? []), d]);
   }
-  const lines = new Map<string, BomLine>();
   const pick = (g: Placed[], f: 'value' | 'ref' | 'label') => g.map((d) => d.s[f]?.trim()).find(Boolean) ?? '';
-  for (const g of dev.values()) {
+  return [...dev].map(([key, g]) => {
     const m = g.find((d) => isMaster(d.def)) ?? g[0];
     const name = m.def.id === 'km-coil' ? 'Contacteur' : m.def.id === 'ka-coil' ? 'Relais auxiliaire' : m.def.sim?.light && g.length > 1 ? m.def.name.replace(/ : récepteur.*/, ' : émetteur et récepteur') : m.def.name;
-    const value = pick(g, 'value') || (valueOf(m.def, m.s) ?? ''), ref = pick(g, 'ref') || (m.def.ref ?? ''), label = pick(g, 'label');
+    return { key, m, all: g, name, value: pick(g, 'value') || (valueOf(m.def, m.s) ?? ''), ref: pick(g, 'ref') || (m.def.ref ?? ''), label: pick(g, 'label') };
+  });
+}
+
+export interface BomLine { key: string; tags: string[]; name: string; value: string; ref: string; label: string; qty: number; ids: string[] }
+/** Nomenclature : un appareil par repère, regroupé par article identique. */
+export function bom(p: Project): BomLine[] {
+  const lines = new Map<string, BomLine>();
+  for (const { m, name, value, ref, label } of gears(p)) {
     const key = [m.def.id, value, ref].join('|');
     const l = lines.get(key) ?? { key, tags: [], name, value, ref, label: '', qty: 0, ids: [] };
     const coils = (m.def.marks ?? []).flatMap((x, i) => (x.pre === 'YV' ? m.s.params?.marks?.[i] || [] : []));
