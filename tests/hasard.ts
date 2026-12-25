@@ -81,6 +81,30 @@ export function logement(seed: number): Project {
   return b.p;
 }
 
+/** Circuits d'air et d'huile : traitement d'air, distributeurs, réglages et actionneurs, avec ou sans coffret dessiné. */
+export function fluides(seed: number): Project {
+  const { r, p: chance, of: pick } = dice(seed + 2e6), b = new Builder(`Fluides ${seed}`, 'A3'), { put: raw, tie, net } = sheet(b), kinds: BoxKind[] = ['pneu', 'pneu', 'pneu', 'coffret'];
+  const pn: Box | undefined = chance(0.5) ? { label: '+PN1', kind: pick(kinds) } : undefined, hy: Box | undefined = chance(0.5) ? { label: '+HY1', kind: 'hydrau' } : undefined, num = new Map<string, number>(), name = (l: string) => { const n = (num.get(l) ?? 0) + 1; num.set(l, n); return `${l}${n}`; };
+  const put = (def: string, l: string, box?: Box, o = {}) => raw(def, name(l), box && chance(0.85) ? box : undefined, o), poles = (s: ReturnType<typeof put>, l: string[]) => l.forEach((a, i) => a && tie(s, i, a));
+  /** Électrovanne et sa commande : un bouton, un contact de relais ou une borne avant la bobine. */
+  const coil = (box?: Box) => { const y = raw('y-dist', name('YV'), chance(0.3) ? box : undefined), a = net(); poles(y, [a, '0V']); poles(raw(pick(['bp-no', 'b-mag-no', 'b-fc-no']), name('S')), ['+24V', a]); return `YV${num.get('YV')}`; };
+  raw('pot-24', '+24V'); raw('pot-0', '0V');
+  const line = (oil: boolean, P: string, T: string, box?: Box) => {
+    const what = oil ? pick(['hy-43e-ev', 'hy-42-ev', 'hy-43g-ev']) : pick(['pn-52-ev', 'pn-52-ev', 'pn-52-2ev', 'pn-53f-ev', 'pn-42-ev', 'pn-32-ev', 'pn-52-lev']), one = /-32-/.test(what), five = /-5\d/.test(what), marks = /ev$/.test(what) ? Array.from({ length: /2ev|43|53/.test(what) ? 2 : 1 }, () => coil(box)) : [];
+    const v = put(what, 'V', box, marks.length ? { params: { marks } } : {}), A = net(), B = one ? '' : net(), vent = () => { const e = net(); if (chance(0.6)) poles(put('pn-sil', 'Z', box), [e]); return e; };
+    poles(v, oil ? [A, B, P, T] : one ? [A, P, vent()] : five ? [A, B, vent(), P, vent()] : [A, B, P, vent()]);
+    const [a, z] = [A, B].map((x) => { if (!x) return x; let o = x; if (chance(0.5)) { const q = net(); poles(put(pick(['fl-rdu', 'fl-rdu', 'fl-thr', 'fl-check']), oil ? 'V' : 'Z', chance(0.3) ? box : undefined), [o, q]); o = q; } if (chance(0.15)) poles(put(pick(['fl-gauge', 'fl-ps']), 'G', box), [o]); return o; });
+    if (one) { if (chance(0.3)) { const u = net(); poles(put('pn-ejec', 'Z', box), [a, '', u]); poles(put('pn-cup', 'A'), [u]); } else poles(put(pick(['fl-cyl1', 'pn-bell']), 'A'), [a]); } else poles(put(oil ? pick(['fl-cyl2', 'hy-mot2', 'fl-cyl2s']) : pick(['fl-cyl2', 'fl-cyl2s', 'pn-rodless', 'pn-grip', 'pn-rot', 'pn-mot2']), 'A'), [a, z]);
+  };
+  if (chance(0.85)) {
+    let P = net(); tie(raw('pn-src', 'AIR'), 0, P); const serie = (def: string, i: number, o: number) => { const s = put(def, 'Z', pn), q = net(); tie(s, i, P); tie(s, o, q); P = q; };
+    if (chance(0.3)) serie('pn-lock', 1, 0); if (chance(0.9)) serie(pick(['pn-frls', 'pn-frls', 'pn-frl', 'pn-regg', 'pn-filter']), 0, 1); if (chance(0.3)) serie('pn-soft', 1, 0); if (chance(0.3)) poles(put('fl-ps', 'B', pn), [P]);
+    for (let i = 1 + Math.floor(r() * 8); i > 0; i--) line(false, P, '', pn);
+  }
+  if (chance(0.4)) { const P = net(), T = net(); poles(raw('hy-unit', 'P90', hy), [P, T]); if (chance(0.5)) poles(put('hy-relief', 'V', hy), [P, T]); for (let i = 1 + Math.floor(r() * 3); i > 0; i--) line(true, P, T, hy); }
+  return b.p;
+}
+
 /** Tout ce qui doit être vrai d'une implantation, quel que soit le schéma : liste des défauts. */
 export function faults(o: Plan): string[] {
   const bad: string[] = [], cab = new Map(o.cabs.map((c) => [c.key, c])), all = o.field ? [...o.cabs, o.field] : o.cabs, terms = (c: Cabinet) => c.items.filter((i) => i.look === 'term'), over = (a: Item, b: Item, e = 0.5) => a.x + a.w > b.x + e && b.x + b.w > a.x + e && a.y + a.h > b.y + e && b.y + b.h > a.y + e, lines = termLines(o);
@@ -93,6 +117,8 @@ export function faults(o: Plan): string[] {
   // Deux contacteurs verrouillés mécaniquement se touchent, ou presque, sur le même rail.
   for (const a of o.fits) for (const l of a.locks ?? []) { const [p, q] = [a, o.fits.find((f) => f.g.key === l.key)!].map((f) => o.cabs.flatMap((c) => c.items.filter((i) => i.f === f).map((i) => ({ c, i })))[0]); if (p && q && p.c === q.c && (Math.abs(p.i.y + p.i.h / 2 - q.i.y - q.i.h / 2) > 0.5 || Math.abs(Math.max(p.i.x, q.i.x) - Math.min(p.i.x + p.i.w, q.i.x + q.i.w) - l.gap) > 0.5)) bad.push(`${p.c.key} : ${p.i.tag} et ${q.i.tag} verrouillés mais séparés`); }
   for (const c of all) for (const i of c.items) if (![i.x, i.y, i.z, i.w, i.h, i.d].every(Number.isFinite)) bad.push(`${i.tag} : cote illisible`);
+  // Sur la machine ou sur une centrale, deux appareils ne se touchent que si l'un porte l'autre.
+  for (const c of all) if (!c.enc) { const l = c.items.filter((i) => i.look !== 'hpu'); l.forEach((a, k) => l.slice(k + 1).forEach((b) => { if (a.host !== b.id && b.host !== a.id && over(a, b, 1) && a.z + a.d > b.z + 1 && b.z + b.d > a.z + 1) bad.push(`${c.key} : ${a.tag} et ${b.tag} se touchent`); })); }
   // Bout d'un conducteur : la pièce du bornier qu'il touche, sinon l'appareil et sa borne.
   const touched = (c: Cabinet, q: readonly number[] | undefined, tag: string, n: string) => (q ? terms(c).find((i) => i.tag === tag && i.text === n && Math.abs(q[0] - i.x - i.w / 2) < i.w * 0.6 && q[1] > i.y - 12 && q[1] < i.y + i.h + 12) : undefined);
   const key = (c: Cabinet, t: { tag: string; n: string; ids: string[] }, q?: readonly number[]) => { const i = touched(c, q, t.tag, t.n); return i ? `${c.key}/${i.id}` : t.ids.length ? `${t.ids[0]}/${t.n}` : `${c.key}/${t.tag}`; };

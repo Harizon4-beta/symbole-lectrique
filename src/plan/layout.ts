@@ -85,6 +85,12 @@ function unitsOf(list: Fit[], net: Netlist): Unit[] {
     } else if (f.product.look !== 'overload' && !plc.includes(f)) out.push(single(f));
   }
   for (const h of heat) if (!taken.has(h)) out.push(single(h));
+  // Traitement d'air : les modules se suivent dans le sens de l'air, de la source vers les distributeurs.
+  const air = out.filter((u) => u.parts[0].f.product.look === 'frl'), hole = (u: Unit, n: string) => { const y = by.get(u.parts[0].f.g.m.s.id), i = y ? y.def.terms.findIndex((t) => t.n === n) : -1; return i < 0 ? NaN : root(y!.nodes[i]); };
+  if (air.length > 1) {
+    const at = air.map((u) => out.indexOf(u)), line: Unit[] = []; while (air.length) { let u: Unit | undefined = air.find((a) => !air.some((b) => b !== a && hole(b, '2') === hole(a, '1'))) ?? air[0]; while (u) { line.push(u); air.splice(air.indexOf(u), 1); const end = hole(u, '2'); u = air.find((b) => hole(b, '1') === end); } }
+    at.forEach((k, i) => { out[k] = line[i]; });
+  }
   // Contacteurs liés par un verrouillage mécanique : accolés, axes alignés, dans l'ordre du schéma.
   const seen = new Set<Fit>(), bound = (a: Fit, b: Fit) => a.locks?.find((l) => l.key === b.g.key) ?? b.locks?.find((l) => l.key === a.g.key), kms = sorted.filter((f) => f.product.look === 'contactor');
   for (const f of kms) {
@@ -301,12 +307,19 @@ function hydraulic(j: Job, list: Fit[]): Cabinet {
   const unit = list.find((f) => f.product.look === 'hpu'), size = unit?.product ?? propose('hy-unit', {}, j.house)!, w = size.w, tank = size.n ?? 256, rest = list.filter((f) => f !== unit).sort(reading), L = (...l: Look[]) => rest.filter((f) => l.includes(f.product.look));
   const stack = L('ng6'), side = L('cart'), dial = L('gauge'), acc = L('acc'), pump = L('pump'), other = rest.filter((f) => ![...stack, ...side, ...dial, ...acc, ...pump].includes(f));
   // Bloc de distributeurs à l'avant gauche du couvercle, valves empilées à l'horizontale ; moteur vertical à droite.
-  const block = 60, high = Math.max(size.h, tank + block + stack.length * 50 + (dial.length ? 75 : 20), tank + Math.max(0, ...other.map((f) => f.product.h)) + 10), W = w + (acc.length ? acc.length * 150 + 20 : 0), items: Item[] = [], top = high - tank, z = size.d - 100;
+  const block = 60, high = Math.max(size.h, tank + block + stack.length * 50 + (dial.length ? 75 : 20), tank + Math.max(0, ...other.map((f) => f.product.h)) + 10), items: Item[] = [], top = high - tank, z = size.d - 100;
   const body: Item = unit ? itemOf(unit, 0, high - size.h, 0, 'free', { n: tank }) : { id: `${j.key}|bac`, tag: j.tag, name: size.name, ref: size.ref, maker: 'Bosch Rexroth', text: '', look: 'hpu', n: tank, x: 0, y: high - size.h, z: 0, w, h: size.h, d: size.d, on: 'free', ids: pump.flatMap((f) => f.g.all.map((d) => d.s.id)), near: true };
   items.push(body); pump.forEach((f) => items.push(itemOf(f, w - 180, top - 40, 60, 'hold', { w: 110, h: 60, d: 110 })));
   stack.forEach((f, i) => items.push(itemOf(f, 20, top - block - (i + 1) * 50, z, 'hold', { w: Math.min(f.product.w, 260), h: 46, d: 92 })));
   side.forEach((f, i) => items.push(itemOf(f, 245 + i * 45, top - 72 - 8, z + 30, 'hold'))); dial.forEach((f, i) => items.push(itemOf(f, 40 + i * 75, top - block - stack.length * 50 - 70, z + 10, 'hold')));
-  other.forEach((f, i) => items.push(itemOf(f, Math.min(w - f.product.w, 30 + i * 115), top - f.product.h, 20, 'hold'))); acc.forEach((f, i) => items.push(itemOf(f, w + 20 + i * 150, high - f.product.h - 60, 60, 'hold')));
+  // Filtres, pressostats et autres : derrière le bloc, à gauche du moteur, les petits sur deux rangs ; ce qui n'y tient pas est posé à côté du bac.
+  const lanes = [14, 14], clear = w * 0.74 - Math.min(80, w * 0.17) - 36; let aside = w + 20 + acc.length * 150;
+  for (const f of [...other].sort((a, b) => Number(b.product.d > 48) - Number(a.product.d > 48))) {
+    const { w: fw, h: fh, d: fd } = f.product, k = fd > 48 ? 0 : Number(lanes[1] < lanes[0]), x = fd > 48 ? Math.max(...lanes) : lanes[k]; if (x + fw > clear) { items.push(itemOf(f, aside, high - fh, 60, 'hold')); aside += fw + 20; continue; }
+    items.push(itemOf(f, x, top - fh, 20 + k * 52, 'hold')); if (fd > 48) lanes.fill(x + fw + 10); else lanes[k] = x + fw + 10;
+  }
+ acc.forEach((f, i) => items.push(itemOf(f, w + 20 + i * 150, high - f.product.h - 60, 60, 'hold')));
+  const W = aside > w + 20 ? aside : w;
   // Électrovannes et capteurs aboutissent à une boîte à bornes fixée sur le bac.
   let glands: Gland[] = [];
   if (j.ends.length) {
@@ -327,13 +340,16 @@ function terrain(list: Fit[], hosts: Map<string, Host>): Cabinet | undefined {
   const toy = own.every((f) => /^(ac|sn|el|ds|u|g|mcu)-/.test(f.def) && Math.max(f.product.w, f.product.h) <= 160), low = toy ? [] : own.filter((f) => LOW.has(f.product.look) || f.product.h > 400 || (f.product.look === 'case' && f.product.d > 250)), high = own.filter((f) => !low.includes(f) && HIGH.has(f.product.look)), sock = own.filter((f) => f.product.look === 'sock' && !low.includes(f)), mid = own.filter((f) => !low.includes(f) && !high.includes(f) && !sock.includes(f));
   const home = own.some((f) => /^(t-|a-)/.test(f.def)), size = (f: Fit) => (f.product.look === 'curtain' && f.g.all.length > 1 ? 560 : f.product.w), cell = (f: Fit) => Math.max(home ? 130 : 80, size(f) + 50), wide = (l: Fit[], c = cell) => l.reduce((n, f) => n + c(f), 0), floor = (f: Fit) => size(f) + 150;
   const W = Math.max(toy ? 260 : 700, Math.min(low.length > 4 ? 3000 : 2000, Math.max(wide(low, floor), wide(high), wide(sock), Math.sqrt(wide(mid) * 220) * 1.6))), rows: Fit[][] = []; { let w = 0; for (const f of mid) { if (!rows.length || w + cell(f) > W - 40) { rows.push([]); w = 0; } rows[rows.length - 1].push(f); w += cell(f); } }
+  const tall = (l: Fit[]) => Math.max(0, ...l.map((f) => f.product.h));
+  /** Place au-dessus d'une rangée, accessoires vissés sur ses appareils compris. */
+  const lead = (r: Fit[], i: number) => Math.max(i ? 80 : 60, (i ? 40 : 12) + Math.max(0, ...guests.map((g) => { const { to, port } = hosts.get(g.g.key)!, f = by.get(to)!; return r.includes(f) ? (port !== undefined ? g.product.h + 8 : f.product.look === 'cyl' ? g.product.d : g.product.h) - (tall(r) - f.product.h) / 2 : 0; })));
   // Dans les locaux, hauteurs usuelles ; sur la machine, le châssis des capteurs et des vérins se dresse juste au-dessus des moteurs.
-  const tall = (l: Fit[]) => Math.max(0, ...l.map((f) => f.product.h)), foot = home ? 0 : toy ? 30 : low.length ? tall(low) + 160 : 700, H = home ? 2300 : foot + rows.reduce((n, r) => n + tall(r) + 80, 0) + (high.length ? tall(high) + 60 : 0) + 20;
+  const foot = home ? 0 : toy ? 30 : low.length ? tall(low) + 160 : 700, H = home ? 2300 : foot + rows.reduce((n, r, i) => n + tall(r) + lead(r, i), 0) + (high.length ? tall(high) + 60 : 0) + 40;
   const line = (l: Fit[], yOf: (f: Fit) => number, c = cell, z = 0) => { let x = Math.max(20, (W - wide(l, c)) / 2); for (const f of l) { items.push(itemOf(f, x + (c(f) - size(f)) / 2, yOf(f), z, 'free', { w: size(f) })); x += c(f); } };
   // Moteurs nombreux : plusieurs files, l'une devant l'autre.
-  for (let i = 0, k = 0; i < low.length; k++) { const row: Fit[] = []; while (i < low.length && (!row.length || wide([...row, low[i]], floor) <= W)) row.push(low[i++]); line(row, (f) => H - f.product.h, floor, 200 + k * 480); }
+  for (let i = 0, z = 200; i < low.length;) { const row: Fit[] = []; while (i < low.length && (!row.length || wide([...row, low[i]], floor) <= W)) row.push(low[i++]); line(row, (f) => H - f.product.h, floor, z); z += Math.max(480, Math.max(...row.map((f) => f.product.d)) + 150); }
   line(high, (f) => (home ? (f.product.look === 'light' || f.product.look === 'tube' ? 60 : 250) + Math.max(0, 60 - f.product.h / 2) : 20 + tall(high) - f.product.h)); line(sock, (f) => H - 300 - f.product.h / 2);
-  let y = home ? H - 1100 - (rows[0] ? tall(rows[0]) / 2 : 0) : 60 + (high.length ? tall(high) + 60 : 0); for (const r of rows) { line(r, (f) => y + (tall(r) - f.product.h) / 2); y += tall(r) + 80; }
+  let y = home ? H - 1100 - (rows[0] ? tall(rows[0]) / 2 : 0) : high.length ? tall(high) + 60 : 0; rows.forEach((r, i) => { if (!home) y += lead(r, i); line(r, (f) => y + (tall(r) - f.product.h) / 2); y += tall(r) + (home ? 80 : 0); });
   for (const g of guests) {
     const { to, port } = hosts.get(g.g.key)!, h = items.find((i) => i.id === to), x = g.product; if (!h) continue; const n = items.filter((i) => i.host === to).length;
     if (port !== undefined) items.push(itemOf(g, h.x + ports(h, h.maker === 'Bosch Rexroth')[port ? 1 : 0] - x.w / 2, h.y - 8 - x.h, h.z + h.d / 2 - x.d / 2, 'hold', { host: to }));

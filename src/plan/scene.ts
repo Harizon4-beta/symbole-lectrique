@@ -141,21 +141,58 @@ function link(o: Plan, cabs: CabScene[], g: Group, mesh: Mesh, ids: Map<string, 
   mesh.id = 0;
   // Tuyaux : de proche en proche entre les orifices d'une même conduite.
   interface Port { p: P3; c: CabScene; i: Item; up: boolean; /** orifice sur le côté */ side?: -1 | 1 }
+  const floored = (c: CabScene, i: Item) => c.key === '~' && i.on === 'free' && i.y + i.h > c.c.h - 5;
   const place = (e: LinkEnd): Port | null => {
-    for (const c of cabs) for (const i of c.c.items) if (i.ids.includes(e.sym)) { if (i.look === 'cyl') { const q = ports(i, i.maker === 'Bosch Rexroth'); return { p: [i.x + q[e.at > 0.5 ? 1 : 0], i.y + 4, i.z + i.d / 2], c, i, up: true }; } if (i.look === 'frl') { const s = e.at < 0.5 ? -1 : 1; return { p: [s < 0 ? i.x + 2 : i.x + i.w - 2, i.y + i.h * 0.42, i.z + i.d * 0.5], c, i, up: false, side: s }; } const up = e.side < 0; return { p: [i.x + i.w * (0.2 + 0.6 * e.at), up ? i.y + 3 : i.y + i.h - 3, i.z + i.d * 0.55], c, i, up }; } return null;
+    for (const c of cabs) for (const i of c.c.items) if (i.ids.includes(e.sym)) { if (i.look === 'cyl') { const q = ports(i, i.maker === 'Bosch Rexroth'); return { p: [i.x + q[e.at > 0.5 ? 1 : 0], i.y + 4, i.z + i.d / 2], c, i, up: true }; } if (i.look === 'frl') { if (e.n === '3') return { p: [i.x + i.w / 2, i.y + i.h - 3, i.z + i.d * 0.45], c, i, up: false }; const s = e.n === '1' ? -1 : e.n === '2' ? 1 : e.at < 0.5 ? -1 : 1; return { p: [s < 0 ? i.x + 2 : i.x + i.w - 2, i.y + i.h * 0.42, i.z + i.d * 0.5], c, i, up: false, side: s }; } 
+      // Appareil posé au sol, vissé sur un autre ou monté sur une centrale : le tuyau repart toujours par le dessus.
+      const ground = floored(c, i), up = e.side < 0 || ground || !!i.host || (c.c.kind === 'hydrau' && !c.c.enc); return { p: [i.x + i.w * (ground ? (e.side < 0 ? 0.3 : 0.7) : 0.2 + 0.6 * e.at), up ? i.y + 3 : i.y + i.h - 3, i.z + i.d * 0.55], c, i, up }; } return null;
+  };
+  /** Appareils d'un coffret que rencontre, vu de face, un tuyau de rayon `r` allant tout droit d'un point à l'autre. */
+  const met = (c: Cabinet, p: P3, q: P3, r: number, but?: Item) => c.items.filter((i) => {
+    if (i === but || i.host || (i.on !== 'rail' && i.on !== 'plate' && i.on !== 'free')) return false; let t0 = 0, t1 = 1;
+    for (const k of [0, 1]) { const lo = (k ? i.y : i.x) - r - 2, hi = lo + (k ? i.h : i.w) + 2 * r + 4, d = q[k] - p[k]; if (Math.abs(d) < 1e-6) { if (p[k] <= lo || p[k] >= hi) return false; continue; } const u = (lo - p[k]) / d, v = (hi - p[k]) / d; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v)); } return t1 > t0;
+  });
+  /** Profondeur où un tuyau passe devant ces appareils, sans toucher la porte. */
+  const front = (c: Cabinet, l: Item[], z: number, r: number) => (l.length ? Math.min(c.enc ? c.d - 12 - r : Infinity, Math.max(z, ...l.map((i) => i.z + i.d + r + 4))) : z);
+  const holes = new Map<string, { x: number; z: number; r: number }[]>();
+  /**
+   * Descente d'un tuyau dans un coffret, de la hauteur `y` au passe-cloison percé dans le fond : sous l'orifice si la place est libre,
+   * sinon à côté des appareils ou devant eux, jamais devant un bornier ni sur un presse-étoupe ou un autre passage.
+   */
+  const fall = (q: Port, p: P3, r: number): P3[] => {
+    const c = q.c.c, R = r * 2.4, z0 = glandZ(c), used = holes.get(q.c.key) ?? c.glands.filter((g) => !g.up).map((g) => ({ x: g.x, z: g.z, r: g.nut * 0.58 })), along = (x: number) => met(c, p, [x, p[1], 0], r, q.i), down = (x: number) => met(c, [x, p[1], 0], [x, c.h, 0], r); holes.set(q.c.key, used);
+    let X = p[0], row = 0, best = Infinity; for (let x = 12 + R; x <= c.w - 12 - R; x += 3) {
+      if (q.side && (x - q.p[0]) * q.side < 12) continue; const cost = Math.abs(x - p[0]) + [...along(x), ...down(x)].reduce((n, i) => n + (i.look === 'term' ? 3000 : i.z + i.d + 2 * r + 16 > c.d ? 1500 : 400), 0);
+      // Sur plusieurs rangs, de la platine vers la porte, quand le fond est déjà bien percé.
+      for (let k = 0; !k || z0 + k * (2 * R + 3) <= c.d - 40 - R; k++) { const z = z0 + k * (2 * R + 3), v = cost + k * 40 + used.filter((h) => Math.hypot(h.x - x, h.z - z) < h.r + R + 1).length * 1e5; if (v < best) { best = v; X = x; row = k; } }
+    }
+    const zb = z0 + row * (2 * R + 3), l = down(X), zh = front(c, along(X), p[2], r), z = l.length ? front(c, l, zb, r) : zb, y = Math.min(c.h - 40, Math.max(p[1] + 16, ...l.map((i) => i.y + i.h + r + 4))); used.push({ x: X, z: zb, r: R }); q.c.body.solid.rod(I, 'y', X, c.h - 9, zb, R, 26, '#3b4147');
+    return [[p[0], p[1], zh], [X, p[1], zh], ...(l.length ? [[X, p[1], z] as P3] : []), [X, y, z], [X, Math.min(c.h - 14, y + 24 + Math.abs(z - zb)), zb], [X, c.h + 20, zb]];
+  };
+  /** Bout droit d'un tuyau à la sortie d'un orifice, avant le premier coude. */
+  const exit = (q: Port, out: number): P3 => (q.side ? [q.p[0] + q.side * out, q.p[1], q.p[2]] : [q.p[0], q.p[1] + (q.up ? -out : out), q.p[2] + 6]);
+  /** D'un orifice au chemin de câbles : par le fond du coffret, ou derrière le bâti de la machine. */
+  const away = (q: Port, r: number, out: number, y: number, z: number): P3[] => {
+    if (floored(q.c, q.i)) { const b = apply(q.c.m, ...q.p); return [b, ...tail(`~${q.i.id}`, [b[0], b[1] + 34, b[2]], y, z).reverse()]; }
+    // Sur une centrale, le tuyau monte plus haut que tout le reste ; celui d'un distributeur sort à l'arrière du bloc, devant les filtres.
+    const { c } = q.c, [x, v, d] = q.p, unit = c.kind === 'hydrau' && !c.enc, stack = unit ? c.items.filter((i) => i.look === 'ng6') : [], k = stack.indexOf(q.i);
+    const X = x + (k % 3) * 20 * (x < q.i.x + q.i.w / 2 ? 1 : -1), Z = q.i.z - 28 - (Math.floor(k / 3) % 2) * 20, high = Math.min(...c.items.map((i) => i.y)) - 26, h = unit ? high : v + (q.up ? -26 : 26), mid = q.i.y + q.i.h / 2;
+    const way: P3[] = c.enc ? [q.p, exit(q, out), ...fall(q, exit(q, out), r)] : k >= 0 ? [[X, mid, q.i.z + 4], [X, mid, Z], [X, high, Z], [X, high, -10], [X, c.h - ty, -10]] : [q.p, [x, h, d], [x, h, -10], [x, c.h - ty, -10]], l = way.map((p) => apply(q.c.m, ...p)), e = l[l.length - 1];
+    return [...l, ...(c.enc ? rise(q.c, e, y, z) : [[e[0], y, e[2]] as P3, [e[0], y, z] as P3])];
   };
   let hose = 0;
   for (const n of o.links.pipes) {
-    const seen = new Set<string>(), l = n.ends.map(place).filter((q): q is Port => !!q && (q.i.look !== 'hpu') && !seen.has(`${q.c.key}|${q.i.id}|${Math.round(q.p[0])}|${q.up}`) && !!seen.add(`${q.c.key}|${q.i.id}|${Math.round(q.p[0])}|${q.up}`)).sort((a, b) => Number(a.c.key === '~') - Number(b.c.key === '~') || a.p[1] - b.p[1] || a.p[0] - b.p[0]);
-    // Arrivée d'air : elle suit le chemin de câbles jusqu'au traitement d'air.
-    if (l.length === 1 && l[0].i.look === 'frl' && l[0].c.c.enc) { const q = l[0], c = q.c, X = Math.max(26, q.p[0] - 26), e = apply(c.m, X, c.c.h + 20, glandZ(c.c)); c.body.solid.rod(I, 'y', X, c.c.h - 9, glandZ(c.c), 9, 26, '#3b4147'); mesh.tube(I, soften([apply(c.m, ...q.p), apply(c.m, X, q.p[1], q.p[2]), e, ...rise(c, e, ty + 8, 128), [x0, ty + 8, 128]], 40), 5, HOSE); }
+    const seen = new Set<string>(), l = n.ends.map(place).filter((q): q is Port => !!q && (q.i.look !== 'hpu') && !seen.has(`${q.c.key}|${q.i.id}|${Math.round(q.p[0])}|${q.up}`) && !!seen.add(`${q.c.key}|${q.i.id}|${Math.round(q.p[0])}|${q.up}`)).sort((a, b) => Number(a.c.key === '~') - Number(b.c.key === '~') || Number(a.i.look === 'ng6') - Number(b.i.look === 'ng6') || a.p[1] - b.p[1] || a.p[0] - b.p[0]);
+    // Arrivée d'air ou d'huile : elle suit le chemin de câbles jusqu'au traitement d'air, à défaut jusqu'au premier appareil.
+    const first = l.find((q) => q.side === -1) ?? (n.feed ? l[0] : undefined); if (first && (n.feed || l.length === 1)) { const oil = first.i.maker === 'Bosch Rexroth', r = oil ? 8 : 5; mesh.tube(I, soften([...away(first, r, 14, ty + 8, 128), [x0, ty + 8, 128]], 40), r, oil ? '#23272b' : HOSE); }
     for (let i = 1; i < l.length; i++) {
       const a = l[i - 1], b = l[i], oil = a.i.maker === 'Bosch Rexroth' || b.i.maker === 'Bosch Rexroth', r = oil ? 8 : 3, col = oil ? '#23272b' : HOSE, out = 14 + (hose++ % 5) * 7;
       if (a.i.host === b.i.id || b.i.host === a.i.id || (a.c === b.c && a.c.c.kind === 'hydrau' && !a.c.c.enc)) continue;
-      const s = (q: Port): P3 => (q.side ? [q.p[0] + q.side * out, q.p[1], q.p[2]] : [q.p[0], q.p[1] + (q.up ? -out : out), q.p[2] + 6]); if (a.c === b.c) { mesh.tube(a.c.m, soften([a.p, s(a), [(a.p[0] + b.p[0]) / 2, (s(a)[1] + s(b)[1]) / 2, Math.max(a.p[2], b.p[2]) + 26], s(b), b.p], 30), r, col); continue; }
+      // Modules de traitement d'air voisins : assemblés l'un à l'autre, sans tuyau.
+      const [u, v] = a.p[0] < b.p[0] ? [a, b] : [b, a], step = Math.abs(a.p[1] - b.p[1]); if (a.c === b.c && u.side === 1 && v.side === -1 && v.p[0] - u.p[0] < 40 && step < 20) { a.c.body.solid.box(I, u.p[0] - 1, Math.min(a.p[1], b.p[1]) - 11, u.i.z + 8, v.p[0] - u.p[0] + 2, 22 + step, 34, '#9aa2aa'); continue; }
+      if (a.c === b.c && (a.c.c.enc || (Math.abs(a.p[0] - b.p[0]) < 500 && step < 150 && !floored(a.c, a.i) && !floored(b.c, b.i)))) { const A = exit(a, out), B = exit(b, out), over = met(a.c.c, A, B, r), z = front(a.c.c, over, Math.max(a.p[2], b.p[2]) + 26, r); mesh.tube(a.c.m, soften([a.p, A, ...(over.length ? [[A[0], A[1], z], [B[0], B[1], z]] as P3[] : [[(A[0] + B[0]) / 2, (A[1] + B[1]) / 2, z] as P3]), B, b.p], 30), r, col); continue; }
       // D'un coffret à l'autre, ou vers la machine : passe-cloison en bas, puis chemin de câbles.
-      const w = 0.18 + ((hose * 7) % 13) / 20, down = (q: Port): P3[] => (q.c.c.enc && q.c.body.solid.rod(I, 'y', q.c.c.w * w, q.c.c.h - 9, glandZ(q.c.c), r * 2.4, 26, '#3b4147'), q.c.c.enc ? [q.p, s(q), [q.c.c.w * w, s(q)[1] + 20, q.p[2] + 20], [q.c.c.w * w, q.c.c.h + 20, glandZ(q.c.c)]] : [q.p, [q.p[0], q.p[1] - 26, q.p[2]], [q.p[0], q.p[1] - 26, -10], [q.p[0], q.c.c.h - ty, -10]]), A1 = down(a).map((q) => apply(a.c.m, ...q)), B1 = down(b).map((q) => apply(b.c.m, ...q)), z = 118 + (hose % 3) * 7, y = ty + 6 + (hose % 4) * 7;
-      const up = (q: Port, l: P3[]) => (q.c.c.enc ? rise(q.c, l[l.length - 1], y, z) : [[l[l.length - 1][0], y, l[l.length - 1][2]] as P3, [l[l.length - 1][0], y, z] as P3]); mesh.tube(I, soften([...A1, ...up(a, A1), ...up(b, B1).reverse(), ...B1.reverse()], 40), r, col);
+      const z = 118 + (hose % 3) * 7, y = ty + 6 + (hose % 4) * 7; mesh.tube(I, soften([...away(a, r, out, y, z), ...away(b, r, out, y, z).reverse()], 40), r, col);
     }
   }
 }
