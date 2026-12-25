@@ -42,6 +42,6 @@ export const readFrames = (l: unknown): Frame[] => (Array.isArray(l) ? (l as Fra
 /** Réglages d'implantation relus d'un fichier. */
 export function readPlan(o: unknown): PlanOpts | undefined {
   if (!o || typeof o !== 'object') return undefined;
-  const { brand, size } = o as PlanOpts, sizes = size && typeof size === 'object' ? Object.entries(size).filter(([, v]) => typeof v === 'string') : [];
-  return { ...(brand === 'schneider' || brand === 'legrand' ? { brand } : {}), ...(sizes.length ? { size: Object.fromEntries(sizes) } : {}) };
+  const { brand, size, pdf } = o as PlanOpts, sizes = size && typeof size === 'object' ? Object.entries(size).filter(([, v]) => typeof v === 'string') : [];
+  return { ...(brand === 'schneider' || brand === 'legrand' ? { brand } : {}), ...(sizes.length ? { size: Object.fromEntries(sizes) } : {}), ...(pdf === false ? { pdf } : {}) };
 }

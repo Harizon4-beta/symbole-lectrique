@@ -7,7 +7,8 @@ import { crossRefs, jumpList, locate } from '../model/devices';
 import { BOXES, KINDS } from '../plan/boxes';
 import { BRANDS, type Brand } from '../plan/catalog';
 import { houseOf, type House } from '../plan/choose';
-import { partList } from '../plan/parts';
+import { planOf } from '../plan/layout';
+import { fittings, partList } from '../plan/parts';
 import { folioDots } from '../model/netlist';
 import { sheetOf } from '../model/sheet';
 import { BLOCK_CATS, blockOf, BLOCKS, drawn, type Block } from '../symbols/blocks';
@@ -17,6 +18,7 @@ import { SymbolThumb } from '../render/SymbolG';
 import { BlockThumb, FolioContent, SheetFrame } from '../render/FolioSvg';
 import { dropGhost, swatch, type CanvasApi } from '../editor/Canvas';
 import { addFolio, duplicateFolio, focusOn, moveFolio, patchFolio, patchProject, placeBlock, placeSymbol, removeCustom, removeFolio, setFolio, toast, useApp } from '../store/app';
+import { openPlan } from '../store/plan';
 import { Field, Segmented, Switch } from './bits';
 import { BrandCards, BrandPage, FoundRefs, hasRef, ItemPage, type Item } from './brands';
 import { entry, search, symbolEntry } from './search';
@@ -267,7 +269,7 @@ export const BrandChoice = () => {
 
 export function BomPanel() {
   const p = useApp((s) => s.project)!;
-  const lines = useMemo(() => partList(p), [p]), auto = lines.some((l) => l.auto);
+  const lines = useMemo(() => partList(p), [p]), more = useMemo(() => (lines.length ? fittings(planOf(p)) : []), [p, lines.length]), auto = [...lines, ...more].some((l) => l.auto);
   const where = useMemo(() => new Map(p.folios.flatMap((f, i) => f.syms.map((s) => [s.id, i] as const))), [p]);
   const total = lines.reduce((n, l) => n + (l.extra ? 0 : l.qty), 0), kinds = lines.filter((l) => !l.extra).length;
   return (
@@ -286,6 +288,7 @@ export function BomPanel() {
               </li>
             ))}
           </ul>
+          {more.length > 0 && <><h3>Coffrets et accessoires</h3><ul className="bom">{more.map((l) => <li key={l.key}><button onClick={() => openPlan(l.at)}><span className="qty">{l.qty}</span><span><b>{l.name}</b>{l.tags.join(', ')}{l.ref && <small>{l.maker || 'Réf.'} <i>{l.ref}</i></small>}</span></button></li>)}</ul></>}
           {auto && <p className="note">En italique, références proposées d’après le schéma : vérifiez-les avant de commander. Pour en changer, ouvrez les propriétés de l’appareil.</p>}
           <button className="secondary" onClick={() => void saveFile(`${slug(p.name)}-nomenclature.csv`, bomCsv(p))}><Download size={18} /> Exporter en CSV (Excel)</button>
         </>

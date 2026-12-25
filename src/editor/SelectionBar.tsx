@@ -1,14 +1,15 @@
-import { ArrowRightToLine, Bold, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Package, Pencil, Plus, RotateCw, SlidersHorizontal, SquareTerminal, Trash2 } from 'lucide-react';
+import { ArrowRightToLine, Bold, Box, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Package, Pencil, Plus, RotateCw, SlidersHorizontal, SquareTerminal, Trash2 } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ALL_WIRE_COLORS, MORE_WIRE_COLORS, WIRE_COLORS } from '../model/colors';
 import type { Frame, SymInst, WireColor } from '../model/types';
-import { BOXES, boxTag, boxTags, KINDS } from '../plan/boxes';
+import { BOXES, boxKey, boxTag, boxTags, KINDS } from '../plan/boxes';
 import { farEnds, isJump, linkTargets, locate } from '../model/devices';
 import { pipesOf } from '../model/netlist';
 import { blockIds, wholeBlock } from '../model/insert';
 import { getDef } from '../symbols/registry';
 import { boxAround, duplicateSel, flipSel, focusOn, patchFrame, patchText, patchWires, removeSel, renameSym, reportTo, rotateSel, select, setBox, toast, useApp } from '../store/app';
 import { isProgrammable } from '../plc/io';
+import { openPlan } from '../store/plan';
 import { programOf } from '../store/prog';
 import { swatch } from './Canvas';
 
@@ -120,6 +121,7 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
       )}
       {frame && <button className="tag" onClick={() => useApp.setState({ rename: frame.id })}><Pencil size={16} /><b>{frame.label || 'Nommer'}</b></button>}
       {frame && <BoxMenu key={frame.id} r={frame} />}
+      {frame?.box && <button className="tag" data-testid="box-3d" title="Voir ce coffret en 3D" onClick={() => openPlan(boxKey(frame))}><Box size={18} /><b>3D</b></button>}
       {syms.length > 1 && !folio.frames.some((r) => sel.includes(r.id)) && <BoxMenu ids={sel} />}
       {onlyWires && (
         <span className="pop-host">

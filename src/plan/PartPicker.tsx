@@ -1,10 +1,13 @@
-import { Check, RotateCcw } from 'lucide-react';
+import { Box, Check, RotateCcw } from 'lucide-react';
 import { useMemo } from 'react';
 import type { SymInst } from '../model/types';
 import { patchSyms, setValue, useApp } from '../store/app';
+import { openPlan } from '../store/plan';
 import { BRANDS, type Brand, type Family, type Product } from './catalog';
 import { familiesFor, fits, houseOf, makerOf, misfit, propose, refOf, sizeText } from './choose';
 import { sibling } from './parts';
+import { planOf } from './layout';
+import { placeOf } from './lists';
 import type { Need } from './need';
 
 const Row = ({ name, list, now, pick }: { name: string; list: string[]; now?: string; pick: (v: string) => void }) => (
@@ -42,6 +45,11 @@ export const PartCard = ({ maker, refs, x, note }: { maker: string; refs: string
   </div>
 );
 
+/** Montre l'appareil à sa place, dans la vue 3D. */
+export function See3d({ s }: { s: SymInst }) {
+  const p = useApp((st) => st.project)!, f = useMemo(() => fits(p).find((o) => o.g.all.some((d) => d.s.id === s.id)), [p, s.id]);
+  return f ? <button className="secondary" data-testid="see-3d" onClick={() => openPlan(placeOf(planOf(p), s.id), s.id)}><Box size={18} />Voir en 3D</button> : null;
+}
 /** Rubrique « Matériel » de la fiche d'un appareil. */
 export function Material({ s }: { s: SymInst }) {
   const p = useApp((st) => st.project)!, f = useMemo(() => fits(p).find((o) => o.g.all.some((d) => d.s.id === s.id)), [p, s.id]);

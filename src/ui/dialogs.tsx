@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, Cpu, FileImage, FileJson, FileText, LoaderCircle, Printer, Shapes, SquareTerminal, Table, Table2, TriangleAlert, X } from 'lucide-react';
+import { Box, Cable, CircleAlert, CircleCheck, Cpu, EthernetPort, FileImage, FileJson, FileText, LoaderCircle, Printer, Ruler, Shapes, Spline, SquareTerminal, Table, Table2, TriangleAlert, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { check, isFluid, linkHint, linkTargets, partners, settingOf } from '../model/devices';
 import { LAMP_COLORS } from '../model/colors';
@@ -10,15 +10,22 @@ import { android, handOver } from '../android';
 import { programIssues } from '../plc/context';
 import { adrOf, devices, isProgrammable, rangesOf } from '../plc/io';
 import { openPart, programOf } from '../store/prog';
-import { bomCsv, projectFile, saveFile, slug } from '../export/files';
+import { blobOf, bomCsv, cablesCsv, projectFile, saveFile, slug, termsCsv, wiresCsv } from '../export/files';
 import { BOXES } from '../plan/boxes';
-import { Material } from '../plan/PartPicker';
+import { has3d } from '../plan/gl';
+import { planOf } from '../plan/layout';
+import { everyCab, titleOf } from '../plan/lists';
+import { Material, See3d } from '../plan/PartPicker';
+import { photos } from '../plan/photo';
+import { planApi } from '../plan/PlanView';
+import { planSheets } from '../plan/sheets';
 import { programFiles } from '../export/program';
-import { focusOn, patchFrame, patchParams, patchSyms, patchText, patchWires, renameSym, setValue, toast, useApp } from '../store/app';
+import { focusOn, patchFrame, patchParams, patchProject, patchSyms, patchText, patchWires, renameSym, setValue, toast, useApp } from '../store/app';
 import { Field, Modal, Segmented, Switch } from './bits';
 
 export function ExportDialog({ p, folio, onClose }: { p: Project; folio: number; onClose: () => void }) {
-  const [busy, setBusy] = useState(''), view = useApp((s) => s.view);
+  const [busy, setBusy] = useState(''), view = useApp((s) => s.view), at = useApp((s) => s.plan?.at), joint = p.plan?.pdf !== false;
+  const o = useMemo(() => planOf(p), [p]), cabs = everyCab(o), sheets = useMemo(() => (cabs.length ? planSheets(p, has3d()).length : 0), [p, cabs.length]), one = cabs.find((c) => c.key === at);
   const inHost = !!(globalThis as { claude?: unknown }).claude;
   const name = slug(p.name);
   const go = (id: string, fn: () => Promise<unknown>) => async () => {
@@ -28,12 +35,21 @@ export function ExportDialog({ p, folio, onClose }: { p: Project; folio: number;
   };
   const lib = () => import('../export/render');
   const items = [
-    { id: 'pdf', icon: FileText, t: 'PDF', d: `Dossier complet, ${p.folios.length} folio${p.folios.length > 1 ? 's' : ''}, vectoriel`, fn: async () => saveFile(`${name}.pdf`, await (await lib()).pdfBlob(p)) },
+    { id: 'pdf', icon: FileText, t: 'PDF', d: `Dossier complet, ${p.folios.length} folio${p.folios.length > 1 ? 's' : ''}${sheets && joint ? ` et ${sheets} page${sheets > 1 ? 's' : ''} d’implantation` : ''}, vectoriel`, fn: async () => saveFile(`${name}.pdf`, await (await lib()).pdfBlob(p)) },
     { id: 'png', icon: FileImage, t: 'Image PNG', d: `Folio ${folio + 1}, haute définition`, fn: async () => saveFile(`${name}-folio-${folio + 1}.png`, await (await lib()).pngBlob(p, folio)) },
     { id: 'svg', icon: Shapes, t: 'SVG', d: `Folio ${folio + 1}, modifiable dans un logiciel de dessin`, fn: async () => saveFile(`${name}-folio-${folio + 1}.svg`, (await lib()).svgText(p, folio), 'image/svg+xml') },
     { id: 'csv', icon: Table, t: 'Nomenclature', d: 'Liste du matériel pour Excel (CSV)', fn: () => saveFile(`${name}-nomenclature.csv`, bomCsv(p), 'text/csv;charset=utf-8') },
     { id: 'json', icon: FileJson, t: 'Fichier projet', d: 'Sauvegarde à rouvrir sur une autre tablette', fn: () => saveFile(`${name}.schemelec.json`, projectFile(p), 'application/json') },
     ...(inHost ? [] : [{ id: 'print', icon: Printer, t: 'Imprimer', d: android ? 'Dossier complet, sur une imprimante reliée à la tablette' : 'Ouvre le PDF pour l’impression', fn: async () => { const b = await (await lib()).pdfBlob(p); if (android) { await (await handOver(`${name}.pdf`, b, p.format))('print'); return; } const u = URL.createObjectURL(b); if (!window.open(u, '_blank')) await saveFile(`${name}.pdf`, b); } }]),
+  ];
+  const csv = 'text/csv;charset=utf-8', shot = at === undefined ? undefined : planApi.current?.shot;
+  const plans = !cabs.length ? [] : [
+    ...(has3d() ? [{ id: 'vue', icon: Box, t: 'Image 3D', d: shot ? 'La vue affichée, en haute définition (PNG)' : 'Vue d’ensemble, en haute définition (PNG)', fn: async () => { const url = shot ? shot() : (await photos(p, [{ at: '', w: 2400, h: 1500 }], 'image/png')).get(''); if (!url) throw new Error('3D'); await saveFile(`${name}-vue-3d.png`, blobOf(url)); } }] : []),
+    { id: 'plans', icon: FileText, t: 'Plans d’implantation', d: `Vues cotées, perçages, câbles et borniers, ${sheets} page${sheets > 1 ? 's' : ''} (PDF)`, fn: async () => saveFile(`${name}-implantation.pdf`, await (await lib()).pdfBlob(p, true)) },
+    { id: 'cote', icon: Ruler, t: 'Plan coté à l’échelle 1', d: `${one ? titleOf(one) : 'Élévation de l’ensemble'}, pour un logiciel de dessin (SVG)`, fn: async () => saveFile(`${name}-plan${one ? `-${slug(one.tag || one.title)}` : ''}.svg`, (await lib()).planSvg(p, at ?? ''), 'image/svg+xml') },
+    ...(o.cabs.some((c) => c.strands.some((s) => !s.cable)) ? [{ id: 'fils', icon: Spline, t: 'Liste des fils', d: 'Couleur, section, longueur, départ et arrivée (CSV)', fn: async () => saveFile(`${name}-fils.csv`, wiresCsv(p), csv) }] : []),
+    ...(o.links.cables.length ? [{ id: 'cables', icon: Cable, t: 'Carnet de câbles', d: 'Composition, presse-étoupes et conducteurs (CSV)', fn: async () => saveFile(`${name}-cables.csv`, cablesCsv(p), csv) }] : []),
+    ...(o.cabs.some((c) => c.items.some((i) => i.look === 'term')) ? [{ id: 'bornes', icon: EthernetPort, t: 'Borniers', d: 'Raccordement de chaque borne (CSV)', fn: async () => saveFile(`${name}-borniers.csv`, termsCsv(p), csv) }] : []),
   ];
   // Le programme affiché passe devant le schéma.
   const progs = useMemo(() => programFiles(p).sort((a, b) => Number(b.prog === view?.prog) - Number(a.prog === view?.prog)), [p, view]);
@@ -42,12 +58,13 @@ export function ExportDialog({ p, folio, onClose }: { p: Project; folio: number;
       {busy === id ? <LoaderCircle className="turn" size={26} /> : <Icon size={26} />}<span><b>{t}</b><small>{d}</small></span>
     </button>
   );
-  const sheet = <div className="exports" key="s">{items.map((x) => button(x.id, x.icon, x.t, x.d, go(x.id, x.fn)))}</div>;
+  const sheet = <div key="s"><div className="exports">{items.map((x) => button(x.id, x.icon, x.t, x.d, go(x.id, x.fn)))}</div>{sheets > 0 && <Switch on={joint} label="Joindre l’implantation au dossier PDF" hint="Vue 3D, plans cotés, câbles et borniers" onChange={(on) => patchProject({ plan: { ...p.plan, pdf: on ? undefined : false } })} />}</div>;
+  const place = <div className="exports" key="i">{plans.map((x) => button(x.id, x.icon, x.t, x.d, go(x.id, x.fn)))}</div>;
   const code = <div className="exports" key="p">{progs.map((x) => button(x.id, !x.text ? CircleAlert : x.id.startsWith('var') ? Table2 : Cpu, x.t, x.d, x.text ? go(x.id, async () => saveFile(x.name, x.text!(), x.type)) : () => openPart(x.prog, x.at.part, x.at.id), !x.text))}</div>;
   const title = (t: string) => <h3 key={t} className="ex-t">{t}</h3>, many = new Set(progs.map((x) => x.prog)).size > 1 ? 'Programmes' : 'Programme';
   return (
     <Modal title="Exporter" onClose={onClose}>
-      {!progs.length ? sheet : view ? [title(many), code, title('Schéma'), sheet] : [title('Schéma'), sheet, title(many), code]}
+      {!progs.length && !plans.length ? sheet : [['Schéma', sheet, 1] as const, ...(plans.length ? [['Implantation', place, at !== undefined ? 0 : 2] as const] : []), ...(progs.length ? [[many, code, view ? 0 : 3] as const] : [])].sort((a, b) => a[2] - b[2]).flatMap(([t, e]) => [title(t), e])}
     </Modal>
   );
 }
@@ -185,6 +202,7 @@ export function Inspector() {
             <Field id="i-value" label="Calibre ou valeur" value={s.value ?? ''} placeholder={example(def)} onSave={(v) => setValue(s.id, v)} />
             <Field id="i-ref" label="Référence fabricant" value={s.ref ?? ''} placeholder={def.ref ?? (isFluid(def) ? 'Référence du catalogue' : 'Ex. LC1D09B7')} onSave={(v) => patchSyms([s.id], { ref: v.trim() || undefined })} />
             <Material s={s} />
+            <See3d s={s} />
             {def.marks && <h3>Repères des organes</h3>}
             {def.marks?.map((m, i) => {
               const marks = s.params?.marks ?? [], now = marks[i] ?? '', free = partners(p, m.pre).filter((x) => !marks.includes(x)).slice(0, 6);

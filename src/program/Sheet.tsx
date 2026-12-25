@@ -18,7 +18,7 @@ export function ProgSheetArt({ sheet, format }: { sheet: ProgSheet; format: Form
     </g>
   );
 }
-function BlockArt({ b }: { b: Block }) {
+export function BlockArt({ b }: { b: Block }) {
   if (b.k === 'rung') return (
     <g>
       <text x={b.x} y={b.y - 9} {...t} fontWeight={700} fontSize={12.5}>{b.head}</text>

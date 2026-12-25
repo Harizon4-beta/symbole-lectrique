@@ -133,7 +133,7 @@ function facade(w: number, h: number, list: Fit[], busy: { x: number; y: number;
     const l = list.filter((f) => rank(f) === k).sort(reading); if (!l.length) continue;
     const pw = k === 0 ? Math.max(...l.map((f) => f.product.w)) + 20 : k === 3 ? 75 : 58, ph = k === 0 ? Math.max(...l.map((f) => f.product.h)) + 34 : k === 3 ? 90 : 72, cols = Math.floor((w - 2 * M) / pw); if (cols < 1) return null;
     for (let i = 0; i < l.length; i += cols) {
-      const row = l.slice(i, i + cols), x0 = (w - row.length * pw) / 2;
+      const row = l.slice(i, i + cols), x0 = (w - Math.min(cols, l.length) * pw) / 2;
       while (y + ph <= h - M && full.some((b) => b.x < x0 + row.length * pw && b.x + b.w > x0 && b.y < y + ph && b.y + b.h > y)) y += 10;
       if (y + ph > h - M + 0.1) return null;
       row.forEach((f, j) => out.push({ f, x: x0 + (j + 0.5) * pw - f.product.w / 2, y: y + 24 + (ph - 24 - f.product.h) / 2 }));

@@ -314,7 +314,7 @@ export interface Folio { id: string; title: string; syms: SymInst[]; wires: Wire
 
 export type Format = 'A4' | 'A3';
 /** Réglages de l'implantation : marque de l'appareillage électrique et, par coffret, taille imposée. */
-export interface PlanOpts { brand?: 'schneider' | 'legrand'; size?: Record<string, string> }
+export interface PlanOpts { brand?: 'schneider' | 'legrand'; size?: Record<string, string>; /** `false` : l'implantation n'est pas jointe au dossier PDF */ pdf?: boolean }
 export interface ProjectMeta { client: string; author: string; company: string; number: string; date: string; rev: string }
 export interface Project {
   v: 1;

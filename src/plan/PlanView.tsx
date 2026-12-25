@@ -1,18 +1,18 @@
 import { Box, Cable as CableIcon, ChevronRight, CircleAlert, CircleCheck, DoorClosed, DoorOpen, Download, Focus, Grid2x2, Info, LocateFixed, Palette, PanelRight, Rows3, Ruler, Square, Tag, TriangleAlert, X } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { isPoles } from '../model/devices';
 import type { Project, SymInst } from '../model/types';
 import { useSize } from '../program/hooks';
-import { FONT } from '../render/SymbolG';
 import { focusOn, patchSyms, settle, toast, useApp } from '../store/app';
 import { closePlan, colorWires, setPlan, setSize } from '../store/plan';
 import { Segmented } from '../ui/bits';
 import { BrandChoice } from '../ui/panels';
 import { fr } from './catalog';
-import { Front } from './Front';
+import { Elevation, Front, outline, textOf } from './Front';
 import { framing, has3d, View3D, type Cam } from './gl';
 import { planOf, type Cabinet, type Item, type Plan } from './layout';
 import type { Cable } from './links';
+import { everyCab, metres, nameOf, ROLE, tipText } from './lists';
 import { Material } from './PartPicker';
 import type { Strand } from './route';
 import { checks, type Check } from './rules';
@@ -97,7 +97,7 @@ const Toggle = ({ on, icon: I, name, id, set, title }: { on: boolean; icon: type
 /** Plan coté : un coffret, porte ôtée ou fermée, ou l'élévation de toute l'installation. */
 function Flat({ o, scene, at, door, dims, tags, pick, aim, onPick, onCab, bar }: { o: Plan; scene: Scene; at: string; door: boolean; dims: boolean; tags: boolean; pick?: string; aim: number; onPick: (id?: string) => void; onCab: (key: string) => void; bar: ReactNode }) {
   const host = useRef<HTMLDivElement>(null), { w: W, h: H } = useSize(host), c = at ? scene.cabs.find((q) => q.key === at) : undefined, [cam, setCam] = useState<{ x: number; y: number; k: number } | null>(null);
-  const b = useMemo(() => { if (c) { const f = Math.max(8, Math.min(26, c.c.h / 45)), top = Math.min(0, ...c.c.items.map((i) => i.y)); return { x: -f * 5.2, y: top - f * (door ? 5.6 : 2.4), w: c.c.w + f * 9.4, h: c.c.h - top + f * (door ? 9.8 : 6.6) }; } const l = scene.cabs, x0 = l[0]?.box.min[0] ?? 0, x1 = l[l.length - 1]?.box.max[0] ?? 1000, y1 = Math.max(600, ...l.map((q) => q.box.max[1])); return { x: x0 - 160, y: -y1 - 130, w: x1 - x0 + 320, h: y1 + 230 }; }, [c, door, scene]);
+  const b = useMemo(() => { if (c) { const r = outline(c.c, door), f = textOf(r.h), top = Math.min(0, ...c.c.items.map((i) => i.y)); return { x: r.x - f * 5.2, y: top - f * (door ? 5.6 : 2.4), w: r.w + f * 9.4, h: r.h - top + f * (door ? 9.8 : 6.6) }; } const l = scene.cabs, x0 = l[0]?.box.min[0] ?? 0, x1 = l[l.length - 1]?.box.max[0] ?? 1000, y1 = Math.max(600, ...l.map((q) => q.box.max[1])); return { x: x0 - 160, y: -y1 - 130, w: x1 - x0 + 320, h: y1 + 230 }; }, [c, door, scene]);
   const fit = { x: b.x + b.w / 2, y: b.y + b.h / 2, k: Math.min((W - 16) / b.w, Math.max(80, H - 146) / b.h) }, v = cam ?? { ...fit, y: fit.y + 8 / (fit.k || 1) }, now = useRef(v); now.current = v;
   useEffect(() => setCam(null), [at, door, scene.cabs.length]);
   useEffect(() => { const i = aim && pick && c ? c.c.items.find((q) => q.id === pick) : undefined; if (i) setCam({ x: i.x + i.w / 2, y: i.y + i.h / 2, k: Math.min(6, fit.k * 2.4) }); }, [aim]);
@@ -112,31 +112,12 @@ function Flat({ o, scene, at, door, dims, tags, pick, aim, onPick, onCab, bar }:
     </div>
   );
 }
-/** Tous les coffrets vus de face, à leur hauteur au-dessus du sol. */
-export const Elevation = memo(function Elevation({ o, scene, dims, tags, pick }: { o: Plan; scene: Scene; dims: boolean; tags: boolean; pick?: string }) {
-  const l = scene.cabs, x0 = (l[0]?.box.min[0] ?? 0) - 130, x1 = (l[l.length - 1]?.box.max[0] ?? 1000) + 130;
-  return (
-    <g>
-      <rect x={x0} y={0} width={x1 - x0} height={16} fill="#b9c1cc" /><path d={`M${x0} 0H${x1}`} stroke="#59616c" strokeWidth={2} />
-      {l.map((q) => { const c = q.c, y = -(c.base + c.h), name = c.kind === 'terrain' ? c.title : `${c.tag} ${c.title}`, fs = Math.max(20, Math.min(34, (c.w * 1.25) / (name.length * 0.52))); return (
-        <g key={q.key} data-cab={q.key} transform={`translate(${q.m[3]} ${y})`}>
-          {c.enc?.kind === 'floor' && <rect x={0} y={c.h} width={c.w} height={c.base} fill="#4d5359" />}
-          <Front c={c} door={c.enc?.kind === 'desk' || c.enc?.kind === 'buttons'} dims={false} tags={tags} pick={pick} />
-          <text x={c.w / 2} y={-fs * 0.7 + Math.min(0, ...c.items.map((i) => i.y))} textAnchor="middle" fontFamily={FONT} fontWeight={700} fontSize={fs} fill="#26324a">{name}</text>
-          {dims && c.enc && <><g stroke="#3d4a63" strokeWidth={1.2} fill="none"><path d={`M${c.w + 26} 0H${c.w + 46}M${c.w + 10} ${c.h}H${c.w + 46}M${c.w + 36} 0V${c.h + c.base}`} />{[0, c.h, c.h + c.base].map((v) => <path key={v} d={`M${c.w + 30} ${v + 6}l12 -12`} strokeWidth={2} />)}</g>{[[c.h / 2, c.h], ...(c.base > 60 ? [[c.h + c.base / 2, c.base]] : [])].map(([v, s]) => <text key={v} transform={`translate(${c.w + 30} ${v}) rotate(-90)`} textAnchor="middle" fontFamily={FONT} fontWeight={600} fontSize={24} fill="#26324a">{fr(Math.round(s))}</text>)}</>}
-        </g>); })}
-      {o.cabs.length === 0 && <text x={500} y={-700} textAnchor="middle" fontFamily={FONT} fontSize={40} fill="#5b6675">Aucun appareil à placer</text>}
-    </g>
-  );
-});
-
 /* ————— Volet : appareil, fil, câble, coffret ou ensemble ————— */
-const mm2 = (n: number) => `${fr(n)} mm²`, metres = (mm: number) => `${(mm / 1000).toFixed(2).replace('.', ',')} m`, dot = (s: { hex: string; kind: string }): CSSProperties => ({ background: s.kind === 'pe' ? 'linear-gradient(90deg,#1c9a45 50%,#f2d000 50%)' : s.hex }), ROLE = { ph: 'puissance', n: 'neutre', ac: 'commande', dc: 'commande', pe: 'terre' } as const, tip = (t: Strand['a']) => `${t.tag}${t.n ? `:${t.n}` : ''}`;
-const nameOf = (o: Plan, key: string) => (key === '~réseau' ? 'Réseau' : key.startsWith('~') ? o.field?.items.find((i) => `~${i.id}` === key)?.tag || 'Machine' : o.cabs.find((c) => c.key === key)?.tag ?? key);
+const mm2 = (n: number) => `${fr(n)} mm²`, long = (mm: number) => `${metres(mm)} m`, dot = (s: { hex: string; kind: string }): CSSProperties => ({ background: s.kind === 'pe' ? 'linear-gradient(90deg,#1c9a45 50%,#f2d000 50%)' : s.hex });
 /** Conducteurs d'un coffret avec leur numéro d'ordre dans la scène. */
-const strandsOf = (o: Plan) => { let n = 0; return new Map([...o.cabs, ...(o.field ? [o.field] : [])].map((c) => { const l = c.strands.map((s, i) => ({ s, n: n + i, c })); n += c.strands.length; return [c.key, l] as const; })); };
+const strandsOf = (o: Plan) => { let n = 0; return new Map(everyCab(o).map((c) => { const l = c.strands.map((s, i) => ({ s, n: n + i, c })); n += c.strands.length; return [c.key, l] as const; })); };
 type Wired = { s: Strand; n: number; c: Cabinet };
-const WireRow = ({ w, on, from, go }: { w: Wired; on?: boolean; /** appareil depuis lequel on lit le fil */ from?: Item; go: (id: string) => void }) => { const back = !!from && w.s.b.ids.some((i) => from.ids.includes(i)) && !w.s.a.ids.some((i) => from.ids.includes(i)), [a, b] = back ? [w.s.b, w.s.a] : [w.s.a, w.s.b]; return <button className={`vrow${on ? ' on' : ''}`} data-wire={w.n} onClick={() => go(`fil|${w.n}`)}><i className="dot" style={dot(w.s)} /><span><b>{from ? `${a.n || a.tag} vers ${tip(b)}` : `${tip(a)} vers ${tip(b)}`}</b><small>{mm2(w.s.mm2)} · {ROLE[w.s.kind]}{w.s.name ? ` · fil ${w.s.name}` : ''}{w.s.cable ? ` · câble ${w.s.cable.id}` : ` · ${metres(w.s.len)}`}</small></span></button>; };
+const WireRow = ({ w, on, from, go }: { w: Wired; on?: boolean; /** appareil depuis lequel on lit le fil */ from?: Item; go: (id: string) => void }) => { const back = !!from && w.s.b.ids.some((i) => from.ids.includes(i)) && !w.s.a.ids.some((i) => from.ids.includes(i)), [a, b] = back ? [w.s.b, w.s.a] : [w.s.a, w.s.b]; return <button className={`vrow${on ? ' on' : ''}`} data-wire={w.n} onClick={() => go(`fil|${w.n}`)}><i className="dot" style={dot(w.s)} /><span><b>{from ? `${a.n || a.tag} vers ${tipText(b)}` : `${tipText(a)} vers ${tipText(b)}`}</b><small>{mm2(w.s.mm2)} · {ROLE[w.s.kind]}{w.s.name ? ` · fil ${w.s.name}` : ''}{w.s.cable ? ` · câble ${w.s.cable.id}` : ` · ${long(w.s.len)}`}</small></span></button>; };
 const CableRow = ({ o, k, on, go }: { o: Plan; k: Cable; on?: boolean; go: (id: string) => void }) => <button className={`vrow${on ? ' on' : ''}`} data-cable={k.id} onClick={() => go(`câble|${k.id}`)}><i className="dot" style={{ background: k.cores.some((c) => c.kind === 'ph') ? '#30353a' : '#8b939d' }} /><span><b>{k.id} : {nameOf(o, k.feed ? k.to : k.from)} vers {nameOf(o, k.feed ? k.from : k.to)}</b><small>{k.text} mm² · Ø {fr(k.od)} mm · presse-étoupe {k.gland}{k.name ? ` · ${k.name}` : ''}</small></span></button>;
 /** Liste repliée, ouverte au toucher. */
 function Fold({ title, n, id, children }: { title: string; n: number; id: string; children: () => ReactNode }) {
@@ -178,14 +159,14 @@ function WireCard({ w, o, go }: { w: Wired; o: Plan; go: (id: string) => void })
   const { s } = w, of = (t: Strand['a']) => w.c.items.find((i) => (t.ids.length ? t.ids.some((x) => i.ids.includes(x)) : i.look === 'term' && i.tag === t.tag && i.text === t.n)), same = s.net ? [...strandsOf(o).values()].flat().filter((q) => q.s.net === s.net && q.n !== w.n) : [];
   return (
     <>
-      <div className="part"><b><i className="dot" style={dot(s)} />{s.name ? `Fil ${s.name}` : s.kind === 'pe' ? 'Conducteur de protection' : 'Fil sans numéro'}</b><span>{mm2(s.mm2)}, {ROLE[s.kind]}{s.cable ? `, conducteur du câble ${s.cable.id}` : ''}</span>{!s.cable && <small>Longueur à couper : {metres(s.len)}</small>}</div>
-      {[s.a, s.b].map((t, k) => { const i = of(t); return <button key={k} className="vrow" disabled={!i} onClick={() => i && go(i.id)}><span><b>{tip(t)}</b><small>{i ? i.name : k ? 'Arrivée' : 'Départ'}</small></span>{i && <ChevronRight size={18} />}</button>; })}
+      <div className="part"><b><i className="dot" style={dot(s)} />{s.name ? `Fil ${s.name}` : s.kind === 'pe' ? 'Conducteur de protection' : 'Fil sans numéro'}</b><span>{mm2(s.mm2)}, {ROLE[s.kind]}{s.cable ? `, conducteur du câble ${s.cable.id}` : ''}</span>{!s.cable && <small>Longueur à couper : {long(s.len)}</small>}</div>
+      {[s.a, s.b].map((t, k) => { const i = of(t); return <button key={k} className="vrow" disabled={!i} onClick={() => i && go(i.id)}><span><b>{tipText(t)}</b><small>{i ? i.name : k ? 'Arrivée' : 'Départ'}</small></span>{i && <ChevronRight size={18} />}</button>; })}
       {same.length > 0 && <><h3>Même potentiel</h3><div className="vlist">{same.map((q) => <WireRow key={q.n} w={q} go={go} />)}</div></>}
     </>
   );
 }
 function CabinetCard({ p, o, c, list, wires, go, look }: { p: Project; o: Plan; c: Cabinet; list: Check[]; wires: Wired[]; go: (id: string) => void; look: (ids: string[]) => void }) {
-  const e = c.enc, set = p.plan?.size?.[c.key], cables = o.links.cables.filter((k) => k.from === c.key || k.to === c.key), own = wires.filter((w) => !w.s.cable), sizes = e && !c.sizes.some((x) => x.id === e.id) ? [e, ...c.sizes] : c.sizes, facts: [string, string][] = [...(e || c.kind === 'terrain' ? [] : [['Encombrement (h × l × p)', `${fr(c.h)} × ${fr(c.w)} × ${fr(c.d)} mm`] as [string, string]]), ...(e ? [['Bas du coffret', c.base > 60 ? `${metres(c.base)} du sol` : 'posé au sol'] as [string, string]] : []), ...(c.used ? [['Rails occupés', `${Math.round(c.used * 100)} %`] as [string, string]] : []), ...(c.loss > 1 ? [['Échauffement estimé', `${fr(Math.round(c.loss))} W, +${fr(Math.round(c.dT))} °C`] as [string, string]] : [])];
+  const e = c.enc, set = p.plan?.size?.[c.key], cables = o.links.cables.filter((k) => k.from === c.key || k.to === c.key), own = wires.filter((w) => !w.s.cable), sizes = e && !c.sizes.some((x) => x.id === e.id) ? [e, ...c.sizes] : c.sizes, facts: [string, string][] = [...(e || c.kind === 'terrain' ? [] : [['Encombrement (h × l × p)', `${fr(c.h)} × ${fr(c.w)} × ${fr(c.d)} mm`] as [string, string]]), ...(e ? [['Bas du coffret', c.base > 60 ? `${long(c.base)} du sol` : 'posé au sol'] as [string, string]] : []), ...(c.used ? [['Rails occupés', `${Math.round(c.used * 100)} %`] as [string, string]] : []), ...(c.loss > 1 ? [['Échauffement estimé', `${fr(Math.round(c.loss))} W, +${fr(Math.round(c.dT))} °C`] as [string, string]] : [])];
   return (
     <>
       {c.kind !== 'terrain' && <div className="part"><b>{e ? [e.brand ? { schneider: 'Schneider Electric', legrand: 'Legrand' }[e.brand as string] : '', e.ref].filter(Boolean).join(' ') || e.range : c.title}</b><span>{e?.name ?? (c.kind === 'hydrau' ? 'Groupe, bloc foré et distributeurs sur le réservoir' : c.title)}</span>{e && (e.near || e.guess || !e.ref) && <small>{e.ref && e.guess ? 'Référence formée d’après la gamme, à vérifier' : 'Dimensions courantes, à confirmer avec le fournisseur'}</small>}</div>}
@@ -204,7 +185,7 @@ function WholeCard({ o, list, go, look }: { o: Plan; list: Check[]; go: (id: str
   const n = (c: Cabinet) => list.filter((k) => k.box === c.key && k.level !== 'ok').length;
   return (
     <>
-      <div className="vlist cabs">{[...o.cabs, ...(o.field ? [o.field] : [])].map((c) => <button key={c.key} className="vrow" data-place={c.key} onClick={() => setPlan({ at: c.key, pick: undefined })}><span><b>{c.kind === 'terrain' ? c.title : `${c.tag} ${c.title}`}</b><small>{c.enc ? `${fr(c.h)} × ${fr(c.w)} × ${fr(c.d)} mm, ` : ''}{c.items.filter((i) => i.f && i.look !== 'term').length} appareil{c.items.filter((i) => i.f && i.look !== 'term').length > 1 ? 's' : ''}</small></span>{n(c) > 0 && <em className="warn-c">{n(c)} à voir</em>}<ChevronRight size={18} /></button>)}</div>
+      <div className="vlist cabs">{everyCab(o).map((c) => <button key={c.key} className="vrow" data-place={c.key} onClick={() => setPlan({ at: c.key, pick: undefined })}><span><b>{c.kind === 'terrain' ? c.title : `${c.tag} ${c.title}`}</b><small>{c.enc ? `${fr(c.h)} × ${fr(c.w)} × ${fr(c.d)} mm, ` : ''}{c.items.filter((i) => i.f && i.look !== 'term').length} appareil{c.items.filter((i) => i.f && i.look !== 'term').length > 1 ? 's' : ''}</small></span>{n(c) > 0 && <em className="warn-c">{n(c)} à voir</em>}<ChevronRight size={18} /></button>)}</div>
       <BrandChoice />
       <Checks list={list} go={look} />
       <Fold title="Câbles" n={o.links.cables.length} id="cables">{() => <div className="vlist">{o.links.cables.map((k) => <CableRow key={k.id} o={o} k={k} go={go} />)}</div>}</Fold>
@@ -218,7 +199,7 @@ function WholeCard({ o, list, go, look }: { o: Plan; list: Check[]; go: (id: str
 export function PlanView({ p, onExport }: { p: Project; onExport: () => void }) {
   const at0 = useApp((s) => s.plan!.at), pick0 = useApp((s) => s.plan!.pick), wantFlat = useApp((s) => !!s.plan!.flat), [no3d, setNo3d] = useState(() => !has3d()), flat = wantFlat || no3d;
   const o = planOf(p), scene = useMemo(() => sceneOf(o), [o]), all = useMemo(() => checks(o), [o]), wires = useMemo(() => strandsOf(o), [o]), at = scene.cabs.some((c) => c.key === at0) ? at0 : '', cab = scene.cabs.find((c) => c.key === at)?.c;
-  const host = useRef<HTMLElement>(null), { w: W, h: H } = useSize(host), wide = W >= 880 || (W >= 620 && H < 520), [side, setSide] = useState<boolean | null>(null), open = side ?? wide, [aim, setAim] = useState(0);
+  const host = useRef<HTMLElement>(null), { w: W, h: H } = useSize(host), wide = W >= 880 || (W >= 620 && H < 520), [side, setSide] = useState<boolean | null>(null), open = side ?? (wide && H >= 420), [aim, setAim] = useState(0);
   const [show, set] = useState<Show>({ open: true, cover: false, wires: true, tags: true }), setShow = useCallback((s: Partial<Show>) => set((q) => ({ ...q, ...s })), []), [door, setDoor] = useState(false), [dims, setDims] = useState(true);
   // L'élément choisi peut avoir disparu après une annulation.
   const item = useMemo(() => { if (!pick0 || pick0.includes('|') && /^(fil|câble)\|/.test(pick0)) return undefined; for (const c of scene.cabs) for (const i of c.c.items) if (i.id === pick0) return { i, c: c.c }; for (const c of scene.cabs) for (const i of c.c.items) if (i.ids.includes(pick0)) return { i, c: c.c }; return undefined; }, [pick0, scene]);
@@ -226,7 +207,7 @@ export function PlanView({ p, onExport }: { p: Project; onExport: () => void }) 
   const fail = useCallback(() => { setNo3d(true); toast('La 3D n’est pas disponible sur cet appareil : voici le plan coté'); }, []), onPick = useCallback((id?: string) => { setPlan({ pick: id }); if (id) setSide(true); }, []), onCab = useCallback((key: string) => setPlan({ at: key, pick: undefined }), []);
   /** Choix dans une liste : la vue se rend à l'élément. Un fil ne se voit qu'en 3D. */
   const go = useCallback((id: string) => { const f = /^(fil|câble)\|/.test(id); setPlan({ pick: id, ...(f && !no3d ? { flat: false } : {}) }); if (f) setShow({ wires: true, ...(id.startsWith('fil') ? { open: true } : {}) }); setAim((n) => n + 1); }, [no3d, setShow]);
-  const look = useCallback((ids: string[]) => { const i = [...o.cabs, ...(o.field ? [o.field] : [])].flatMap((c) => c.items).find((q) => q.ids.some((x) => ids.includes(x))); if (i) { setDoor(i.on === 'door'); go(i.id); } }, [o, go]);
+  const look = useCallback((ids: string[]) => { const i = everyCab(o).flatMap((c) => c.items).find((q) => q.ids.some((x) => ids.includes(x))); if (i) { setDoor(i.on === 'door'); go(i.id); } }, [o, go]);
   // Symbole venu du folio : la vue s'ouvre sur lui.
   const asked = useRef(false); useEffect(() => { if (!asked.current && item) { asked.current = true; setSide(true); const t = setTimeout(() => setAim((n) => n + 1), 60); return () => clearTimeout(t); } asked.current = true; }, []);
   const bad = all.filter((c) => c.level === 'warn').length, more = all.filter((c) => c.level === 'info').length, title = item ? (item.i.look === 'term' ? `Borne ${item.i.tag}:${item.i.text}` : item.i.tag || item.i.name) : wire ? 'Fil' : cable ? `Câble ${cable.id}` : cab ? (cab.kind === 'terrain' ? cab.title : `${cab.tag} ${cab.title}`) : 'Ensemble', picked = !!(item || wire || cable), front = !!cab?.items.some((i) => i.on === 'door');

@@ -1,9 +1,10 @@
 import type { Project } from '../model/types';
-import { BRANDS, FAMILIES, type Brand, type Family, type Product } from './catalog';
+import { BRANDS, FAMILIES, fr, type Brand, type Family, type Product } from './catalog';
 import { fits, makerOf, plainRef, refOf, sizeText, type Fit } from './choose';
+import type { Plan } from './layout';
 
 /** Ligne de nomenclature : appareils identiques, ou accessoire (`extra`) à commander avec eux. */
-export interface PartLine { key: string; tags: string[]; name: string; value: string; maker: string; ref: string; /** proposée d'après le schéma */ auto: boolean; /** référence formée d'après le code de la gamme */ guess: boolean; size: string; label: string; qty: number; ids: string[]; extra?: boolean }
+export interface PartLine { key: string; tags: string[]; name: string; value: string; maker: string; ref: string; /** proposée d'après le schéma */ auto: boolean; /** référence formée d'après le code de la gamme */ guess: boolean; size: string; label: string; qty: number; ids: string[]; extra?: boolean; /** coffret où il se trouve, pour ce qui n'est pas sur le schéma */ at?: string }
 const order = new Intl.Collator('fr', { numeric: true });
 export function partList(p: Project, list: Fit[] = fits(p)): PartLine[] {
   const lines = new Map<string, PartLine>();
@@ -19,6 +20,25 @@ export function partList(p: Project, list: Fit[] = fits(p)): PartLine[] {
   }
   for (const l of lines.values()) l.tags.sort(order.compare);
   return [...lines.values()].sort((a, b) => Number(!!a.extra) - Number(!!b.extra) || order.compare(a.tags[0], b.tags[0]));
+}
+/** Butées de bornier vérifiées dans les catalogues. */
+const STOP: Partial<Record<Brand, string>> = { schneider: 'NSYTRAABV35', legrand: '037510' };
+/** Enveloppes et accessoires que demande l'implantation : platine, rails, goulottes, bornes ajoutées, butées et presse-étoupes. */
+export function fittings(o: Plan): PartLine[] {
+  const lines = new Map<string, PartLine>(), sum = new Map<string, number>();
+  const add = (at: string, tag: string, name: string, more: Partial<PartLine> = {}) => { const ref = more.ref ?? '', key = `${name}|${ref}`, l = lines.get(key); if (!l) { lines.set(key, { key: `@${key}`, tags: [tag], name, value: '', maker: '', ref, auto: !!ref, guess: false, size: '', label: '', qty: 1, ids: [], extra: true, at, ...more }); return; } l.qty += more.qty ?? 1; if (!l.tags.includes(tag)) l.tags.push(tag); };
+  for (const c of o.cabs) {
+    const e = c.enc; if (!e) continue; const maker = e.brand ? BRANDS[e.brand] : '';
+    add(c.key, c.tag, `${{ wall: 'Coffret mural ', floor: '', mod: '', desk: '', buttons: '', junction: '' }[e.kind]}${e.name.replace(/ \d[\d,]* × .*$/, '')}`, { ref: e.ref, maker, guess: !!e.guess, size: `${fr(e.w)} × ${fr(e.h)} × ${fr(e.d)} mm`, label: c.title });
+    if (e.plate) add(c.key, c.tag, 'Platine pleine', { ref: e.plate, maker });
+    if (e.kind === 'mod' || e.kind === 'buttons') continue;
+    const cut = (name: string, mm: number) => { const k = `${name}, longueur 2 m`, was = sum.get(k) ?? 0, n = was + mm * 1.05; sum.set(k, n); add(c.key, c.tag, k, { qty: Math.ceil(n / 2000) - Math.ceil(was / 2000) }); };
+    for (const r of c.rails) cut('Rail DIN 35 × 7,5 mm', r.w); for (const d of c.ducts) cut(`Goulotte de câblage ajourée ${fr(d.v ? d.w : d.h)} × ${fr(d.d)} mm`, d.v ? d.h : d.w);
+    const strips = new Map<string, string>(); for (const i of c.items) if (i.look === 'term') { if (!strips.has(i.tag)) strips.set(i.tag, i.maker); if (i.term) add(c.key, `${c.tag}-${i.tag}`, i.name, { ref: i.ref, maker: i.maker }); }
+    for (const [t, m] of strips) { const b = (Object.keys(BRANDS) as Brand[]).find((k) => BRANDS[k] === m), ref = (b && STOP[b]) ?? ''; add(c.key, `${c.tag}-${t}`, 'Butée de bornier', { ref, maker: ref ? m : '', qty: 2 }); }
+    for (const g of c.glands) add(c.key, c.tag, `Presse-étoupe ${g.size}`);
+  }
+  return [...lines.values()].filter((l) => l.qty > 0);
 }
 /** État d'une référence, tel qu'il s'écrit dans la nomenclature. */
 export const stateOf = (l: PartLine) => (!l.ref ? 'À choisir' : l.auto ? (l.guess ? 'Proposée, code à vérifier' : 'Proposée') : 'Choisie');

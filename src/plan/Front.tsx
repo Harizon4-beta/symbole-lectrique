@@ -1,9 +1,13 @@
 import { Fragment, memo } from 'react';
+import { measure } from '../render/measure';
 import { FONT } from '../render/SymbolG';
 import { fr } from './catalog';
-import type { Cabinet, Duct, Item } from './layout';
+import type { Cabinet, Duct, Item, Plan } from './layout';
+import type { Scene } from './scene';
 import { shapeOf, type Prim } from './shapes';
 
+/** Hauteur des textes, en mm réels, d'une vue de hauteur `h` lue à l'écran. */
+export const textOf = (h: number) => Math.max(8, Math.min(26, h / 45));
 /** Mélange deux teintes « #rrggbb ». */
 export const mix = (a: string, b: string, t: number) => { const p = (s: string, i: number) => parseInt(s.slice(i, i + 2), 16); return `#${[1, 3, 5].map((i) => Math.round(p(a, i) * (1 - t) + p(b, i) * t).toString(16).padStart(2, '0')).join('')}`; };
 const long = (c: string) => (c.length === 4 ? `#${c[1]}${c[1]}${c[2]}${c[2]}${c[3]}${c[3]}` : c);
@@ -45,9 +49,14 @@ export function Dim({ x1, y1, x2, y2, off, s, fs = 11 }: { x1: number; y1: numbe
 }
 
 const inside = (i: Item) => i.on === 'rail' || i.on === 'plate';
-/** Repère posé sur l'appareil, lisible à la taille du dessin. */
-function Tags({ list, fs }: { list: Item[]; fs: number }) {
-  return <>{list.filter((i) => i.look !== 'term' && i.tag).map((i) => { const s = i.tag, k = Math.min(1, (Math.max(i.w, 16) - 1) / (s.length * fs * 0.58 + 3)), f = fs * Math.max(0.55, k), w = s.length * f * 0.58 + 3, y = i.look === 'hpu' ? i.y + i.h - (i.n ?? 200) * 0.75 : i.y; return <g key={i.id}><rect x={i.x + i.w / 2 - w / 2} y={y - f * 0.35} width={w} height={f * 1.25} rx={1.5} fill="#ffffff" stroke="#26324a" strokeWidth={0.4} /><text x={i.x + i.w / 2} y={y + f * 0.62} textAnchor="middle" fontFamily={FONT} fontWeight={700} fontSize={f} fill="#1b2a44">{s}</text></g>; })}</>;
+/** Repères des appareils : sur l'appareil s'il est assez large, sinon debout au-dessus de lui ; en façade, sous le bouton. */
+function Tags({ list, fs, door }: { list: Item[]; fs: number; door?: boolean }) {
+  const plate = (id: string, x: number, y: number, s: string, f: number, stand: boolean) => { const w = measure(s, f, true) + f * 0.4; return <g key={id} transform={`translate(${n1(x)} ${n1(y)})${stand ? ' rotate(-90)' : ''}`}><rect x={n1(-w / 2)} y={n1(-f * 0.62)} width={n1(w)} height={n1(f * 1.24)} rx={n1(f * 0.12)} fill="#ffffff" stroke="#26324a" strokeWidth={n1(f * 0.04)} /><text y={n1(f * 0.36)} textAnchor="middle" fontFamily={FONT} fontWeight={700} fontSize={n1(f)} fill="#1b2a44">{s}</text></g>; };
+  return <>{list.filter((i) => i.look !== 'term' && i.tag && !i.mini && !i.id.endsWith('|poignée')).map((i) => {
+    const s = i.tag, x = i.x + i.w / 2, W = (f: number) => measure(s, f, true) + f * 0.4; if (door) { const f = Math.min(fs, 14); return plate(i.id, x, i.y + i.h + f * 0.75, s, f, false); }
+    if (i.look === 'hpu') return plate(i.id, x, i.y + i.h - (i.n ?? 200) * 0.75, s, fs, false);
+    if (W(fs) <= i.w || !inside(i)) return plate(i.id, x, i.y + fs * 0.2, s, fs, false); const f = Math.min(fs, Math.max(i.w, 7) / 1.24); return plate(i.id, x, i.y - W(f) / 2 - 0.5, s, f, true);
+  })}</>;
 }
 /** Noms des borniers, à gauche de la première borne de chaque groupe. */
 function Strips({ c }: { c: Cabinet }) {
@@ -66,29 +75,53 @@ function Drill({ list, fs, x0 }: { list: Item[]; fs: number; x0: number }) {
     </g>
   );
 }
-export interface FrontProps { c: Cabinet; /** façade, porte fermée */ door?: boolean; dims?: boolean; tags?: boolean; pick?: string | null; onPick?: (i: Item | null) => void }
+/** Perçage d'un appareil de façade : trou Ø 22 des boutons (CEI 60947-5-1), découpe DIN 43700 des appareils de mesure, sinon la notice. */
+export function cutOf(i: Item): string {
+  if (/^(push|mush|sel|key|lamp|dial|manual)$/.test(i.look)) return 'Ø 22,5'; if (i.look === 'panel') return ({ 48: '45 × 45', 72: '68 × 68', 96: '92 × 92', 144: '138 × 138' } as Record<number, string>)[i.w] ?? 'Selon la notice';
+  return /^6AV2 ?123-2GB/.test(i.ref) ? '197 × 141' : 'Selon la notice';
+}
+/** Contour dessiné : le coffret, ou le seul dessus d'un pupitre vu en façade. */
+export const outline = (c: Cabinet, door: boolean, whole = false) => (door && !whole && c.enc?.kind === 'desk' ? { x: 30, y: 0, w: c.w - 60, h: 400 } : { x: 0, y: 0, w: c.w, h: c.h });
+export interface FrontProps { c: Cabinet; /** façade, porte fermée */ door?: boolean; /** pupitre entier, et non son seul dessus */ whole?: boolean; dims?: boolean; tags?: boolean; /** hauteur des textes, en mm réels */ fs?: number; pick?: string | null; onPick?: (i: Item | null) => void }
 /** Coffret vu de face, porte retirée ou fermée, coté en millimètres. L'origine est le coin haut gauche de l'enveloppe. */
-export const Front = memo(function Front({ c, door, dims = true, tags = true, pick, onPick }: FrontProps) {
-  const e = c.enc, open = !door, soil = c.kind === 'terrain', unit = !e && !soil, list = c.items.filter((i) => (soil || unit ? true : i.on === 'top' || (open ? inside(i) : i.on === 'door'))).sort((a, b) => a.z + a.d - b.z - b.d || a.y - b.y), fs = Math.max(8, Math.min(26, c.h / 45)), ox = e ? (e.w - e.pw) / 2 : 0, desk = e?.kind === 'desk';
+export const Front = memo(function Front({ c, door, whole, dims = true, tags = true, fs: size, pick, onPick }: FrontProps) {
+  const e = c.enc, open = !door, soil = c.kind === 'terrain', unit = !e && !soil, list = c.items.filter((i) => (soil || unit ? true : i.on === 'top' || (open ? inside(i) : i.on === 'door'))).sort((a, b) => a.z + a.d - b.z - b.d || a.y - b.y), o = outline(c, !!door, whole), fs = size ?? textOf(o.h), ox = e ? (e.w - e.pw) / 2 : 0, desk = e?.kind === 'desk';
   const rows = [...new Set(c.rails.map((r) => r.y))].sort((a, b) => a - b), left = -fs * 1.6, mod = e?.kind === 'mod';
   return (
     <g>
       {soil && <><rect x={0} y={0} width={c.w} height={c.h} fill="#f4f6f9" /><rect x={-20} y={c.h} width={c.w + 40} height={14} fill="#b9c1cc" /></>}
       {e && !desk && <rect x={0} y={0} width={c.w} height={c.h} rx={4} fill={open ? '#eceff2' : '#e6e9ed'} stroke="#59616c" strokeWidth={1.4} />}
-      {desk && <><rect x={20} y={360} width={c.w - 40} height={c.h - 360} fill="#e6e9ed" stroke="#59616c" strokeWidth={1.4} />{door ? <rect x={30} y={0} width={c.w - 60} height={400} rx={4} fill="#eef1f4" stroke="#59616c" strokeWidth={1.4} /> : <><path d={`M30 60L${c.w - 30} 60L${c.w} 330H0Z`} fill="#eef1f4" stroke="#59616c" strokeWidth={1.4} /><rect x={0} y={330} width={c.w} height={34} fill="#d5dae0" stroke="#59616c" strokeWidth={1.4} /></>}</>}
+      {desk && <>{o.h === c.h && <rect x={20} y={360} width={c.w - 40} height={c.h - 360} fill="#e6e9ed" stroke="#59616c" strokeWidth={1.4} />}{door ? <rect x={30} y={0} width={c.w - 60} height={400} rx={4} fill="#eef1f4" stroke="#59616c" strokeWidth={1.4} /> : <><path d={`M30 60L${c.w - 30} 60L${c.w} 330H0Z`} fill="#eef1f4" stroke="#59616c" strokeWidth={1.4} /><rect x={0} y={330} width={c.w} height={34} fill="#d5dae0" stroke="#59616c" strokeWidth={1.4} /></>}</>}
       {e && open && !mod && e.kind !== 'buttons' && <rect x={ox} y={desk ? c.h - 540 : (e.h - e.ph) / 2} width={e.pw} height={desk ? 520 : e.ph} fill="#f8f9fa" stroke="#9aa3ae" strokeWidth={0.9} />}
       {open && c.rails.map((r, k) => <g key={k}><rect x={r.x} y={r.y - 17.5} width={r.w} height={35} fill="#ccd2d9" stroke="#8b939d" strokeWidth={0.5} /><path d={`M${r.x} ${r.y - 12.5}h${r.w}M${r.x} ${r.y + 12.5}h${r.w}`} stroke="#9aa3ae" strokeWidth={0.5} />{r.spare && <text x={r.x + r.w / 2} y={r.y + fs * 0.3} textAnchor="middle" fontFamily={FONT} fontSize={fs * 0.9} fill="#5b6675">Réserve</text>}</g>)}
       {open && c.ducts.map((d, k) => <DuctFace key={k} d={d} />)}
       {list.map((i) => <g key={i.id} data-item={i.id} transform={`translate(${n1(i.x)} ${n1(i.y)})`} {...(onPick ? { onClick: (ev) => { ev.stopPropagation(); onPick(i); }, style: { cursor: 'pointer' } } : {})}><ItemFace i={i} />{pick === i.id && <rect x={-2} y={-2} width={i.w + 4} height={i.h + 4} rx={2} fill="none" stroke="#7c2de8" strokeWidth={Math.max(1.5, fs * 0.16)} />}</g>)}
-      {tags && open && <><Tags list={list} fs={fs} /><Strips c={c} /></>}
+      {tags && open && <><Tags list={list} fs={fs} /><Strips c={c} /></>}{tags && !open && <Tags list={list} fs={fs} door />}
       {!soil && open && c.glands.map((g, k) => <rect key={k} x={g.x - g.od * 0.8} y={c.h} width={g.od * 1.6} height={10} rx={1.5} fill="#4a5057" />)}
       {dims && !soil && <Fragment>
-        <Dim x1={0} y1={c.h} x2={c.w} y2={c.h} off={fs * 2.6} fs={fs} />
-        <Dim x1={c.w} y1={0} x2={c.w} y2={c.h} off={fs * 1.6} fs={fs} />
-        {door && e && e.kind !== 'buttons' && list.length > 0 && <Drill list={list} fs={fs} x0={desk ? 30 : 0} />}
+        <Dim x1={o.x} y1={o.h} x2={o.x + o.w} y2={o.h} off={fs * 2.6} fs={fs} />
+        <Dim x1={o.x + o.w} y1={0} x2={o.x + o.w} y2={o.h} off={fs * 1.6} fs={fs} />
+        {door && e && e.kind !== 'buttons' && list.length > 0 && <Drill list={list} fs={fs} x0={o.x} />}
         {open && !unit && rows.map((y, k) => <Dim key={y} x1={0} y1={k ? rows[k - 1] : 0} x2={0} y2={y} off={left} fs={fs * 0.8} />)}
         {open && !unit && rows.length > 0 && <Dim x1={0} y1={rows[rows.length - 1]} x2={0} y2={c.h} off={left} fs={fs * 0.8} />}
       </Fragment>}
+    </g>
+  );
+});
+/** Tous les coffrets vus de face, à leur hauteur au-dessus du sol. `fs` : textes d'un tracé sur papier, limités aux repères et aux cotes. */
+export const Elevation = memo(function Elevation({ o, scene, dims, tags, pick, fs }: { o: Plan; scene: Scene; dims: boolean; tags: boolean; pick?: string; fs?: number }) {
+  const l = scene.cabs, x0 = (l[0]?.box.min[0] ?? 0) - 130, x1 = (l[l.length - 1]?.box.max[0] ?? 1000) + 130, t = fs ?? 24;
+  return (
+    <g>
+      <rect x={x0} y={0} width={x1 - x0} height={16} fill="#b9c1cc" /><path d={`M${x0} 0H${x1}`} stroke="#59616c" strokeWidth={2} />
+      {l.map((q) => { const c = q.c, y = -(c.base + c.h), name = c.kind === 'terrain' ? c.title : fs ? c.tag : `${c.tag} ${c.title}`, size = fs ?? Math.max(20, Math.min(34, (c.w * 1.25) / (name.length * 0.52))), at = c.w + t * 1.5; return (
+        <g key={q.key} data-cab={q.key} transform={`translate(${q.m[3]} ${y})`}>
+          {c.enc?.kind === 'floor' && <rect x={0} y={c.h} width={c.w} height={c.base} fill="#4d5359" />}
+          <Front c={c} whole door={c.enc?.kind === 'desk' || c.enc?.kind === 'buttons'} dims={false} tags={tags} pick={pick} />
+          <text x={c.w / 2} y={-size * 0.7 + Math.min(0, ...c.items.map((i) => i.y))} textAnchor="middle" fontFamily={FONT} fontWeight={700} fontSize={size} fill="#26324a">{name}</text>
+          {dims && c.enc && <><g stroke="#3d4a63" strokeWidth={t * 0.05} fill="none"><path d={`M${c.w + t * 1.1} 0H${at + t * 0.4}M${c.w + t * 0.4} ${c.h}H${at + t * 0.4}M${at} 0V${c.h + c.base}`} />{[0, c.h, c.h + c.base].map((v) => <path key={v} d={`M${at - t * 0.25} ${v + t * 0.25}l${t * 0.5} ${-t * 0.5}`} strokeWidth={t * 0.085} />)}</g>{[[c.h / 2, c.h], ...(c.base > 60 ? [[c.h + c.base / 2, c.base]] : [])].map(([v, s]) => <text key={v} transform={`translate(${at - t * 0.25} ${v}) rotate(-90)`} textAnchor="middle" fontFamily={FONT} fontWeight={600} fontSize={t} fill="#26324a">{fr(Math.round(s))}</text>)}</>}
+        </g>); })}
+      {o.cabs.length === 0 && <text x={500} y={-700} textAnchor="middle" fontFamily={FONT} fontSize={40} fill="#5b6675">Aucun appareil à placer</text>}
     </g>
   );
 });

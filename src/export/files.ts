@@ -1,5 +1,7 @@
 import type { Project } from '../model/types';
-import { partList, stateOf } from '../plan/parts';
+import { planOf } from '../plan/layout';
+import { CABLE_HEAD, cableRows, TERM_HEAD, termRows, WIRE_HEAD, wireRows } from '../plan/lists';
+import { fittings, partList, stateOf } from '../plan/parts';
 import { toast } from '../store/app';
 import { android, saveOnTablet } from '../android';
 import { zip } from './zip';
@@ -46,14 +48,18 @@ export async function saveFile(filename: string, data: Blob | string, type = 'te
   return true;
 }
 
+/** Fichier tiré d'une image « data: », sans passer par le réseau. */
+export const blobOf = (url: string) => { const [head, data] = url.split(','); return new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: /^data:([^;]+)/.exec(head)?.[1] }); };
 const cell = (s: string | number) => {
   const v = String(s);
   // Neutralise les formules quand le fichier est ouvert dans un tableur.
   const safe = /^[=+\-@]/.test(v) && !/^[+-]?\d/.test(v) ? `'${v}` : v;
   return /[;"\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
+/** Tableau pour un tableur. Un repère de coffret perd son « + », qu'Excel prendrait pour une formule. */
+const csv = (rows: (string | number)[][]) => `\ufeff${rows.map((r) => r.map((s) => cell(typeof s === 'string' ? s.replace(/(^|, )\+(?=[A-Z])/g, '$1') : s)).join(';')).join('\r\n')}\r\n`;
+export const wiresCsv = (p: Project) => csv([WIRE_HEAD, ...wireRows(planOf(p))]), cablesCsv = (p: Project) => csv([CABLE_HEAD, ...cableRows(planOf(p))]), termsCsv = (p: Project) => csv([TERM_HEAD, ...termRows(planOf(p))]);
 export function bomCsv(p: Project): string {
-  const rows = [['Repères', 'Quantité', 'Désignation', 'Calibre / valeur', 'Marque', 'Référence', 'Choix', 'Encombrement', 'Fonction'], ...partList(p).map((l) => [l.tags.join(', '), l.qty, l.name, l.value, l.maker, l.ref, stateOf(l), l.size, l.label])];
-  return `\ufeff${rows.map((r) => r.map(cell).join(';')).join('\r\n')}\r\n`;
+  return csv([['Repères', 'Quantité', 'Désignation', 'Calibre / valeur', 'Marque', 'Référence', 'Choix', 'Encombrement', 'Fonction'], ...[...partList(p), ...fittings(planOf(p))].map((l) => [l.tags.join(', '), l.qty, l.name, l.value, l.maker, l.ref, stateOf(l), l.size, l.label])]);
 }
 export const projectFile = (p: Project) => JSON.stringify(p, null, 1);
