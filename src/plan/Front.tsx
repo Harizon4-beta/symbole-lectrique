@@ -1,0 +1,81 @@
+import { Fragment, memo } from 'react';
+import { FONT } from '../render/SymbolG';
+import { fr } from './catalog';
+import type { Cabinet, Duct, Item } from './layout';
+import { shapeOf, type Prim } from './shapes';
+
+/** Mélange deux teintes « #rrggbb ». */
+export const mix = (a: string, b: string, t: number) => { const p = (s: string, i: number) => parseInt(s.slice(i, i + 2), 16); return `#${[1, 3, 5].map((i) => Math.round(p(a, i) * (1 - t) + p(b, i) * t).toString(16).padStart(2, '0')).join('')}`; };
+const long = (c: string) => (c.length === 4 ? `#${c[1]}${c[1]}${c[2]}${c[2]}${c[3]}${c[3]}` : c);
+const top = (p: Prim) => (p.k === 'b' ? p.z + p.d : p.k === 'c' ? (p.ax === 'z' ? p.z + p.l : p.z + p.r) : p.k === 'p' ? Math.max(...p.pts.map((q) => q[1])) : p.z + 0.05);
+const n1 = (x: number) => Math.round(x * 100) / 100;
+
+/** Une forme vue de face. */
+function Flat({ p }: { p: Prim }) {
+  if (p.k === 't') { const w = p.s.length * p.fs * 0.56, k = p.max && w > p.max ? p.max / w : 1, fs = n1(p.fs * k); return p.s ? <text x={n1(p.x)} y={n1(p.y + fs * 0.36)} textAnchor="middle" fontFamily={FONT} fontSize={fs} fontWeight={p.bold ? 700 : 500} fill={p.c}>{p.s}</text> : null; }
+  const c = long(p.c), line = { stroke: mix(c, '#000000', 0.38), strokeWidth: 0.35, ...(p.a ? { fillOpacity: p.a } : {}) };
+  if (p.k === 'b') return <rect x={n1(p.x)} y={n1(p.y)} width={n1(p.w)} height={n1(p.h)} fill={c} {...line} />;
+  if (p.k === 'p') { const y = p.pts.map((q) => q[0]), y0 = Math.min(...y); return <rect x={n1(p.x)} y={n1(y0)} width={n1(p.w)} height={n1(Math.max(...y) - y0)} fill={c} {...line} />; }
+  const r2 = p.r2 ?? p.r;
+  if (p.ax === 'z') return <><circle cx={n1(p.x)} cy={n1(p.y)} r={n1(p.r)} fill={r2 < p.r ? mix(c, '#000000', 0.12) : c} {...line} />{r2 !== p.r && <circle cx={n1(p.x)} cy={n1(p.y)} r={n1(r2)} fill={c} {...line} />}</>;
+  // Cylindre couché ou debout : bandes d'ombre de part et d'autre d'un reflet.
+  const band = (t: number) => (p.ax === 'x' ? `${n1(p.x)},${n1(p.y - p.r * t)} ${n1(p.x + p.l)},${n1(p.y - r2 * t)} ${n1(p.x + p.l)},${n1(p.y + r2 * t)} ${n1(p.x)},${n1(p.y + p.r * t)}` : `${n1(p.x - p.r * t)},${n1(p.y)} ${n1(p.x + p.r * t)},${n1(p.y)} ${n1(p.x + r2 * t)},${n1(p.y + p.l)} ${n1(p.x - r2 * t)},${n1(p.y + p.l)}`);
+  return <><polygon points={band(1)} fill={mix(c, '#000000', 0.16)} {...line} /><polygon points={band(0.68)} fill={c} fillOpacity={p.a ?? 1} /><polygon points={band(0.24)} fill={mix(c, '#ffffff', 0.35)} fillOpacity={(p.a ?? 1) * 0.8} /></>;
+}
+/** Appareil vu de face, dans son repère. */
+export const ItemFace = memo(function ItemFace({ i }: { i: Item }) { return <>{shapeOf(i).map((p, k) => [top(p), k, p] as const).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, k, p]) => <Flat key={k} p={p} />)}</>; });
+
+/** Goulotte ajourée. */
+function DuctFace({ d }: { d: Duct }) {
+  const L = d.v ? d.h : d.w, n = Math.floor(L / 12.5), slot = Math.min(12, (d.v ? d.w : d.h) * 0.24);
+  const path = Array.from({ length: n }, (_, i) => { const a = (i + 0.5) * (L / n); return d.v ? `M${n1(d.x)} ${n1(d.y + a)}h${n1(slot)}M${n1(d.x + d.w)} ${n1(d.y + a)}h${n1(-slot)}` : `M${n1(d.x + a)} ${n1(d.y)}v${n1(slot)}M${n1(d.x + a)} ${n1(d.y + d.h)}v${n1(-slot)}`; }).join('');
+  return <g><rect x={n1(d.x)} y={n1(d.y)} width={n1(d.w)} height={n1(d.h)} fill="#dfe3e8" stroke="#8b939d" strokeWidth={0.6} /><path d={path} stroke="#a9b1ba" strokeWidth={2.4} fill="none" /></g>;
+}
+/** Cote : ligne, traits de rappel, flèches et valeur. `x1,y1 → x2,y2` sur l'objet ; `off` éloigne la ligne. */
+export function Dim({ x1, y1, x2, y2, off, s, fs = 11 }: { x1: number; y1: number; x2: number; y2: number; off: number; s?: string; fs?: number }) {
+  const v = x1 === x2, L = v ? Math.abs(y2 - y1) : Math.abs(x2 - x1), a = v ? [x1 + off, Math.min(y1, y2)] : [Math.min(x1, x2), y1 + off], b = v ? [x1 + off, Math.max(y1, y2)] : [Math.max(x1, x2), y1 + off], h = Math.min(fs * 0.55, L / 3), t = s ?? fr(Math.round(L)), out = L < t.length * fs * 0.6 + 6;
+  const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], sg = Math.sign(off), over = sg * fs * 0.2;
+  return (
+    <g stroke="#3d4a63" fill="none" strokeWidth={fs * 0.055}>
+      <path d={v ? `M${x1 + sg * 3} ${a[1]}H${a[0] + sg * 3}M${x2 + sg * 3} ${b[1]}H${b[0] + sg * 3}M${a[0]} ${a[1]}V${b[1]}` : `M${a[0]} ${y1 + sg * 3}V${a[1] + sg * 3}M${b[0]} ${y2 + sg * 3}V${b[1] + sg * 3}M${a[0]} ${a[1]}H${b[0]}`} />
+      <path fill="#3d4a63" stroke="none" d={v ? `M${a[0]} ${a[1]}l${-h * 0.32} ${h}h${h * 0.64}zM${b[0]} ${b[1]}l${-h * 0.32} ${-h}h${h * 0.64}z` : `M${a[0]} ${a[1]}l${h} ${-h * 0.32}v${h * 0.64}zM${b[0]} ${b[1]}l${-h} ${-h * 0.32}v${h * 0.64}z`} />
+      <text stroke="none" fill="#26324a" fontFamily={FONT} fontWeight={600} fontSize={fs} textAnchor="middle" transform={v ? `translate(${m[0] + (sg < 0 ? -fs * 0.28 : fs * 1)} ${m[1]}) rotate(-90)` : `translate(${m[0]} ${m[1] + (sg < 0 ? -fs * 0.28 : fs * 1)})`} x={v ? 0 : 0} y={out && !v ? over : 0}>{t}</text>
+    </g>
+  );
+}
+
+const inside = (i: Item) => i.on === 'rail' || i.on === 'plate';
+/** Repère posé sur l'appareil, lisible à la taille du dessin. */
+function Tags({ list, fs }: { list: Item[]; fs: number }) {
+  return <>{list.filter((i) => i.look !== 'term' && i.tag).map((i) => { const s = i.tag, k = Math.min(1, (Math.max(i.w, 16) - 1) / (s.length * fs * 0.58 + 3)), f = fs * Math.max(0.55, k), w = s.length * f * 0.58 + 3, y = i.look === 'hpu' ? i.y + i.h - (i.n ?? 200) * 0.75 : i.y; return <g key={i.id}><rect x={i.x + i.w / 2 - w / 2} y={y - f * 0.35} width={w} height={f * 1.25} rx={1.5} fill="#ffffff" stroke="#26324a" strokeWidth={0.4} /><text x={i.x + i.w / 2} y={y + f * 0.62} textAnchor="middle" fontFamily={FONT} fontWeight={700} fontSize={f} fill="#1b2a44">{s}</text></g>; })}</>;
+}
+/** Noms des borniers, à gauche de la première borne de chaque groupe. */
+function Strips({ c }: { c: Cabinet }) {
+  const m = new Map<string, Item>(); for (const i of c.items) if (i.look === 'term') { const k = `${i.tag}|${i.y}`, o = m.get(k); if (!o || i.x < o.x) m.set(k, i); }
+  return <>{[...m.values()].map((i) => <g key={i.id}><rect x={i.x - 1} y={i.y - 13} width={i.tag.length * 6 + 6} height={11} rx={1.5} fill="#ffffff" stroke="#26324a" strokeWidth={0.4} /><text x={i.x + 2} y={i.y - 4.4} fontFamily={FONT} fontWeight={700} fontSize={9} fill="#1b2a44">{i.tag}</text></g>)}</>;
+}
+export interface FrontProps { c: Cabinet; /** façade, porte fermée */ door?: boolean; dims?: boolean; tags?: boolean; pick?: string | null; onPick?: (i: Item | null) => void }
+/** Coffret vu de face, porte retirée ou fermée, coté en millimètres. L'origine est le coin haut gauche de l'enveloppe. */
+export const Front = memo(function Front({ c, door, dims = true, tags = true, pick, onPick }: FrontProps) {
+  const e = c.enc, open = !door, soil = c.kind === 'terrain', unit = !e && !soil, list = c.items.filter((i) => (soil || unit ? true : i.on === 'top' || (open ? inside(i) : i.on === 'door'))).sort((a, b) => a.z + a.d - b.z - b.d || a.y - b.y), fs = Math.max(8, Math.min(26, c.h / 45)), ox = e ? (e.w - e.pw) / 2 : 0, desk = e?.kind === 'desk';
+  const rows = [...new Set(c.rails.map((r) => r.y))].sort((a, b) => a - b), left = -fs * 1.6, mod = e?.kind === 'mod';
+  return (
+    <g>
+      {soil && <><rect x={0} y={0} width={c.w} height={c.h} fill="#f4f6f9" /><rect x={-20} y={c.h} width={c.w + 40} height={14} fill="#b9c1cc" /></>}
+      {e && !desk && <rect x={0} y={0} width={c.w} height={c.h} rx={4} fill={open ? '#eceff2' : '#e6e9ed'} stroke="#59616c" strokeWidth={1.4} />}
+      {desk && <><rect x={20} y={360} width={c.w - 40} height={c.h - 360} fill="#e6e9ed" stroke="#59616c" strokeWidth={1.4} />{door ? <rect x={30} y={0} width={c.w - 60} height={400} rx={4} fill="#eef1f4" stroke="#59616c" strokeWidth={1.4} /> : <><path d={`M30 60L${c.w - 30} 60L${c.w} 330H0Z`} fill="#eef1f4" stroke="#59616c" strokeWidth={1.4} /><rect x={0} y={330} width={c.w} height={34} fill="#d5dae0" stroke="#59616c" strokeWidth={1.4} /></>}</>}
+      {e && open && !mod && e.kind !== 'buttons' && <rect x={ox} y={desk ? c.h - 540 : (e.h - e.ph) / 2} width={e.pw} height={desk ? 520 : e.ph} fill="#f8f9fa" stroke="#9aa3ae" strokeWidth={0.9} />}
+      {open && c.rails.map((r, k) => <g key={k}><rect x={r.x} y={r.y - 17.5} width={r.w} height={35} fill="#ccd2d9" stroke="#8b939d" strokeWidth={0.5} /><path d={`M${r.x} ${r.y - 12.5}h${r.w}M${r.x} ${r.y + 12.5}h${r.w}`} stroke="#9aa3ae" strokeWidth={0.5} />{r.spare && <text x={r.x + r.w / 2} y={r.y + fs * 0.3} textAnchor="middle" fontFamily={FONT} fontSize={fs * 0.9} fill="#5b6675">Réserve</text>}</g>)}
+      {open && c.ducts.map((d, k) => <DuctFace key={k} d={d} />)}
+      {list.map((i) => <g key={i.id} data-item={i.id} transform={`translate(${n1(i.x)} ${n1(i.y)})`} {...(onPick ? { onClick: (ev) => { ev.stopPropagation(); onPick(i); }, style: { cursor: 'pointer' } } : {})}><ItemFace i={i} />{pick === i.id && <rect x={-2} y={-2} width={i.w + 4} height={i.h + 4} rx={2} fill="none" stroke="#7c2de8" strokeWidth={Math.max(1.5, fs * 0.16)} />}</g>)}
+      {tags && open && <><Tags list={list} fs={fs} /><Strips c={c} /></>}
+      {!soil && open && c.glands.map((g, k) => <rect key={k} x={g.x - g.od * 0.8} y={c.h} width={g.od * 1.6} height={10} rx={1.5} fill="#4a5057" />)}
+      {dims && !soil && <Fragment>
+        <Dim x1={0} y1={c.h} x2={c.w} y2={c.h} off={fs * 2.6} fs={fs} />
+        <Dim x1={c.w} y1={0} x2={c.w} y2={c.h} off={fs * 1.6} fs={fs} />
+        {open && !unit && rows.map((y, k) => <Dim key={y} x1={0} y1={k ? rows[k - 1] : 0} x2={0} y2={y} off={left} fs={fs * 0.8} />)}
+        {open && !unit && rows.length > 0 && <Dim x1={0} y1={rows[rows.length - 1]} x2={0} y2={c.h} off={left} fs={fs * 0.8} />}
+      </Fragment>}
+    </g>
+  );
+});

@@ -12,6 +12,8 @@ export interface Need {
   col?: Color;
   /** Contacts utilisés : inverseurs d'un relais. */
   co?: number;
+  /** Potentiomètre relié à un variateur ou à un automate, donc en façade, plutôt qu'à une carte. */
+  panel?: boolean;
 }
 
 const N = String.raw`(\d+(?:[.,]\d+)?)`, x = (s?: string) => (s === undefined ? undefined : Number(s.replace(',', '.')));

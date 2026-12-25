@@ -1,0 +1,63 @@
+import { fr } from './catalog';
+import type { Cabinet, Item, Plan } from './layout';
+import type { LinkNet, WireKind } from './links';
+
+/** Point contrôlé. `ids` : symboles à montrer sur le schéma. */
+export interface Check { box: string; level: 'ok' | 'info' | 'warn'; text: string; norm?: string; ids?: string[] }
+
+const list = (l: string[], n = 6) => { const u = [...new Set(l.filter(Boolean))]; return u.length > n ? `${u.slice(0, n).join(', ')}… (${u.length})` : u.join(', '); };
+const up = (c: Cabinet, i: Item, at = 0.5) => c.base + c.h - i.y - i.h * at, m = (mm: number) => `${fr(Math.round(mm / 10) / 100)} m`, pct = (x: number) => `${Math.round(x * 100)} %`;
+/** Couleurs attendues par la NF EN 60204-1 ; les autres teintes de phase restent admises. */
+const WANT: Record<WireKind, { name: string; ok: string[] }> = { ph: { name: 'noir', ok: ['noir', 'marron', 'gris', 'orange'] }, n: { name: 'bleu clair', ok: ['bleu'] }, ac: { name: 'rouge', ok: ['rouge', 'orange'] }, dc: { name: 'bleu', ok: ['bleu', 'orange'] }, pe: { name: 'vert/jaune', ok: ['vertjaune'] } };
+const WHAT: Record<WireKind, string> = { ph: 'puissance', n: 'neutre', ac: 'commande en alternatif', dc: 'commande en continu', pe: 'terre' };
+/** Module électronique : ses cordons de liaison n'ont pas de couleur imposée. */
+const isToy = (f: LinkNet['ends'][number]['f']) => f.g.m.def?.cat === 'electro';
+/** Couleur conforme ; le commun « 0 V » reste admis en bleu, le primaire d'un transformateur en rouge. */
+export const wellColored = (o: LinkNet) => !o.color || WANT[o.kind].ok.includes(o.color) || (o.kind === 'ac' && o.color === 'bleu' && /^(0\s?V|N\b)/i.test(o.name)) || (o.kind === 'ph' && o.color === 'rouge' && o.ends.some((e) => e.f?.product.look === 'transfo')) || (o.kind !== 'pe' && o.color !== 'vertjaune' && o.ends.some((e) => isToy(e.f)));
+
+/** Contrôle d'une implantation. Les seuils viennent des NF EN 60204-1, NF EN IEC 61439-1 et NF C 15-100 ; ils sont indicatifs. */
+export function checks({ cabs, links, fits, net, homely: home }: Plan): Check[] {
+  const out: Check[] = [], say = (box: string, level: Check['level'], text: string, norm?: string, ids?: string[]) => out.push({ box, level, text, ...(norm ? { norm } : {}), ...(ids?.length ? { ids } : {}) }), main = cabs[0];
+  for (const c of cabs) {
+    const e = c.enc, on = (...k: Item['on'][]) => c.items.filter((i) => k.includes(i.on)), gear = on('rail', 'plate'), dev = gear.filter((i) => i.look !== 'term' && i.look !== 'bar'), bench = dev.every((i) => /^(pcb|part|case)$/.test(i.look)), door = on('door').filter((i) => !i.id.endsWith('|poignée')), knob = c.items.find((i) => i.id.endsWith('|poignée')), terms = gear.filter((i) => i.look === 'term');
+    if (!e) { if (c.kind === 'hydrau') say(c.key, 'ok', 'Distributeurs, pompe et réservoir séparés de l’armoire électrique.', 'NF EN 60204-1, § 11.2.2'); continue; }
+    if (c.over) say(c.key, 'warn', `Le matériel ne tient pas dans ${e.name}. Choisissez une taille au-dessus ou créez un coffret auxiliaire.`);
+    else if (dev.length || door.length) say(c.key, 'ok', `Tout le matériel tient dans ${e.name}${e.near ? ' (dimensions indicatives)' : ''}.`);
+    const free = c.rails.filter((r) => r.spare).length;
+    if (c.rails.length && dev.some((i) => i.on === 'rail')) { if (c.used > 0.8) say(c.key, 'info', `Les rails sont occupés à ${pct(c.used)} : il est d’usage de garder 20 % de réserve.`, home ? 'NF C 15-100' : undefined); else say(c.key, 'ok', `Réserve sur les rails : ${pct(1 - c.used)}${free ? `, dont ${free} rangée${free > 1 ? 's' : ''} libre${free > 1 ? 's' : ''}` : ''}.`, home ? 'NF C 15-100' : undefined); }
+    if (c.ducts.length) { const f = Math.max(...c.ducts.map((d) => d.fill)); say(c.key, f > 0.7 ? 'warn' : 'ok', `Goulottes ${fr(c.ducts[0].v ? c.ducts[0].w : c.ducts[0].h)} × ${fr(c.ducts[0].d)} mm remplies au plus à ${pct(f)} (70 % admis).`); }
+    // Hauteurs au-dessus du sol.
+    const low = dev.filter((i) => up(c, i) < 400), high = dev.filter((i) => up(c, i) > 2000), lowT = terms.filter((i) => up(c, i) < 200), top = (l: Item[]) => list(l.map((i) => i.tag));
+    const span = (l: Item[]) => { const y = l.map((i) => up(c, i)), a = m(Math.min(...y)), b = m(Math.max(...y)); return a === b ? `à ${a}` : `entre ${a} et ${b}`; };
+    if (!home && !bench) { if (low.length || high.length) say(c.key, 'warn', `${top([...low, ...high])} : appareillage à placer entre 0,4 m et 2 m du sol.`, 'NF EN 60204-1, § 11.2.1'); else say(c.key, 'ok', `Appareillage ${span(dev)} du sol (0,4 à 2 m).`, 'NF EN 60204-1, § 11.2.1'); }
+    if (home) { const y = dev.map((i) => up(c, i)); if (y.length) say(c.key, Math.min(...y) < 900 || Math.max(...y) > 1800 ? 'info' : 'ok', `Organes de manœuvre ${span(dev)} du sol (0,9 à 1,8 m).`, 'NF C 15-100'); }
+    if (lowT.length) say(c.key, 'warn', 'Bornes à moins de 0,2 m du sol.', 'NF EN 60204-1, § 11.2.1');
+    if (knob) { const h = up(c, knob); say(c.key, h > 1900 || h < 600 ? 'warn' : 'ok', `Poignée du sectionneur ${knob.tag} à ${m(h)} du sol (0,6 à 1,9 m, 1,7 m conseillé).`, 'NF EN 60204-1, § 5.3.4', knob.ids); }
+    if (door.length && e.kind !== 'desk') { const bad = door.filter((i) => up(c, i) < 600 || up(c, i) > 2000); say(c.key, bad.length ? 'warn' : 'ok', bad.length ? `${top(bad)} : organes de service à placer entre 0,6 et 2 m du sol.` : `Commandes et voyants ${span(door)} du sol.`, 'NF EN 60204-1, § 10.1.2'); }
+    const stop = door.filter((i) => i.look === 'mush' && i.col !== 'noir'); if (stop.length && e.kind !== 'desk') { const bad = stop.filter((i) => up(c, i) < 800 || up(c, i) > 1600); say(c.key, bad.length ? 'info' : 'ok', bad.length ? `${top(bad)} : arrêt d’urgence à rapprocher de la zone 0,8 à 1,6 m.` : `Arrêt d’urgence ${top(stop)} à portée de main, entre 0,8 et 1,6 m.`, 'NF EN IEC 61439-1, § 8.5.5', stop.flatMap((i) => i.ids)); }
+    if (door.length && e.kind !== 'buttons' && e.brand && e.kind !== 'junction') say(c.key, 'ok', 'Porte reliée à la terre par une tresse, côté charnières.', 'NF EN 60204-1, § 8.2.3');
+    if (terms.length) { const kinds = new Set(terms.map((i) => i.tag)); if (kinds.size > 1) say(c.key, 'ok', `Bornes de puissance et de commande sur des borniers distincts : ${list([...kinds])}.`, 'NF EN 60204-1, § 11.2.2'); }
+    // Échauffement, avec une température ambiante de 40 °C au plus.
+    if (c.loss > 5) say(c.key, c.dT > 25 ? 'warn' : c.dT > 15 ? 'info' : 'ok', `Pertes estimées à ${fr(Math.round(c.loss))} W : intérieur ${fr(Math.round(c.dT))} °C au-dessus de l’ambiance${c.dT > 25 ? '. Prévoyez une ventilation ou un coffret plus grand.' : c.dT > 15 ? '. Une ventilation est à étudier.' : '.'}`, 'CEI 60890, simplifiée');
+    if (dev.some((i) => i.look === 'drive') && dev.some((i) => i.look === 'plc')) say(c.key, 'ok', 'Variateur et automate sur des rangées différentes ; 50 mm libres au-dessus et au-dessous du variateur.');
+    else if (dev.some((i) => i.look === 'drive')) say(c.key, 'ok', '50 mm libres au-dessus et au-dessous du variateur.');
+  }
+  // Tête d'installation.
+  const feed = links.cables.find((k) => k.feed), heads = main ? main.strands.filter((s) => s.cable?.feed && s.kind !== 'pe').flatMap((s) => s.b.ids) : [], head = main?.items.find((i) => i.f && i.ids.some((id) => heads.includes(id)));
+  if (feed && main) {
+    if (home) { const rc = main.items.filter((i) => i.look === 'rccb' || /différentiel/i.test(i.name)); if (rc.length) say(main.key, 'ok', `Protection différentielle : ${list(rc.map((i) => i.tag))}.`, 'NF C 15-100', rc.flatMap((i) => i.ids)); else say(main.key, 'warn', 'Aucun dispositif différentiel 30 mA dans le tableau.', 'NF C 15-100'); }
+    else if (head && (/^(switch|fuse)$/.test(head.look) || head.f?.def === 'q-sf3')) say(main.key, 'ok', `Coupure générale par ${head.tag}, en tête de l’arrivée.`, 'NF EN 60204-1, § 5.3', head.ids);
+    else if (head && /^(gv|gvp|mcb|rccb)$/.test(head.look)) say(main.key, 'info', `L’arrivée aboutit à ${head.tag}. Ajoutez un interrupteur-sectionneur général, ou vérifiez que ce disjoncteur convient au sectionnement.`, 'NF EN 60204-1, § 5.3', head.ids);
+    else say(main.key, 'warn', 'Aucun organe de coupure générale sur l’arrivée du réseau.', 'NF EN 60204-1, § 5.3');
+  }
+  if (feed && !home && fits.some((f) => /^(motor|cyl|drive)$/.test(f.product.look)) && !net.syms.some((y) => /^au-/.test(y.def.id) || y.def.id === 'sec-rope')) say(main?.key ?? '', 'info', 'Aucun arrêt d’urgence sur le schéma. L’analyse des risques dit s’il est nécessaire.', 'NF EN 60204-1, § 9.2');
+  // Couleurs et sections des conducteurs.
+  const wires = links.nets.filter((o) => o.ends.length + (o.feed ? 1 : 0) > 1 && o.color), off = wires.filter((o) => !wellColored(o)), names = (l: LinkNet[]) => list(l.map((o) => o.name).filter(Boolean), 4), ends = (l: LinkNet[]) => l.flatMap((o) => o.ends.map((e) => e.sym)); let fine = true;
+  const earth = off.filter((o) => o.kind === 'pe'), other = off.filter((o) => o.kind !== 'pe' && o.color !== 'vertjaune');
+  if (earth.length) { fine = false; say('', 'warn', `Terre : ${earth.length > 1 ? `${earth.length} liaisons ne sont pas` : 'une liaison n’est pas'} en vert/jaune.`, 'NF EN 60204-1, § 13.2.2', ends(earth)); }
+  if (!home && other.length) { fine = false; say('', 'info', `Fils hors du code couleur usuel : ${(['ph', 'n', 'ac', 'dc'] as WireKind[]).map((k) => [k, other.filter((o) => o.kind === k)] as const).filter(([, l]) => l.length).map(([k, l]) => `${WHAT[k]} en ${WANT[k].name} attendu${names(l) ? ` (${names(l)})` : ''}`).join(' ; ')}.`, 'NF EN 60204-1, § 13.2', ends(other)); }
+  const green = wires.filter((o) => o.kind !== 'pe' && o.color === 'vertjaune'); if (green.length) { fine = false; say('', 'warn', `Vert/jaune réservé à la terre : ${names(green) || 'une liaison à corriger'}.`, 'NF EN 60204-1, § 13.2.2', ends(green)); }
+  if (fine && wires.some((o) => !o.ends.every((e) => isToy(e.f)))) say('', 'ok', home ? 'Vert/jaune réservé au conducteur de protection.' : 'Couleurs des fils : puissance, commande et terre conformes au code usuel.', home ? 'NF C 15-100' : 'NF EN 60204-1, § 13.2');
+  const thin = links.nets.filter((o) => o.min && o.mm2 < o.min * 0.99); if (thin.length) say('', 'warn', `Section trop faible pour la protection en amont : ${list(thin.map((o) => `${o.name || 'fil'} (${fr(o.mm2)} mm² au lieu de ${fr(o.min!)})`), 4)}.`, 'NF EN 60204-1, § 12.4', ends(thin)); else if (links.nets.some((o) => o.min)) say('', 'ok', 'Sections des conducteurs adaptées au calibre des protections.', 'NF EN 60204-1, § 12.4');
+  const rank = { warn: 0, info: 1, ok: 2 }; return out.map((c, i) => [c, i] as const).sort(([a, i], [b, k]) => rank[a.level] - rank[b.level] || i - k).map(([c]) => c);
+}

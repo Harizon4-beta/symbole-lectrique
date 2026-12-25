@@ -15,7 +15,7 @@ export type Look =
   | 'mcb' | 'rccb' | 'fuse' | 'spd' | 'modul' | 'meter' | 'gv' | 'gvp' | 'contactor' | 'overload' | 'drive' | 'soft' | 'transfo' | 'psu' | 'switch' | 'relay' | 'slim' | 'plc' | 'ssr' | 'term'
   | 'push' | 'mush' | 'sel' | 'key' | 'lamp' | 'hmi' | 'dial'
   | 'motor' | 'pump' | 'fan' | 'limit' | 'm18' | 'photo' | 'press' | 'probe' | 'curtain' | 'safety' | 'rope' | 'pedal' | 'beacon' | 'tower' | 'horn' | 'bell' | 'wall' | 'sock' | 'light' | 'tube' | 'coil' | 'heater' | 'case' | 'panel'
-  | 'vuvg' | 'pilot' | 'frl' | 'gauge' | 'cyl' | 'rodless' | 'grip' | 'rotary' | 'cup' | 'eject' | 'manual' | 'throttle' | 'ng6' | 'cart' | 'hpu' | 'tank' | 'acc' | 'comp' | 'hose' | 'pcb' | 'part';
+  | 'vuvg' | 'pilot' | 'frl' | 'gauge' | 'cyl' | 'rodless' | 'grip' | 'rotary' | 'cup' | 'eject' | 'manual' | 'throttle' | 'ng6' | 'cart' | 'hpu' | 'tank' | 'acc' | 'comp' | 'hose' | 'pcb' | 'part' | 'bar';
 
 /** Tension d'alimentation ou de commande admise : de, à, continue, alternative ou les deux. */
 export type Volts = [from: number, to: number, kind: 'ac' | 'dc' | 'uc'];
@@ -171,6 +171,7 @@ range('xb4-lamp', 'schneider', 'Harmony XB4', 'h-lamp h-green h-white h-blink', 
 range('xb4-au', 'schneider', 'Harmony XB4', 'au-nc au-2 au-no', 'door', 'mush', (def) => [
   ...(def === 'au-nc' ? [['XB4BS8442', 'NC', 'tourner'], ['XB4BT842', 'NC', 'tirer']] : def === 'au-2' ? [['XB4BS8444', '2 NC', 'tourner']] : [['XB4BS8445', 'NO + NC', 'tourner'], ['XB4BT845', 'NO + NC', 'tirer']]),
   ...(def === 'au-nc' ? [['XB4BS9445', 'NO + NC', 'clé']] : [])].map(([ref, c, o]) => ({ ref, ...XB, w: 40, h: 40, d: 62, name: `Arrêt d’urgence Ø 40 rouge, déverrouillage ${o === 'tirer' ? 'pousser-tirer' : o === 'clé' ? 'par clé' : 'par rotation'}, ${c}`, col: 'rouge' as Color, opts: [['Déverrouillage', o === 'clé' ? 'Par clé' : o === 'tirer' ? 'Pousser-tirer' : 'Par rotation'] as [string, string]], plus: [{ ref: 'ZBY9130', name: 'Étiquette jaune Ø 60 « Arrêt d’urgence »' }] })));
+range('xb4-pot', 'schneider', 'Harmony XB4', 'r-pot3', 'door', 'dial', () => [{ ref: 'XB4BD912R4K7', ...XB, name: 'Potentiomètre complet Ø 22, 4,7 kΩ', col: 'noir', value: '4,7 kΩ' }]);
 range('xb4-mush', 'schneider', 'Harmony XB4', 'bp-mush', 'door', 'mush', () => [{ ref: 'XB4BC21', ...XB, w: 40, h: 40, name: 'Coup-de-poing Ø 40 noir à impulsion, NO (remplacer le contact par un ZBE102, NC)', col: 'noir', plus: [{ ref: 'ZBE102', name: 'Bloc de contact NC' }] }]);
 range('xb4-sel', 'schneider', 'Harmony XB4', 'sa-2 sa-2nc sa-3 sa-man', 'door', 'sel', (def) => (def === 'sa-3' ? [['XB4BD33', '3 positions fixes, 2 NO', 'Fixes'], ['XB4BD53', '3 positions à rappel au centre, 2 NO', 'À rappel']] : def === 'sa-2nc' ? [['XB4BD25', '2 positions fixes, NO + NC', 'Fixes']] : [['XB4BD21', '2 positions fixes, NO', 'Fixes'], ['XB4BD41', '2 positions à rappel, NO', 'À rappel']]).map(([ref, s, o]) => ({ ref, ...XB, name: `Commutateur à manette noire ${s}`, col: 'noir' as Color, n: def === 'sa-3' ? 3 : 2, opts: [['Positions', o] as [string, string]] })));
 range('xb4-key', 'schneider', 'Harmony XB4', 'sa-key', 'door', 'key', () => [['XB4BG21', '2 positions fixes, NO', '2'], ['XB4BG33', '3 positions fixes, 2 NO', '3']].map(([ref, s, n]) => ({ ref, ...XB, name: `Commutateur à clé n° 455 ${s}`, col: 'gris' as Color, n: Number(n), opts: [['Positions', n] as [string, string]] })));

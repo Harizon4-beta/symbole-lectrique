@@ -48,6 +48,7 @@ export function needOf(g: Gear, kind: string, grid: Grid): Need {
   if (drive) n.u = grid.below(g, 'up') && { v: d.terms.some((t) => /^(L3|T|5\/L3)$/.test(t.n)) ? 400 : 230, dc: false };
   if (d.id === 'g-24' && n.out === undefined) n.out = 24;
   n.col = (s.params?.lamp ?? LAMP_OF[d.id] ?? d.defaults?.lamp) as Color | undefined;
+  if (d.id === 'r-pot3') { const { net } = grid, root = (k: number) => net.uf.find(k), near = new Set(net.syms.filter((y) => /^(u-var|u-soft|s7-|a-in)/.test(y.def.id)).flatMap((y) => y.nodes.map(root))); n.panel = net.syms.some((y) => y.s.id === s.id && y.nodes.some((k) => near.has(root(k)))); }
   if (/^(ka-coil|ka-full)$/.test(kind)) { const c = contactsOf(g); n.co = Math.max(1, c.no + c.nc + c.co); }
   return n;
 }
@@ -74,6 +75,7 @@ export function misfit(p: Product, n: Need): number {
   if (p.mm2 !== undefined) x += 5 * far(p.mm2, n.mm2 ?? 2.5);
   if (p.bore !== undefined) x += 10 * far(p.bore, n.bore ?? 32) + 3 * far(p.stroke ?? 100, n.stroke ?? 100);
   if (p.u && n.u) { const [lo, hi, k] = p.u; if (n.u.v < lo * 0.95 || n.u.v > hi * 1.05 || (k !== 'uc' && (k === 'dc') !== n.u.dc)) x += 200; }
+  if (n.panel !== undefined && (p.mount === 'door') !== n.panel) x += 100;
   if (p.col && n.col && p.col !== n.col && !(n.col === 'jaune' && p.col === 'orange')) x += 30;
   return x;
 }
