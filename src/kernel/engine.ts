@@ -296,7 +296,7 @@ export class Engine {
         const names = carryNames(mk, [one], r, nm => { for (const [f, n] of one.names.items) for (const g of unlist(mk.Generated(f))) if (g.ShapeType() === 'TopAbs_FACE' && !nm.has(g)) nm.set(g, `${F.id}:i(${n})`); });
         return fillNames({ solids, names }, F.id);
       } catch (e) { if (e instanceof CadError) throw e; }
-      throw new CadError('Coque impossible : épaisseur trop grande pour cette géométrie.');
+      throw new CadError('Coque impossible ici : réduisez l’épaisseur, ou placez la coque avant les congés et les perçages dans l’arbre.');
     });
     return this.join(parts);
   }

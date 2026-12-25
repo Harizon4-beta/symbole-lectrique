@@ -44,8 +44,10 @@ export function autoDims(v: Views, scale: number, nid: () => string): DrawDim[] 
   if (l) wide('left', l);
   for (const n of ['front', 'top', 'left'] as const) {
     const w = v[n]; if (!w) continue; const by = new Map<string, { c: V2; r: number }[]>();
-    for (const p of [...w.visible, ...w.smooth]) if (p.t === 'c' && p.a1 - p.a0 > 2 * Math.PI - 1e-6) { const k = p.r.toFixed(3); const L = by.get(k) ?? []; if (!L.some(q => Math.hypot(q.c[0] - p.c[0], q.c[1] - p.c[1]) < 1e-3)) L.push(p); by.set(k, L); }
-    let i = 0; for (const L of [...by.values()].sort((a, b) => b[0].r - a[0].r)) { if (i > 5) break; const c = L.sort((a, b) => (b.c[0] + b.c[1]) - (a.c[0] + a.c[1]))[0]; const y = Math.min(w.max[1], c.c[1] + c.r) + (3 - i * 6) / scale; add({ view: n, k: 'dia', g: [c.c[0], c.c[1], c.r], at: [w.max[0] + 5 / scale, y], count: L.length }); i++; }
+    for (const p of w.visible) if (p.t === 'c' && p.a1 - p.a0 > 2 * Math.PI - 1e-6) { const k = p.r.toFixed(3); const L = by.get(k) ?? []; if (!L.some(q => Math.hypot(q.c[0] - p.c[0], q.c[1] - p.c[1]) < 1e-3)) L.push(p); by.set(k, L); }
+    // une étiquette par diamètre, à droite de la vue, réparties de haut en bas sans se chevaucher
+    const lab = [...by.values()].sort((a, b) => b[0].r - a[0].r).slice(0, 9).map(L => { const c = L.sort((a, b) => (b.c[0] + b.c[1]) - (a.c[0] + a.c[1]))[0]; return { c, n: L.length, y: c.c[1] + c.r }; }).sort((a, b) => b.y - a.y); const gap = 5.6 / scale; let y = Math.min(w.max[1] + 3 / scale, Math.max((lab[0]?.y ?? 0) + 2 / scale, (w.min[1] + w.max[1] + gap * (lab.length - 1)) / 2));
+    for (const l of lab) { add({ view: n, k: 'dia', g: [l.c.c[0], l.c.c[1], l.c.r], at: [w.max[0] + 6 / scale, y], count: l.n }); y -= gap; }
   }
   return o;
 }

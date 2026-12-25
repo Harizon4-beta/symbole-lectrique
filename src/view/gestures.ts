@@ -39,4 +39,6 @@ export function bindGestures(el: HTMLElement, v: Viewer, h: Handler) {
   };
   el.addEventListener('pointerup', e => end(e, true)); el.addEventListener('pointercancel', e => end(e, false)); el.addEventListener('pointerleave', e => { if (main === null && e.pointerType !== 'touch') h.hover(null); });
   el.addEventListener('wheel', e => { e.preventDefault(); const r = el.getBoundingClientRect(); v.zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0014)), e.clientX - r.left, e.clientY - r.top); }, { passive: false }); el.addEventListener('contextmenu', e => e.preventDefault());
+  // sans cela, un « clic fantôme » tomberait sur le panneau ouvert par le geste
+  el.addEventListener('touchend', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
 }

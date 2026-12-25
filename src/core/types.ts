@@ -128,7 +128,9 @@ export interface DrawDim {
 export interface Drawing {
   format: 'A4' | 'A3'; scale: number; hidden: boolean; iso: boolean;
   title: string; author: string; number: string; date: string; note: string; tolerance: string;
-  dims: DrawDim[]; autoDone: boolean;
+  dims: DrawDim[];
+  /** empreinte de la géométrie et mise en page pour lesquelles les cotes automatiques ont été posées */
+  geo?: string;
 }
 
 export interface Doc {

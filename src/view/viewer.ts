@@ -81,7 +81,8 @@ export class Viewer {
   }
   roll(a: number, sx: number, sy: number) { this.basis(); const u = (sx - this.w / 2) / this.zoom, v = -(sy - this.h / 2) / this.zoom; const c = this.target.clone().addScaledVector(this.bx, u).addScaledVector(this.by, v), q = new THREE.Quaternion().setFromAxisAngle(this.bz, a); this.target.sub(c).applyQuaternion(q).add(c); this.quat.premultiply(q).normalize(); this.draw(); }
 
-  bounds(extra: V3[] = []): V3[] { const m = this.mesh, o = [...extra]; if (m?.solids) for (const x of [m.min[0], m.max[0]]) for (const y of [m.min[1], m.max[1]]) for (const z of [m.min[2], m.max[2]]) o.push([x, y, z]); if (!o.length) for (const p of this.planes) for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) o.push(toWorld(p.frame, a * p.half, b * p.half)); return o; }
+  /** points supplémentaires à garder visibles (esquisses) */ extra: (() => V3[]) | null = null;
+  bounds(extra: V3[] = []): V3[] { const m = this.mesh, o = [...extra, ...(this.extra?.() ?? [])]; if (m?.solids) for (const x of [m.min[0], m.max[0]]) for (const y of [m.min[1], m.max[1]]) for (const z of [m.min[2], m.max[2]]) o.push([x, y, z]); if (!o.length) for (const p of this.planes) for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) o.push(toWorld(p.frame, a * p.half, b * p.half)); return o; }
   /** Oriente et cadre la vue. `pts` : points à cadrer (défaut : toute la pièce). */
   goTo(q: THREE.Quaternion | null, pts?: V3[] | null, ms = 350) {
     const Q = (q ?? this.quat).clone(); if (Q.dot(this.quat) < 0) Q.set(-Q.x, -Q.y, -Q.z, -Q.w); const P = pts === null ? null : (pts ?? this.bounds()); let T = this.target.clone(), Z = this.zoom;
@@ -128,7 +129,7 @@ export class Viewer {
   /** Volume d'aperçu (jaune : ajout, rouge clair : enlèvement) ou faces nouvelles d'un maillage résultat. */
   setTool(t: { mesh: MeshData; cut?: boolean; faces?: number[] } | null) {
     this.free(this.tool); if (t) { const c = t.cut ? C.cut : C.tool; const x = new THREE.Mesh(this.geo(t.mesh, t.faces), new THREE.MeshPhongMaterial({ color: c, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })); x.renderOrder = 3; this.tool.add(x);
-      if (!t.faces) { const l = this.lines(t.mesh, t.mesh.edges.map((_, i) => i), t.cut ? 0xb5452a : 0x9a7a00, 1.2); l.renderOrder = 4; this.tool.add(l); } } this.draw();
+      if (!t.faces) { const l = this.lines(t.mesh, t.mesh.edges.map((_, i) => i), t.cut ? 0xb5452a : 0x9a7a00, 1.2, t.cut ? { depthTest: false, opacity: 0.6 } : {}); l.renderOrder = 4; this.tool.add(l); } } this.draw();
   }
   setMarks(s: { faces: number[]; edges: number[]; verts: number[]; color?: number }[], hover?: { faces: number[]; edges: number[]; verts: number[] } | null) {
     this.free(this.marks); const m = this.mesh; if (!m) { this.draw(); return; }

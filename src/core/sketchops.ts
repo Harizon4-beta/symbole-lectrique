@@ -82,13 +82,15 @@ export function trim(sk: Sketch, id: string, p: V2): boolean {
 }
 
 /** Congé (ou chanfrein) d'esquisse au sommet commun de deux lignes. */
+/** Les deux lignes d'un coin ; les lignes de construction ne comptent que s'il n'y a rien d'autre. */
+export function cornerLines(sk: Sketch, pid: string, cl = pointClusters(sk)): LineE[] { const c = cl(pid); const all = sk.ents.filter((e): e is LineE => e.t === 'line' && !e.ext && (cl(e.a) === c || cl(e.b) === c)), real = all.filter(e => !e.c); return real.length === 2 ? real : all; }
 export function cornerBlend(sk: Sketch, pid: string, r: number, chamfer = false): string | null {
-  const cl = pointClusters(sk), c = cl(pid); const ls = sk.ents.filter((e): e is LineE => e.t === 'line' && !e.ext && (cl(e.a) === c || cl(e.b) === c)); if (ls.length !== 2) return 'Touchez un sommet commun à deux lignes.'; if (!(r > 0)) return 'La valeur doit être positive.';
+  const cl = pointClusters(sk), c = cl(pid); const ls = cornerLines(sk, pid, cl); if (ls.length !== 2) return 'Touchez un sommet commun à deux lignes.'; if (!(r > 0)) return 'La valeur doit être positive.';
   const o = P(sk, pid); const far = ls.map(l => P(sk, cl(l.a) === c ? l.b : l.a)); const u = far.map(f => { const l = d2(...o, ...f); return [(f[0] - o[0]) / l, (f[1] - o[1]) / l] as V2; }); const cos = u[0][0] * u[1][0] + u[0][1] * u[1][1], th = Math.acos(Math.max(-1, Math.min(1, cos))); if (th < 0.02 || th > Math.PI - 0.02) return 'Ces deux lignes sont alignées.';
   const t = chamfer ? r : r / Math.tan(th / 2); if (far.some(f => d2(...o, ...f) <= t + 1e-6)) return 'Rayon trop grand pour ces lignes.';
   const save = JSON.stringify(sk); const ps = ls.map((l, i) => { const key = cl(l.a) === c ? 'a' : 'b'; return detach(sk, l, key, [o[0] + u[i][0] * t, o[1] + u[i][1] * t]); });
   // les cotes sur le sommet restent valables grâce à un sommet virtuel
-  const keep = sk.cons.some(x => x.k !== 'coi' && x.e.some(y => isPt(sk, y) && cl(y) === c)) || c === cl('O'); sk.cons = sk.cons.filter(x => !(['equ', 'dis', 'mid'].includes(x.k) && !(x.k === 'dis' && x.e.length > 1) && x.e.some(y => ls.some(l => l.id === y)) && x.k !== 'dis')); const lenDims = sk.cons.filter(x => x.k === 'dis' && x.e.length === 1 && ls.some(l => l.id === x.e[0]));
+  const keep = sk.cons.some(x => x.k !== 'coi' && x.e.some(y => isPt(sk, y) && cl(y) === c)) || c === cl('O') || sk.ents.some(e => !ls.includes(e as LineE) && ptsOf(e).some(p => cl(p) === c)); sk.cons = sk.cons.filter(x => !(['equ', 'dis', 'mid'].includes(x.k) && !(x.k === 'dis' && x.e.length > 1) && x.e.some(y => ls.some(l => l.id === y)) && x.k !== 'dis')); const lenDims = sk.cons.filter(x => x.k === 'dis' && x.e.length === 1 && ls.some(l => l.id === x.e[0]));
   if (keep || lenDims.length) { for (const l of ls) addCon(sk, 'on', [pid, l.id]); for (const x of lenDims) { const l = ls.find(l => l.id === x.e[0])!; const i = ls.indexOf(l); x.e = [pid, l.a === ps[i] ? l.b : l.a]; } }
   let id: string;
   if (chamfer) { id = addEnt(sk, { t: 'line', a: ps[0], b: ps[1] }); if (keep || lenDims.length) { addCon(sk, 'dis', [pid, ps[0]], { v: r }); addCon(sk, 'dis', [pid, ps[1]], { v: r }); } }

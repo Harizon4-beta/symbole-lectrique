@@ -20,7 +20,7 @@ describe('exports', () => {
     expect(vol / E.mass().volume).toBeCloseTo(1, 3); save('eq.stl', toSTL(m, true)); const z = to3MF(m, 'Équerre <test>', '#ff8800', true); save('eq.3mf', z); expect(strFromU8(unzipSync(z)['3D/3dmodel.model'])).toContain('unit="millimeter"');
   });
   it('mise en plan PDF', () => {
-    const v = E.project(['front', 'top', 'left', 'iso']); const d: Drawing = { format: 'A4', scale: 0, hidden: true, iso: true, title: 'Équerre de fixation', author: 'Atelier', number: 'EQ-001', date: '25/12/2026', note: 'Ébavurer. Congés non cotés R5.', tolerance: 'ISO 2768-m', dims: [], autoDone: true };
+    const v = E.project(['front', 'top', 'left', 'iso']); const d: Drawing = { format: 'A4', scale: 0, hidden: true, iso: true, title: 'Équerre de fixation', author: 'Atelier', number: 'EQ-001', date: '25/12/2026', note: 'Ébavurer. Congés non cotés R5.', tolerance: 'ISO 2768-m', dims: [] };
     let i = 0; d.dims = autoDims(v, autoScale(d, v), () => 'd' + ++i); const s = buildSheet(d, v, { material: 'PLA', mass: 26.4 }); expect(s.scale).toBe(1); const p = toPDF(s, d.title); save('eq.pdf', p); expect(strFromU8(p.slice(0, 8), true)).toBe('%PDF-1.4');
     save('eq.step', E.exportStep('Équerre'));
   });
