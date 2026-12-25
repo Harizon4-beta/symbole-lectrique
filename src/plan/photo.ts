@@ -12,7 +12,7 @@ export async function photos(p: Project, want: { at: string; shut?: boolean; w: 
   const scene = sceneOf(planOf(p)); let v: View3D; try { v = new View3D(document.createElement('canvas'), true); } catch { return out; }
   try {
     v.load(scene);
-    for (const { at, shut, w, h } of want) { const c = scene.cabs.find((q) => q.key === at); v.set({ open: !shut, cover: false, wires: true, tags: true, only: c ? at : null, pick: 0, dark: false }); v.go(framing(c?.box ?? scene.box, w / h, at ? 0.34 : 0.42, at ? 0.14 : 0.17, 1.06), 0); out.set(shotKey({ at, shut }), v.shot(w, h, type)); }
+    for (const { at, shut, w, h } of want) { const c = scene.cabs.find((q) => q.key === at); v.set({ open: !shut, lid: !!c && !shut, cover: false, wires: true, tags: true, only: c ? at : null, pick: 0, dark: false }); v.go(framing(c?.box ?? scene.box, w / h, at ? 0.34 : 0.42, at ? 0.14 : 0.17, 1.06), 0); out.set(shotKey({ at, shut }), v.shot(w, h, type)); }
   } finally { v.dispose(); }
   return out;
 }

@@ -122,7 +122,7 @@ function starDelta(): Project {
 function twoWay(): Project {
   const b = new Builder('Éclairage va-et-vient');
   b.folio('Éclairage couloir');
-  const src = b.s('src-1pnpe', 400, 50, ''), q = b.s('q-mt1n', 400, 130, 'Q1', { label: 'Éclairage', value: '10 A courbe C' });
+  const src = b.s('src-1pnpe', 400, 50, ''), q = b.s('q-dd2', 400, 130, 'Q1', { label: 'Éclairage', value: '10 A courbe C 30 mA' });
   const s1 = b.s('t-vv', 420, 340, 'S1', { rot: 180, label: 'Entrée' }), s2 = b.s('t-vv', 380, 430, 'S2', { label: 'Palier' }), e = b.s('t-lum', 400, 560, 'E1', { label: 'Couloir', params: { lamp: 'blanc' } });
   b.w('rouge', [src, 0], [q, 0]).w('bleu', [src, 1], [q, 1]).w('rouge', [q, 2], [s1, 2]);
   b.w('noir', [s1, 1], [s2, 0]).w('noir', [s1, 0], [s2, 1]).w('noir', [s2, 2], [e, 0]);
@@ -160,7 +160,7 @@ function plc(): Project {
   const b = new Builder('Automate 24 V DC');
   b.folio('Entrées et sorties');
   const src = b.s('src-1pnpe', 140, 50, ''), q = b.s('q-mt1n', 140, 120, 'Q1', { value: '6 A' }), g = b.s('g-24', 140, 260, 'G1', { value: '24 V 5 A' });
-  b.w('rouge', [src, 0], [q, 0]).w('bleu', [src, 1], [q, 1]).w('rouge', [q, 2], [g, 0]).w('bleu', [q, 3], [g, 1]).w('vertjaune', [src, 2], [g, 2]);
+  b.w('noir', [src, 0], [q, 0]).w('bleu', [src, 1], [q, 1]).w('noir', [q, 2], [g, 0]).w('bleu', [q, 3], [g, 1]).w('vertjaune', [src, 2], [g, 2]);
   const a1 = b.s('a-in', 420, 250, 'A1'), a2 = b.s('a-out', 420, 420, 'A2');
   b.w('bleu', [g, 3], pt(860, 80), [140, 390], [320, 390], [320, 80]);
   b.w('bleu', [g, 4], pt(800, 700), [180, 700]);
@@ -194,7 +194,7 @@ function arduino(): Project {
   b.w('rouge', pt(320, 340), [rp, 0], [200, 340]).w('vert', [rp, 2], [a, 7]).w('noir', [rp, 1], pt(200, 700));
   // Circuit 230 V, sous la place que prend l'image de l'écran en simulation
   const src = b.s('src-1pn', 1020, 270, ''), q = b.s('q-mt1n', 1020, 340, 'Q1', { value: '10 A courbe C' }), e = b.s('t-lum', 1060, 580, 'E1', { rot: 180, params: { lamp: 'blanc' } });
-  b.w('rouge', [src, 0], [q, 0]).w('bleu', [src, 1], [q, 1]).w('rouge', [q, 2], [k1, 4], [1020, 480]).w('bleu', [q, 3], [e, 1]).w('noir', [k1, 3], [e, 0], [980, 460], [980, 610], [1060, 610]);
+  b.w('noir', [src, 0], [q, 0]).w('bleu', [src, 1], [q, 1]).w('noir', [q, 2], [k1, 4], [1020, 480]).w('bleu', [q, 3], [e, 1]).w('noir', [k1, 3], [e, 0], [980, 460], [980, 610], [1060, 610]);
   b.p.progs = lampSketch();
   return b.p;
 }
@@ -240,15 +240,15 @@ function pneumatic(): Project {
   b.w('bleu', [src, 0], [z1, 0], [100, 640]).w('bleu', [z1, 1], [v1, 3], [340, 640]);
 
   const p = b.s('pot-24', 620, 80, '+24V', { rot: 270 }), n = b.s('pot-0', 620, 700, '0V', { rot: 270 });
-  b.w('rouge', [p, 0], pt(1100, 80)).w('bleu', [n, 0], pt(1100, 700));
+  b.w('bleu', [p, 0], pt(1100, 80)).w('bleu', [n, 0], pt(1100, 700));
   const stop = b.s('bp-nc', 740, 100, 'S2', { label: 'Arrêt' }), go = b.s('bp-no', 740, 200, 'S1', { label: 'Départ cycle' }), in_ = b.s('b-mag-no', 740, 290, 'B1', { label: 'Tige rentrée' });
   const end = b.s('k-nc', 740, 400, 'KA2'), ka1 = b.s('ka-coil', 740, 570, 'KA1', { label: 'Cycle' }), hold = b.s('k-no', 850, 240, 'KA1', { terms: { 0: '13', 1: '14' } });
-  b.w('rouge', pt(740, 80), [stop, 0]).w('rouge', [stop, 1], [go, 0]).w('rouge', [go, 1], [in_, 0]).w('rouge', [in_, 1], [end, 0]).w('rouge', [end, 1], [ka1, 0]).w('bleu', [ka1, 1], pt(740, 700));
-  b.w('rouge', pt(740, 180), [hold, 0], [850, 180]).w('rouge', [hold, 1], pt(740, 370), [850, 370]);
+  b.w('bleu', pt(740, 80), [stop, 0]).w('bleu', [stop, 1], [go, 0]).w('bleu', [go, 1], [in_, 0]).w('bleu', [in_, 1], [end, 0]).w('bleu', [end, 1], [ka1, 0]).w('bleu', [ka1, 1], pt(740, 700));
+  b.w('bleu', pt(740, 180), [hold, 0], [850, 180]).w('bleu', [hold, 1], pt(740, 370), [850, 370]);
   const out = b.s('b-mag-no', 960, 400, 'B2', { label: 'Tige sortie' }), ka2 = b.s('ka-coil', 960, 570, 'KA2', { label: 'Retour' });
-  b.w('rouge', pt(960, 80), [out, 0]).w('rouge', [out, 1], [ka2, 0]).w('bleu', [ka2, 1], pt(960, 700));
+  b.w('bleu', pt(960, 80), [out, 0]).w('bleu', [out, 1], [ka2, 0]).w('bleu', [ka2, 1], pt(960, 700));
   const k = b.s('k-no', 1100, 400, 'KA1', { terms: { 0: '23', 1: '24' } }), yv = b.s('y-dist', 1100, 570, 'YV1', { label: 'Sortie' });
-  b.w('rouge', pt(1100, 80), [k, 0]).w('rouge', [k, 1], [yv, 0]).w('bleu', [yv, 1], pt(1100, 700));
+  b.w('bleu', pt(1100, 80), [k, 0]).w('bleu', [k, 1], [yv, 0]).w('bleu', [yv, 1], pt(1100, 700));
   return b.p;
 }
 
@@ -283,28 +283,28 @@ function hydraulic(): Project {
 
 /** Arrêt d'urgence et barrière immatérielle, chacun sur son module Preventa : leurs sorties en série tiennent deux contacteurs. */
 function safety(): Project {
-  const b = new Builder('Sécurité machine'), R = 'rouge' as const, B = 'bleu' as const;
+  const b = new Builder('Sécurité machine'), B = 'bleu' as const;
   b.folio('Puissance');
   const src = b.s('src-3pnpe', 200, 50, ''), q1 = b.s('q-gv', 200, 160, 'Q1', { label: 'Presse', value: '4 à 6,3 A' }), m = b.s('m-3', 200, 570, 'M1', { label: 'Presse', value: '2,2 kW' });
   const k1 = b.s('km-3p', 200, 310, 'KM1', { label: 'Sécurité 1' }), k2 = b.s('km-3p', 200, 430, 'KM2', { label: 'Sécurité 2' });
   b.poles(N3, src, 0, q1, 0).poles(N3, q1, 3, k1, 0).poles(N3, k1, 3, k2, 0).poles(N3, k2, 3, m, 0).w('vertjaune', [src, 4], [m, 3], [360, 530], [320, 530]);
   const q2 = b.s('q-mt1n', 640, 190, 'Q2', { label: 'Commande', value: '6 A courbe C' }), g1 = b.s('g-24', 640, 350, 'G1', { value: '2,5 A' });
   b.w(N3, pt(200, 110), [q2, 0], [640, 110]).w(B, [src, 3], [q2, 1], [320, 130], [680, 130]).w(N3, [q2, 2], [g1, 0]).w(B, [q2, 3], [g1, 1]).w('vertjaune', pt(360, 320), [g1, 2], [720, 320]);
-  b.w(R, [g1, 3], [b.s('link', 640, 540, '+24V'), 0]).w(B, [g1, 4], [b.s('link', 680, 540, '0V'), 0]);
+  b.w(B, [g1, 3], [b.s('link', 640, 540, '+24V'), 0]).w(B, [g1, 4], [b.s('link', 680, 540, '0V'), 0]);
 
   b.folio("Arrêt d'urgence");
   railsDC(b, -110, 240, -90, 200, true);
   const ks1 = stopUnit(b, 200);
   safeFeed(b, ks1);
-  b.w(R, [ks1, 11], [b.s('link', 240, 420, 'AU1'), 0]).w(R, [ks1, 13], [b.s('link', 280, 420, 'AU2'), 0]).shift(420, 90);
+  b.w(B, [ks1, 11], [b.s('link', 240, 420, 'AU1'), 0]).w(B, [ks1, 13], [b.s('link', 280, 420, 'AU2'), 0]).shift(420, 90);
 
   b.folio('Barrière immatérielle');
   railsDC(b, -230, 320, 600, 260, true);
   const ks2 = lightUnit(b, 260, { ks: 'KS2', reset: 'S3', rank: 3 }), h1 = b.s('h-lamp', 600, 530, 'H1', { label: 'Barrière active', params: { lamp: 'vert' } });
   // Sans l'arrêt d'urgence réarmé, rien n'arrive sur 13 et 23.
-  b.w(R, [b.s('link', 240, 220, 'AU1', { rot: 180 }), 0], [ks2, 10]).w(R, [b.s('link', 280, 220, 'AU2', { rot: 180 }), 0], [ks2, 12]);
+  b.w(B, [b.s('link', 240, 220, 'AU1', { rot: 180 }), 0], [ks2, 10]).w(B, [b.s('link', 280, 220, 'AU2', { rot: 180 }), 0], [ks2, 12]);
   safeCoils(b, ks2, 420);
-  b.w(R, pt(320, 0), [ks2, 14]).w(R, [ks2, 15], [h1, 0], [320, 440], [600, 440]).w(B, [h1, 1], pt(600, 610)).shift(380, 80);
+  b.w(B, pt(320, 0), [ks2, 14]).w(B, [ks2, 15], [h1, 0], [320, 440], [600, 440]).w(B, [h1, 1], pt(600, 610)).shift(380, 80);
   return b.p;
 }
 
@@ -313,7 +313,7 @@ export const TEMPLATES: Template[] = [
   { id: 'reverse', name: 'Inversion de sens', desc: 'Deux contacteurs verrouillés', tag: 'Industriel', make: reverse },
   { id: 'star', name: 'Étoile-triangle', desc: 'Démarrage temporisé, moteur 6 bornes', tag: 'Industriel', make: starDelta },
   { id: 's7-ladder', name: 'S7-1200 en Ladder', desc: 'Convoyeur, comptage, programme simulé', tag: 'Automate', folio: 1, make: s7Ladder },
-  { id: 's7-grafcet', name: 'S7-1200 en GRAFCET', desc: 'Perçage à deux vérins, cycle simulé', tag: 'Automate', make: s7Grafcet },
+  { id: 's7-grafcet', name: 'S7-1200 en GRAFCET', desc: 'Perçage à deux vérins, boîte à boutons, cycle simulé', tag: 'Automate', make: s7Grafcet },
   { id: 'safety', name: 'Sécurité machine', desc: 'Arrêt d’urgence, barrière, modules Preventa', tag: 'Sécurité', folio: 1, make: safety },
   { id: 'plc', name: 'Automate 24 V DC', desc: 'Entrées et sorties TOR', tag: 'Industriel', make: plc },
   { id: 'pneumatic', name: 'Vérin pneumatique', desc: 'Distributeur, capteurs, cycle par relais', tag: 'Pneumatique', make: pneumatic },

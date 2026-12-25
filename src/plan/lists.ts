@@ -1,7 +1,8 @@
 import { ALL_WIRE_COLORS } from '../model/colors';
 import { fr } from './catalog';
+import { isPad } from './enclosures';
 import type { Cabinet, Item, Plan } from './layout';
-import { coreText, type Cable, type LinkNet } from './links';
+import { coreText, type Cable, type Core, type LinkNet } from './links';
 import type { Strand, Tip } from './route';
 
 /* Carnets de l'implantation : fils à couper, câbles et borniers. Ils servent à l'écran, au dossier PDF et aux fichiers CSV. */
@@ -25,7 +26,9 @@ export const WIRE_HEAD = ['Coffret', 'Fil', 'Couleur', 'Section (mm²)', 'De', '
 export const wireRows = (o: Plan): string[][] => o.cabs.flatMap((c) => c.strands.filter((s) => !s.cable).sort((a, b) => order.compare(a.name || '~', b.name || '~')).map((s) => [c.tag, s.name, colorName(s), fr(s.mm2), tipText(s.a), tipText(s.b), metres(s.len), ROLE[s.kind]]));
 
 export const CABLE_HEAD = ['Câble', 'De', 'Vers', 'Composition (mm²)', 'Diamètre (mm)', 'Presse-étoupe', 'Conducteurs', 'Fonction'];
-export const cableRows = (o: Plan): string[][] => o.links.cables.map((k) => [k.id, nameOf(o, k.feed ? k.to : k.from), nameOf(o, k.feed ? k.from : k.to), k.text, fr(k.od), k.gland, k.cores.map(coreText).join(', '), k.name]);
+/** Conducteur d'un câble. Une boîte à boutons, en matière isolante, n'a pas de terre où raccorder le vert/jaune. */
+export const coreName = (o: Plan, k: Cable, c: Core) => `${coreText(c)}${c.kind === 'pe' && o.cabs.some((x) => isPad(x) && (x.key === k.from || x.key === k.to)) ? ' (isolé, en attente)' : ''}`;
+export const cableRows = (o: Plan): string[][] => o.links.cables.map((k) => [k.id, nameOf(o, k.feed ? k.to : k.from), nameOf(o, k.feed ? k.from : k.to), k.text, fr(k.od), k.gland, k.cores.map((c) => coreName(o, k, c)).join(', '), k.name]);
 
 /** Raccordement à l'autre bout du câble. */
 function farEnd(o: Plan, k: Cable, here: string, net: LinkNet | undefined, pe: boolean): string {

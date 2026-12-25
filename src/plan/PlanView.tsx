@@ -8,6 +8,7 @@ import { closePlan, colorWires, setPlan, setSize } from '../store/plan';
 import { Segmented } from '../ui/bits';
 import { BrandChoice } from '../ui/panels';
 import { fr } from './catalog';
+import { isPad } from './enclosures';
 import { Elevation, Front, outline, textOf } from './Front';
 import { framing, has3d, View3D, type Cam } from './gl';
 import { planOf, type Cabinet, type Item, type Plan } from './layout';
@@ -51,12 +52,14 @@ function useDark() {
   return d;
 }
 
-interface Show { open: boolean; cover: boolean; wires: boolean; tags: boolean }
+interface Show { open: boolean; lid: boolean; cover: boolean; wires: boolean; tags: boolean }
 const YAW = 0.42, PITCH = 0.17;
+/** Ce qui ferme un coffret : le couvercle d'une boîte à boutons, qui a son propre réglage, ou une porte. */
+const leafOf = (s: Scene, key: string): 'lid' | 'open' => (s.cabs.some((q) => q.key === key && isPad(q.c)) ? 'lid' : 'open');
 /** Vue 3D. Un toucher choisit un appareil, un fil ou un coffret ; un second au même endroit rapproche. */
 function Relief({ scene, at, show, setShow, pick, aim, onPick, onCab, fail }: { scene: Scene; at: string; show: Show; setShow: (s: Partial<Show>) => void; pick: number; /** demande de cadrage sur l'élément choisi */ aim: number; onPick: (id?: string) => void; onCab: (key: string) => void; fail: () => void }) {
   const host = useRef<HTMLDivElement>(null), view = useRef<View3D | null>(null), dark = useDark(), first = useRef(true), tidy = useRef(true), now = useRef({ scene, at }); now.current = { scene, at };
-  const box = (key: string) => now.current.scene.cabs.find((c) => c.key === key)?.box, frame = useCallback((ms = 420, yaw = YAW, pitch = PITCH) => { const v = view.current, e = host.current; if (v && e) { tidy.current = true; v.go(framing(box(now.current.at) ?? now.current.scene.box, e.clientWidth / Math.max(1, e.clientHeight), yaw, pitch, 1.16), ms); } }, []);
+  const box = (key: string) => now.current.scene.cabs.find((c) => c.key === key)?.box, frame = useCallback((ms = 420, yaw = YAW, pitch = PITCH) => { const v = view.current, e = host.current; if (v && e) { tidy.current = true; v.go(framing(box(now.current.at) ?? now.current.scene.box, e.clientWidth / Math.max(1, e.clientHeight), yaw, pitch, Math.min(1.45, Math.max(1.16, e.clientHeight / Math.max(1, e.clientHeight - 150)))), ms); } }, []);
   useEffect(() => {
     const c = document.createElement('canvas'), e = host.current!; e.prepend(c); let v: View3D; try { v = new View3D(c); } catch { c.remove(); fail(); return; }
     view.current = v; first.current = true; const o = new ResizeObserver(() => { if (tidy.current) frame(0, v.goal.yaw, v.goal.pitch); else v.resize(); }); o.observe(c); v.onDraw = () => { if (e.dataset.ready !== '1') e.dataset.ready = '1'; };
@@ -69,21 +72,22 @@ function Relief({ scene, at, show, setShow, pick, aim, onPick, onCab, fail }: { 
   useEffect(() => { view.current?.set({ ...show, pick, dark }); }, [show, pick, dark]);
   // Élément choisi dans une liste : la vue s'en approche.
   useEffect(() => {
-    const v = view.current, e = host.current, s = now.current.scene; if (!aim || !v || !e || !pick) return; const p = s.picks.find((q) => s.ids.get(q.item.id) === pick), n = pick - WIRE0; let b = p?.box;
+    const v = view.current, e = host.current, s = now.current.scene; if (!aim || !v || !e || !pick) return; const p = s.picks.find((q) => s.ids.get(q.item.id) === pick), n = pick - WIRE0, part = leafOf(s, p?.cab ?? ''); let b = p?.box;
     if (!b && n >= 0) { let i = n; for (const c of s.cabs) { const w = c.c.strands[i]; if (w) { const l = [...w.pts, ...(w.door ?? [])]; if (l.length) { const x = l.map((q) => q[0] + c.m[3]), y = l.map((q) => c.m[7] - q[1]), z = l.map((q) => q[2] + c.m[11]); b = { min: [Math.min(...x), Math.min(...y), Math.min(...z)], max: [Math.max(...x), Math.max(...y), Math.max(...z)] }; } break; } i -= c.c.strands.length; if (i < 0) break; } }
-    if (!b) return; const door = p?.door && show.open, w = Math.max(160, b.max[0] - b.min[0], b.max[1] - b.min[1]); if (door) setShow({ open: false }); const g = framing({ min: [b.min[0] - w * 0.35, b.min[1] - w * 0.35, b.min[2]], max: [b.max[0] + w * 0.35, b.max[1] + w * 0.35, b.max[2]] }, e.clientWidth / Math.max(1, e.clientHeight), door ? 0.25 : v.cam.yaw, v.cam.pitch, 1.25); tidy.current = false; v.go(g);
+    if (!b) return; const door = p?.door && show[part], w = Math.max(160, b.max[0] - b.min[0], b.max[1] - b.min[1]); if (door) setShow({ [part]: false }); const g = framing({ min: [b.min[0] - w * 0.35, b.min[1] - w * 0.35, b.min[2]], max: [b.max[0] + w * 0.35, b.max[1] + w * 0.35, b.max[2]] }, e.clientWidth / Math.max(1, e.clientHeight), door ? 0.25 : v.cam.yaw, v.cam.pitch, 1.25); tidy.current = false; v.go(g);
   }, [aim]);
   const front = useRef(false), hand: Hand = {
     move: (dx, dy, pan) => { front.current = tidy.current = false; if (pan) view.current?.pan(dx, dy); else view.current?.orbit(dx, dy); }, zoom: (k, x, y) => { tidy.current = false; view.current?.zoom(k, x, y); },
-    tap: (x, y) => { const h = view.current?.hit(x, y); if (h?.pick) onPick(h.pick.item.id); else if (h?.wire !== undefined) onPick(`fil|${h.wire}`); else if (h?.cab && h.cab !== now.current.at) onCab(h.cab); else if (h?.cab && !show.open && scene.cabs.find((c) => c.key === h.cab)?.c.enc) setShow({ open: true }); else onPick(); },
+    tap: (x, y) => { const h = view.current?.hit(x, y); if (h?.pick) onPick(h.pick.item.id); else if (h?.wire !== undefined) onPick(`fil|${h.wire}`); else if (h?.cab && h.cab !== now.current.at) onCab(h.cab); else if (h?.cab && !show[leafOf(scene, h.cab)] && scene.cabs.find((c) => c.key === h.cab)?.c.enc) setShow({ [leafOf(scene, h.cab)]: true }); else onPick(); },
     twice: (x, y) => { const v = view.current, h = v?.hit(x, y), b = h?.pick?.box; if (v && b) { const e = host.current!, c = framing(b, e.clientWidth / Math.max(1, e.clientHeight), v.cam.yaw, v.cam.pitch, 2.6); tidy.current = false; v.go(c); } else if (h?.cab) { onCab(h.cab); frame(); } else frame(); },
   };
+  const leaf = leafOf(scene, at), ajar = show[leaf];
   useHand(host, hand);
   useEffect(() => { planApi.current = { zoom: (k) => { const e = host.current; tidy.current = false; view.current?.zoom(k, (e?.clientWidth ?? 0) / 2, (e?.clientHeight ?? 0) / 2); }, fit: () => { front.current = false; frame(); }, shot: () => { const e = host.current!, r = e.clientWidth / Math.max(1, e.clientHeight), w = r > 1 ? 2400 : Math.round(2400 * r); return view.current!.shot(w, Math.round(w / r)); } }; return () => { planApi.current = null; }; }, [frame]);
   return (
     <div className="plan-c" ref={host} data-testid="plan-3d" role="img" tabIndex={0} aria-label="Vue 3D de l’implantation" onKeyDown={keys(hand.move, (k) => planApi.current?.zoom(k))}>
       <div className="view-b" role="toolbar" aria-label="Affichage" onPointerDown={(e) => e.stopPropagation()}>
-        <Toggle on={show.open} icon={show.open ? DoorOpen : DoorClosed} name="Portes" id="open" set={(v) => setShow({ open: v })} />
+        <Toggle on={ajar} icon={ajar ? DoorOpen : DoorClosed} name={leaf === 'lid' ? 'Couvercle' : 'Portes'} id="open" set={(v) => setShow({ lid: false, [leaf]: v })} />
         <Toggle on={show.wires} icon={CableIcon} name="Fils" id="wires" set={(v) => setShow({ wires: v })} />
         <Toggle on={show.cover} icon={Rows3} name="Goulottes" id="cover" set={(v) => setShow({ cover: v })} title="Couvercles des goulottes" />
         <Toggle on={show.tags} icon={Tag} name="Repères" id="tags" set={(v) => setShow({ tags: v })} />
@@ -116,6 +120,7 @@ function Flat({ o, scene, at, door, dims, tags, pick, aim, onPick, onCab, bar }:
 const mm2 = (n: number) => `${fr(n)} mm²`, long = (mm: number) => `${metres(mm)} m`, dot = (s: { hex: string; kind: string }): CSSProperties => ({ background: s.kind === 'pe' ? 'linear-gradient(90deg,#1c9a45 50%,#f2d000 50%)' : s.hex });
 /** Conducteurs d'un coffret avec leur numéro d'ordre dans la scène. */
 const strandsOf = (o: Plan) => { let n = 0; return new Map(everyCab(o).map((c) => { const l = c.strands.map((s, i) => ({ s, n: n + i, c })); n += c.strands.length; return [c.key, l] as const; })); };
+const wireOf = (l: ReturnType<typeof strandsOf>, id = '') => (id.startsWith('fil|') ? [...l.values()].flat().find((w) => w.n === Number(id.slice(4))) : undefined);
 type Wired = { s: Strand; n: number; c: Cabinet };
 const WireRow = ({ w, on, from, go }: { w: Wired; on?: boolean; /** appareil depuis lequel on lit le fil */ from?: Item; go: (id: string) => void }) => { const back = !!from && w.s.b.ids.some((i) => from.ids.includes(i)) && !w.s.a.ids.some((i) => from.ids.includes(i)), [a, b] = back ? [w.s.b, w.s.a] : [w.s.a, w.s.b]; return <button className={`vrow${on ? ' on' : ''}`} data-wire={w.n} onClick={() => go(`fil|${w.n}`)}><i className="dot" style={dot(w.s)} /><span><b>{from ? `${a.n || a.tag} vers ${tipText(b)}` : `${tipText(a)} vers ${tipText(b)}`}</b><small>{mm2(w.s.mm2)} · {ROLE[w.s.kind]}{w.s.name ? ` · fil ${w.s.name}` : ''}{w.s.cable ? ` · câble ${w.s.cable.id}` : ` · ${long(w.s.len)}`}</small></span></button>; };
 const CableRow = ({ o, k, on, go }: { o: Plan; k: Cable; on?: boolean; go: (id: string) => void }) => <button className={`vrow${on ? ' on' : ''}`} data-cable={k.id} onClick={() => go(`câble|${k.id}`)}><i className="dot" style={{ background: k.cores.some((c) => c.kind === 'ph') ? '#30353a' : '#8b939d' }} /><span><b>{k.id} : {nameOf(o, k.feed ? k.to : k.from)} vers {nameOf(o, k.feed ? k.from : k.to)}</b><small>{k.text} mm² · Ø {fr(k.od)} mm · presse-étoupe {k.gland}{k.name ? ` · ${k.name}` : ''}</small></span></button>;
@@ -200,13 +205,13 @@ export function PlanView({ p, onExport }: { p: Project; onExport: () => void }) 
   const at0 = useApp((s) => s.plan!.at), pick0 = useApp((s) => s.plan!.pick), wantFlat = useApp((s) => !!s.plan!.flat), [no3d, setNo3d] = useState(() => !has3d()), flat = wantFlat || no3d;
   const o = planOf(p), scene = useMemo(() => sceneOf(o), [o]), all = useMemo(() => checks(o), [o]), wires = useMemo(() => strandsOf(o), [o]), at = scene.cabs.some((c) => c.key === at0) ? at0 : '', cab = scene.cabs.find((c) => c.key === at)?.c;
   const host = useRef<HTMLElement>(null), { w: W, h: H } = useSize(host), wide = W >= 880 || (W >= 620 && H < 520), [side, setSide] = useState<boolean | null>(null), open = side ?? (wide && H >= 420), [aim, setAim] = useState(0);
-  const [show, set] = useState<Show>({ open: true, cover: false, wires: true, tags: true }), setShow = useCallback((s: Partial<Show>) => set((q) => ({ ...q, ...s })), []), [door, setDoor] = useState(false), [dims, setDims] = useState(true);
+  const [show, set] = useState<Show>({ open: true, lid: false, cover: false, wires: true, tags: true }), setShow = useCallback((s: Partial<Show>) => set((q) => ({ ...q, ...s })), []), [door, setDoor] = useState(false), [dims, setDims] = useState(true);
   // L'élément choisi peut avoir disparu après une annulation.
   const item = useMemo(() => { if (!pick0 || pick0.includes('|') && /^(fil|câble)\|/.test(pick0)) return undefined; for (const c of scene.cabs) for (const i of c.c.items) if (i.id === pick0) return { i, c: c.c }; for (const c of scene.cabs) for (const i of c.c.items) if (i.ids.includes(pick0)) return { i, c: c.c }; return undefined; }, [pick0, scene]);
-  const wire = pick0?.startsWith('fil|') ? [...wires.values()].flat().find((w) => w.n === Number(pick0.slice(4))) : undefined, cable = pick0?.startsWith('câble|') ? o.links.cables.find((k) => `câble|${k.id}` === pick0) : undefined, num = item ? scene.ids.get(item.i.id) ?? 0 : wire ? WIRE0 + wire.n : cable ? scene.ids.get(pick0!) ?? 0 : 0;
+  const wire = wireOf(wires, pick0), cable = pick0?.startsWith('câble|') ? o.links.cables.find((k) => `câble|${k.id}` === pick0) : undefined, num = item ? scene.ids.get(item.i.id) ?? 0 : wire ? WIRE0 + wire.n : cable ? scene.ids.get(pick0!) ?? 0 : 0;
   const fail = useCallback(() => { setNo3d(true); toast('La 3D n’est pas disponible sur cet appareil : voici le plan coté'); }, []), onPick = useCallback((id?: string) => { setPlan({ pick: id }); if (id) setSide(true); }, []), onCab = useCallback((key: string) => setPlan({ at: key, pick: undefined }), []);
   /** Choix dans une liste : la vue se rend à l'élément. Un fil ne se voit qu'en 3D. */
-  const go = useCallback((id: string) => { const f = /^(fil|câble)\|/.test(id); setPlan({ pick: id, ...(f && !no3d ? { flat: false } : {}) }); if (f) setShow({ wires: true, ...(id.startsWith('fil') ? { open: true } : {}) }); setAim((n) => n + 1); }, [no3d, setShow]);
+  const go = useCallback((id: string) => { const f = /^(fil|câble)\|/.test(id), w = wireOf(wires, id); setPlan({ pick: id, ...(f && !no3d ? { flat: false } : {}) }); if (f) setShow({ wires: true, ...(w ? { [leafOf(scene, w.c.key)]: true } : {}) }); setAim((n) => n + 1); }, [no3d, scene, wires, setShow]);
   const look = useCallback((ids: string[]) => { const i = everyCab(o).flatMap((c) => c.items).find((q) => q.ids.some((x) => ids.includes(x))); if (i) { setDoor(i.on === 'door'); go(i.id); } }, [o, go]);
   // Symbole venu du folio : la vue s'ouvre sur lui.
   const asked = useRef(false); useEffect(() => { if (!asked.current && item) { asked.current = true; setSide(true); const t = setTimeout(() => setAim((n) => n + 1), 60); return () => clearTimeout(t); } asked.current = true; }, []);

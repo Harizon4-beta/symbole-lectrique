@@ -59,6 +59,12 @@ try {
       await app.locator('.toast', { hasText: `l’archive ${name}` }).waitFor();
     }
   }
+  // La vue 3D se dessine dans le cadre isolé, et ses images passent dans le PDF.
+  await app.locator('.modal [aria-label=Fermer]').tap(); await app.locator('.home-b').tap(); await app.locator('[data-template=hydraulic]').tap(); await app.locator('[data-panel=plan]').tap();
+  await app.locator('[data-testid=plan-3d][data-ready="1"]').waitFor({ timeout: 30000 }); if (shots) await page.screenshot({ path: `${shots}/single-3d.png` });
+  await app.locator('[data-testid=plan-export]').tap(); await app.locator('[data-export=plans]').tap();
+  await frame().waitForFunction(() => window.__files.some((x) => x.name.endsWith('-implantation.pdf')), undefined, { timeout: 40000 });
+  assert.ok((await frame().evaluate(() => window.__files)).at(-1).size > 100000, 'plans d’implantation avec leurs images');
   // Un croquis se compile et tourne dans le cadre isolé.
   await app.locator('.modal [aria-label=Fermer]').tap(); await app.locator('.home-b').tap(); await app.locator('[data-template=lights]').tap(); await app.locator('[data-testid=sim]').tap();
   await app.locator('.tabs [role=tab]', { hasText: 'A1 Code' }).tap(); await app.locator('[data-testid=serial]', { hasText: 'Phase' }).waitFor({ timeout: 12000 });
@@ -67,7 +73,7 @@ try {
   await frame().evaluate(() => { window.__refus = 'host_unavailable'; });
   await app.locator('[data-export=ino]').tap(); await app.locator('.toast', { hasText: 'dans un navigateur' }).waitFor();
   const files = await frame().evaluate(() => window.__files);
-  assert.equal(files.length, 8);
+  assert.equal(files.length, 9);
   assert.ok(files.every((f) => f.size > 100), JSON.stringify(files));
   assert.equal(files[0].head, '%PDF-');
   // Nouvel appareil : base locale vide, copie en ligne conservée.

@@ -256,6 +256,21 @@ async function complet() {
     await key(4); await back();
     assert.ok(await box('.modal'), 'la fenêtre d’export est restée ouverte');
   });
+  await scenario('implantation : vue 3D au doigt, plan coté, plans en PDF', async () => {
+    await key(4); await tap('[data-panel=plan]');
+    // Un émulateur dessine la 3D sans carte graphique ; une tablette sans WebGL 2 montre le plan coté.
+    const vue = await until(() => js(() => (document.querySelector('[data-testid=plan-3d][data-ready="1"]') ? '3D' : document.querySelector('[data-testid=plan-2d]') ? 'plan coté' : '')), 'implantation', 60000);
+    console.log(`   vue ${vue}, ${await js(() => { const g = document.createElement('canvas').getContext('webgl2'), x = g?.getExtension('WEBGL_debug_renderer_info'); return g ? g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER) : 'sans WebGL 2'; })}`);
+    await sleep(1500); await shot('16-implantation');
+    if (vue === '3D') { const r = await js(() => { const b = document.querySelector('[data-testid=plan-3d]').getBoundingClientRect(); return { x: b.x + b.width * 0.35, y: b.y + b.height * 0.5 }; }); await drag(r, { x: r.x + 160, y: r.y + 20 }); await sleep(1500); await shot('17-tourner'); }
+    await tap('[data-at="+AR1"]'); await until(async () => /Coffret principal/.test(await text('[data-testid=plan-sheet] h2')), 'fiche du coffret'); await sleep(1500); await shot('18-coffret');
+    await tap('[role=radio]', 'Plan coté'); await until(() => box('[data-testid=plan-2d] [data-item]'), 'plan coté'); await shot('19-plan-cote');
+    await tap('[data-testid=plan-export]'); await tap('[data-export=plans]');
+    const msg = await until(async () => { const t = await text('.toast span'); return t.includes('-implantation.pdf') && t; }, 'plans d’implantation', 60000), local = join(shots, 'implantation.pdf');
+    adb('pull', `/sdcard/Download/${msg.replace(/ enregistré.*/, '')}`, local); const b = readFileSync(local).toString('latin1'), n = (b.match(/\/Type \/Page\b/g) ?? []).length, i = (b.match(/\/Subtype \/Image/g) ?? []).length;
+    console.log(`   ${n} pages, ${i} images 3D, ${Math.round(b.length / 1024)} Ko`); assert.ok(b.startsWith('%PDF') && n >= 4, `${n} pages`); if (vue === '3D') assert.ok(i >= 2, `${i} images`);
+    await key(4); await key(4); await until(() => box('.canvas'), 'retour au schéma'); await tap('[data-testid=export]');
+  });
   await scenario('touche Retour : fermer, revenir à l’accueil, rendre la main', async () => {
     await key(4); assert.equal(await box('.modal'), null);
     await key(4); assert.match(await text('.toast'), /accueil/);

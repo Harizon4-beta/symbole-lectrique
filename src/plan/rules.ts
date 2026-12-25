@@ -1,5 +1,6 @@
 import type { Project, WireColor } from '../model/types';
 import { fr } from './catalog';
+import { isPad } from './enclosures';
 import type { Cabinet, Item, Plan } from './layout';
 import type { LinkNet, WireKind } from './links';
 
@@ -12,21 +13,26 @@ const up = (c: Cabinet, i: Item, at = 0.5) => c.base + c.h - i.y - i.h * at, m =
 const WANT: Record<WireKind, { name: string; ok: WireColor[] }> = { ph: { name: 'noir', ok: ['noir', 'marron', 'gris', 'orange'] }, n: { name: 'bleu clair', ok: ['bleu'] }, ac: { name: 'rouge', ok: ['rouge', 'orange'] }, dc: { name: 'bleu', ok: ['bleu', 'orange'] }, pe: { name: 'vert/jaune', ok: ['vertjaune'] } };
 const WHAT: Record<WireKind, string> = { ph: 'puissance', n: 'neutre', ac: 'commande en alternatif', dc: 'commande en continu', pe: 'terre' };
 /** Module électronique : ses cordons de liaison n'ont pas de couleur imposée. */
-const isToy = (f: LinkNet['ends'][number]['f']) => f.g.m.def?.cat === 'electro';
+const isToy = (f: Plan['fits'][number]) => f.g.m.def?.cat === 'electro';
 /** Couleur conforme ; le commun « 0 V » reste admis en bleu, le primaire d'un transformateur en rouge. */
 export const wellColored = (o: LinkNet) => !o.color || WANT[o.kind].ok.includes(o.color) || (o.kind === 'ac' && o.color === 'bleu' && /^(0\s?V|N\b)/i.test(o.name)) || (o.kind === 'ph' && o.color === 'rouge' && o.ends.some((e) => e.f?.product.look === 'transfo')) || (o.kind !== 'pe' && o.color !== 'vertjaune' && o.ends.some((e) => isToy(e.f)));
 
+/** Montage d'électronique : sa très basse tension suit d'autres habitudes, rouge pour le plus et noir pour le moins. */
+const isBench = (fits: Plan['fits']) => fits.filter(isToy).length * 2 > fits.length;
+const isToyNet = (o: LinkNet) => o.kind === 'dc' && o.color !== 'vertjaune';
 /** Dans un bâtiment, seuls le bleu clair et le vert/jaune sont réservés. */
-const suits = (o: LinkNet, home: boolean) => (home && o.kind !== 'pe' && o.color !== 'vertjaune' ? !o.color || (o.kind === 'n') === (o.color === 'bleu') : wellColored(o));
+const suits = (o: LinkNet, { homely: home, fits }: Pick<Plan, 'homely' | 'fits'>) => (home && o.kind !== 'pe' && o.color !== 'vertjaune' ? !o.color || (o.kind === 'n') === (o.color === 'bleu') : wellColored(o) || (isToyNet(o) && isBench(fits)));
 /** Fils à recolorer pour suivre le code usuel. Rend le même projet s'il n'y a rien à changer. */
-export function recolor(p: Project, { links, net, homely: home }: Plan): { p: Project; n: number } {
+export function recolor(p: Project, plan: Plan): { p: Project; n: number } {
+  const { links, net, homely: home } = plan;
   const by = new Map(links.nets.map((o) => [net.uf.find(o.root), o])); let n = 0;
-  const folios = p.folios.map((f) => { let hit = false; const wires = f.wires.map((w) => { const at = net.wires.get(w.id), o = at === undefined ? undefined : by.get(net.uf.find(at)); if (!o || suits({ ...o, color: w.color }, home)) return w; hit = true; n++; return { ...w, color: home && o.kind !== 'pe' && o.kind !== 'n' ? ('rouge' as const) : WANT[o.kind].ok[0] }; }); return hit ? { ...f, wires } : f; });
+  const folios = p.folios.map((f) => { let hit = false; const wires = f.wires.map((w) => { const at = net.wires.get(w.id), o = at === undefined ? undefined : by.get(net.uf.find(at)); if (!o || suits({ ...o, color: w.color }, plan)) return w; hit = true; n++; return { ...w, color: home && o.kind !== 'pe' && o.kind !== 'n' ? ('rouge' as const) : WANT[o.kind].ok[0] }; }); return hit ? { ...f, wires } : f; });
   return { p: n ? { ...p, folios } : p, n };
 }
 
 /** Contrôle d'une implantation. Les seuils viennent des NF EN 60204-1, NF EN IEC 61439-1 et NF C 15-100 ; ils sont indicatifs. */
-export function checks({ cabs, links, fits, net, homely: home }: Plan): Check[] {
+export function checks(plan: Plan): Check[] {
+  const { cabs, links, fits, net, homely: home } = plan;
   const out: Check[] = [], say = (box: string, level: Check['level'], text: string, norm?: string, ids?: string[], color = false) => out.push({ box, level, text, ...(norm ? { norm } : {}), ...(ids?.length ? { ids } : {}), ...(color ? { color } : {}) }), main = cabs[0];
   for (const c of cabs) {
     const e = c.enc, on = (...k: Item['on'][]) => c.items.filter((i) => k.includes(i.on)), gear = on('rail', 'plate'), dev = gear.filter((i) => i.look !== 'term' && i.look !== 'bar'), bench = dev.every((i) => /^(pcb|part|case)$/.test(i.look)), door = on('door').filter((i) => !i.id.endsWith('|poignée')), knob = c.items.find((i) => i.id.endsWith('|poignée')), terms = gear.filter((i) => i.look === 'term');
@@ -45,6 +51,7 @@ export function checks({ cabs, links, fits, net, homely: home }: Plan): Check[] 
     if (knob) { const h = up(c, knob); say(c.key, h > 1900 || h < 600 ? 'warn' : 'ok', `Poignée du sectionneur ${knob.tag} à ${m(h)} du sol (0,6 à 1,9 m, 1,7 m conseillé).`, 'NF EN 60204-1, § 5.3.4', knob.ids); }
     if (door.length && e.kind !== 'desk') { const bad = door.filter((i) => up(c, i) < 600 || up(c, i) > 2000); say(c.key, bad.length ? 'warn' : 'ok', bad.length ? `${top(bad)} : organes de service à placer entre 0,6 et 2 m du sol.` : `Commandes et voyants ${span(door)} du sol.`, 'NF EN 60204-1, § 10.1.2'); }
     const stop = door.filter((i) => i.look === 'mush' && i.col !== 'noir'); if (stop.length && e.kind !== 'desk') { const bad = stop.filter((i) => up(c, i) < 800 || up(c, i) > 1600); say(c.key, bad.length ? 'info' : 'ok', bad.length ? `${top(bad)} : arrêt d’urgence à rapprocher de la zone 0,8 à 1,6 m.` : `Arrêt d’urgence ${top(stop)} à portée de main, entre 0,8 et 1,6 m.`, 'NF EN IEC 61439-1, § 8.5.5', stop.flatMap((i) => i.ids)); }
+    const idle = isPad(c) ? links.cables.filter((k) => (k.from === c.key || k.to === c.key) && k.cores.some((q) => q.kind === 'pe')) : []; if (idle.length) say(c.key, 'ok', `Boîte en matière isolante : le vert/jaune de ${list(idle.map((k) => k.id))} y reste isolé, en attente.`);
     if (door.length && e.kind !== 'buttons' && e.brand && e.kind !== 'junction') say(c.key, 'ok', 'Porte reliée à la terre par une tresse, côté charnières.', 'NF EN 60204-1, § 8.2.3');
     if (terms.length) { const kinds = new Set(terms.map((i) => i.tag)); if (kinds.size > 1) say(c.key, 'ok', `Bornes de puissance et de commande sur des borniers distincts : ${list([...kinds])}.`, 'NF EN 60204-1, § 11.2.2'); }
     // Échauffement, avec une température ambiante de 40 °C au plus.
@@ -62,7 +69,7 @@ export function checks({ cabs, links, fits, net, homely: home }: Plan): Check[] 
   }
   if (feed && !home && fits.some((f) => /^(motor|cyl|drive)$/.test(f.product.look)) && !net.syms.some((y) => /^au-/.test(y.def.id) || y.def.id === 'sec-rope')) say(main?.key ?? '', 'info', 'Aucun arrêt d’urgence sur le schéma. L’analyse des risques dit s’il est nécessaire.', 'NF EN 60204-1, § 9.2');
   // Couleurs et sections des conducteurs.
-  const wires = links.nets.filter((o) => o.ends.length + (o.feed ? 1 : 0) > 1 && o.color), off = wires.flatMap((o) => { const c = (o.colors ?? [o.color!]).find((x) => !suits({ ...o, color: x }, home)); return c ? [{ ...o, color: c }] : []; }), names = (l: LinkNet[]) => list(l.map((o) => o.name).filter(Boolean), 4), ends = (l: LinkNet[]) => l.flatMap((o) => o.ends.map((e) => e.sym)); let fine = true;
+  const wires = links.nets.filter((o) => o.ends.length + (o.feed || o.kind === 'pe' ? 1 : 0) > 1 && o.color), off = wires.flatMap((o) => { const c = (o.colors ?? [o.color!]).find((x) => !suits({ ...o, color: x }, plan)); return c ? [{ ...o, color: c }] : []; }), names = (l: LinkNet[]) => list(l.map((o) => o.name).filter(Boolean), 4), ends = (l: LinkNet[]) => l.flatMap((o) => o.ends.map((e) => e.sym)); let fine = true;
   const earth = off.filter((o) => o.kind === 'pe'), other = off.filter((o) => o.kind !== 'pe' && o.color !== 'vertjaune');
   if (earth.length) { fine = false; say('', 'warn', `Terre : ${earth.length > 1 ? `${earth.length} liaisons ne sont pas` : 'une liaison n’est pas'} en vert/jaune.`, home ? 'NF C 15-100' : 'NF EN 60204-1, § 13.2.2', ends(earth), true); }
   if (!home && other.length) { fine = false; say('', 'info', `Fils hors du code couleur usuel : ${(['ph', 'n', 'ac', 'dc'] as WireKind[]).map((k) => [k, other.filter((o) => o.kind === k)] as const).filter(([, l]) => l.length).map(([k, l]) => `${WHAT[k]} en ${WANT[k].name} attendu${names(l) ? ` (${names(l)})` : ''}`).join(' ; ')}.`, 'NF EN 60204-1, § 13.2', ends(other), true); }

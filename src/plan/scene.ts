@@ -1,9 +1,9 @@
-import { BACK } from './enclosures';
+import { BACK, isPad } from './enclosures';
 import type { Cabinet, Item, Plan } from './layout';
 import type { Cable, LinkEnd } from './links';
 import { apply, compose, Mesh, shift, soften, type Move } from './mesh';
 import type { P3 } from './route';
-import { ports, shapeOf } from './shapes';
+import { LEGEND, ports, shapeOf } from './shapes';
 
 /** Texte posé sur une face : centre, sens de lecture et normale viennent de `m`. */
 export interface Label { m: Move; x: number; y: number; z: number; s: string; fs: number; c: string; bg?: string; bold?: boolean; max?: number; /** plaque de repère, masquable */ tag?: boolean }
@@ -30,7 +30,7 @@ export const isDoor = (i: Item) => i.on === 'door';
 function put(g: Group, m: Move, i: Item, id: number, tag: boolean) {
   g.solid.id = g.glass.id = id;
   for (const p of shapeOf(i)) { if (p.k === 't') { if (p.s) g.labels.push({ m, x: p.x, y: p.y, z: p.z, s: p.s, fs: p.fs, c: p.c, ...(p.bg ? { bg: p.bg } : {}), ...(p.bold ? { bold: true } : {}), ...(p.max ? { max: p.max } : {}) }); } else (p.a ? g.glass : g.solid).add(m, p); }
-  if (tag && i.tag && i.look !== 'term' && i.on !== 'door') { const fs = Math.max(5, Math.min(11, (Math.max(i.w, 14) - 2) / (i.tag.length * 0.62 + 0.5))); g.labels.push({ m, x: i.look === 'hpu' ? i.w * 0.72 : i.w / 2, y: i.look === 'hpu' ? i.h - (i.n ?? 200) * 0.6 : fs * 0.3, z: (i.look === 'motor' || i.look === 'pump' ? i.d * 0.75 : i.d) + 1.5, s: i.tag, fs, c: '#1b2a44', bg: '#ffffff', bold: true, tag: true }); }
+  if (tag && i.tag && i.look !== 'term' && !(i.on === 'door' && LEGEND.has(i.look))) { const fs = Math.max(5, Math.min(11, (Math.max(i.w, 14) - 2) / (i.tag.length * 0.62 + 0.5))); g.labels.push({ m, x: i.look === 'hpu' ? i.w * 0.72 : i.w / 2, y: i.look === 'hpu' ? i.h - (i.n ?? 200) * 0.6 : fs * 0.3, z: (i.look === 'motor' || i.look === 'pump' ? i.d * 0.75 : i.d) + 1.5, s: i.tag, fs, c: '#1b2a44', bg: '#ffffff', bold: true, tag: true }); }
   g.solid.id = g.glass.id = 0;
 }
 /** Panneau d'avertissement électrique, ISO 7010-W012. */
@@ -106,7 +106,7 @@ export function sceneOf(o: Plan): Scene {
   // Dans un bâtiment, les conduits sont encastrés.
   if (!home) link(o, cabs, outside, cables, ids, WIRE0 + wire);
   // La porte ouverte de la première armoire dépasse sur la gauche.
-  const box = none(); for (const c of cabs) { grow(box, c.box.min); grow(box, c.box.max); if (!c.hinge.lift && c.door.solid.m && c.c.enc?.kind !== 'buttons') grow(box, [c.box.min[0] - c.c.w * 0.4, c.box.max[1], c.box.max[2]]); } if (!cabs.length) { grow(box, [0, 0, 0]); grow(box, [1000, 1500, 300]); } box.min[1] = 0; return { cabs, outside, cables, picks, box, ids, strands: wire };
+  const box = none(); for (const c of cabs) { grow(box, c.box.min); grow(box, c.box.max); if (!c.hinge.lift && c.door.solid.m && !isPad(c.c)) grow(box, [c.box.min[0] - c.c.w * 0.4, c.box.max[1], c.box.max[2]]); } if (!cabs.length) { grow(box, [0, 0, 0]); grow(box, [1000, 1500, 300]); } box.min[1] = 0; return { cabs, outside, cables, picks, box, ids, strands: wire };
 }
 
 /** Câbles entre coffrets et vers la machine, puis tuyaux d'air et d'huile. */

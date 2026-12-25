@@ -13,6 +13,8 @@ export interface Enclosure {
   rows?: number; mods?: number; holes?: number;
   near?: boolean; guess?: boolean;
 }
+/** Boîte à boutons : l'opérateur en voit le couvercle, elle se montre donc fermée. */
+export const isPad = (c: { enc?: Enclosure }) => c.enc?.kind === 'buttons';
 const LIST: Enclosure[] = [];
 const add = (e: Omit<Enclosure, 'id' | 'name'> & { name?: string }) => LIST.push({ ...e, id: `${e.brand ?? ''}:${e.kind}:${e.w}x${e.h}x${e.d}`, name: `${e.name ?? e.range} ${fr(e.h)} × ${fr(e.w)} × ${fr(e.d)} mm (h × l × p)` });
 

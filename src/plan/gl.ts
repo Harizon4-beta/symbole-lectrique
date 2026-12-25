@@ -1,3 +1,4 @@
+import { isPad } from './enclosures';
 import { EDGE, Mesh, VERT, type Move } from './mesh';
 import type { P3 } from './route';
 import { loopsOf, swing, WIRE0, type Box3, type CabScene, type Group, type Label, type Pick, type Scene } from './scene';
@@ -36,7 +37,7 @@ interface Buf { vao: WebGLVertexArrayObject; n: number; lines?: WebGLVertexArray
 interface TextBuf { vao: WebGLVertexArrayObject; n: number; tags: number }
 interface CabBuf { s: CabScene; body: Buf; glass: Buf; cover: Buf; wires: Buf; door: Buf; doorGlass: Buf; doorWires: Buf; loops?: Buf; text: TextBuf; doorText: TextBuf }
 interface Prog { p: WebGLProgram; u: (n: string) => WebGLUniformLocation | null }
-export interface Shown { /** portes ouvertes */ open: boolean; /** couvercles des goulottes */ cover: boolean; wires: boolean; tags: boolean; /** un seul coffret, ou tout */ only: string | null; /** numéro mis en valeur */ pick: number; dark: boolean }
+export interface Shown { /** portes ouvertes */ open: boolean; /** couvercles des boîtes à boutons ouverts */ lid: boolean; /** couvercles des goulottes */ cover: boolean; wires: boolean; tags: boolean; /** un seul coffret, ou tout */ only: string | null; /** numéro mis en valeur */ pick: number; dark: boolean }
 /** Relief dessiné par le processeur : images rares et simplifiées. */
 const slowGpu = (gl: WebGL2RenderingContext) => { const x = gl.getExtension('WEBGL_debug_renderer_info'), s = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); return /swiftshader|llvmpipe|software|softpipe|emulat/i.test(s); };
 export const has3d = (() => { let ok: boolean | undefined; return () => { if (ok === undefined) { try { const c = document.createElement('canvas'), g = c.getContext('webgl2'); ok = !!g; g?.getExtension('WEBGL_lose_context')?.loseContext(); } catch { ok = false; } } return ok; }; })();
@@ -44,12 +45,12 @@ export const has3d = (() => { let ok: boolean | undefined; return () => { if (ok
 /** Vue 3D d'une implantation. Rien n'est redessiné tant que rien ne bouge. */
 export class View3D {
   cam: Cam = { t: [0, 1000, 0], d: 3000, yaw: 0.3, pitch: 0.15 };
-  shown: Shown = { open: true, cover: false, wires: true, tags: true, only: null, pick: 0, dark: false };
+  shown: Shown = { open: true, lid: false, cover: false, wires: true, tags: true, only: null, pick: 0, dark: false };
   /** Rendu logiciel : ni ombres ni animations. */
   slow = false;
   private gl: WebGL2RenderingContext; private scene?: Scene; private bufs: CabBuf[] = []; private out?: { body: Buf; glass: Buf; text: TextBuf; cables: Buf }; private floor?: Buf;
   private solid!: Prog; private line!: Prog; private text!: Prog; private depth!: Prog; private atlas?: WebGLTexture; private sm?: { t: WebGLTexture; f: WebGLFramebuffer }; private blank?: WebGLTexture; private light: M4 = ID;
-  private raf = 0; private t = 1; private stale = true; private lost = false; private dead = false; private move?: { from: Cam; to: Cam; t0: number; ms: number }; private busy = 0; private beat = 0; private soft = 1;
+  private raf = 0; /** ouverture des portes et des couvercles, de 0 à 1 */ private t = { open: 1, lid: 0 }; private stale = true; private lost = false; private dead = false; private move?: { from: Cam; to: Cam; t0: number; ms: number }; private busy = 0; private beat = 0; private soft = 1;
   /** Point de vue visé, une fois le mouvement fini. */
   get goal() { return this.move?.to ?? this.cam; }
   /** Appelé après chaque image. */
@@ -102,7 +103,7 @@ export class View3D {
     };
   }
   /** Change ce qui est montré. */
-  set(s: Partial<Shown>) { const was = this.shown; this.shown = { ...was, ...s }; if (s.open !== undefined && s.open !== was.open && (this.slow || still())) this.t = s.open ? 1 : 0; if (['open', 'cover', 'wires', 'only'].some((k) => k in s && s[k as 'open'] !== was[k as 'open'])) this.stale = true; this.ask(); }
+  set(s: Partial<Shown>) { const was = this.shown; this.shown = { ...was, ...s }; if (this.slow || still()) this.snap(); if (['open', 'lid', 'cover', 'wires', 'only'].some((k) => k in s && s[k as 'open'] !== was[k as 'open'])) this.stale = true; this.ask(); }
   /** Amène la caméra à un point de vue, en douceur si l'appareil suit. */
   go(to: Cam, ms = 420) { while (to.yaw - this.cam.yaw > Math.PI) to = { ...to, yaw: to.yaw - 2 * Math.PI }; while (to.yaw - this.cam.yaw < -Math.PI) to = { ...to, yaw: to.yaw + 2 * Math.PI }; if (!ms || this.slow || still()) { this.cam = to; this.move = undefined; } else this.move = { from: this.cam, to, t0: performance.now(), ms }; this.ask(); }
   orbit(dx: number, dy: number) { this.move = undefined; const c = this.cam; this.cam = { ...c, yaw: Math.max(-1.9, Math.min(1.9, c.yaw - dx * 0.0062)), pitch: Math.max(-0.12, Math.min(1.45, c.pitch + dy * 0.0062)) }; this.hot(); }
@@ -115,7 +116,7 @@ export class View3D {
   private tick = (now: number) => {
     this.raf = 0; if (this.dead || this.lost) return; let more = false;
     if (this.move) { const { from, to, t0, ms } = this.move, s = Math.min(1, Math.max(0, (now - t0) / ms)), e = s * s * (3 - 2 * s), mix = (a: number, b: number) => a + (b - a) * e; this.cam = { t: [0, 1, 2].map((i) => mix(from.t[i], to.t[i])) as P3, d: from.d * Math.pow(to.d / from.d, e), yaw: mix(from.yaw, to.yaw), pitch: mix(from.pitch, to.pitch) }; if (s < 1) more = true; else this.move = undefined; }
-    const goal = this.shown.open ? 1 : 0; if (this.t !== goal) { const s = this.beat && now - this.beat < 100 ? (now - this.beat) / 420 : 0.04; this.t = goal > this.t ? Math.min(1, this.t + s) : Math.max(0, this.t - s); this.stale = true; more = this.t !== goal || more; }
+    for (const k of ['open', 'lid'] as const) { const goal = this.shown[k] ? 1 : 0, t = this.t[k]; if (t === goal) continue; const s = this.beat && now - this.beat < 100 ? (now - this.beat) / 420 : 0.04; this.t[k] = goal > t ? Math.min(1, t + s) : Math.max(0, t - s); this.stale = true; more = this.t[k] !== goal || more; }
     // Appareil lent : image allégée pendant le geste, nette dès qu'il s'arrête.
     const drag = now - this.busy < 160; if (drag && this.beat && now - this.beat < 400) { const ms = now - this.beat; if (ms > 45) this.soft = Math.max(0.5, this.soft - 0.1); else if (ms < 24) this.soft = Math.min(1, this.soft + 0.05); } this.beat = now;
     this.draw(drag ? this.soft : 1); this.onDraw?.(); if (more) this.ask(); else if (drag && this.soft < 1) { clearTimeout(this.rest); this.rest = window.setTimeout(() => this.ask(), 180); } else if (!drag) this.beat = 0;
@@ -123,7 +124,12 @@ export class View3D {
   private rest = 0;
   private boxes(): Box3 { const o = this.shown.only, c = this.scene!.cabs.find((q) => q.key === o); return c ? c.box : this.scene!.box; }
   private visible() { const o = this.shown.only; return this.bufs.filter((b) => !o || b.s.key === o); }
-  private doorM(b: CabBuf): M4 { return mul(model(b.s.m), model(swing(b.s.hinge, b.s.hinge.lift ? 0 : OPEN * ease(this.t)))); }
+  /** Portes et couvercles dans la position demandée, sans mouvement. */
+  private snap() { const { open, lid } = this.shown; this.t = { open: open ? 1 : 0, lid: lid ? 1 : 0 }; }
+  /** Ouverture d'un coffret, de 0 à 1. Une boîte à boutons a la sienne : ses boutons sont sur le couvercle. */
+  private ajar(s: CabScene): number { return ease(isPad(s.c) ? this.t.lid : this.t.open); }
+  private angle(s: CabScene): number { return s.hinge.lift ? 0 : OPEN * this.ajar(s); }
+  private doorM(b: CabBuf): M4 { return mul(model(b.s.m), model(swing(b.s.hinge, this.angle(b.s)))); }
   private draw(k = 1) {
     const gl = this.gl, cv = this.canvas, s = this.scene; if (!s || !this.out) return; const dpr = Math.min(this.slow ? 1 : 2, window.devicePixelRatio || 1) * k, W = Math.max(1, Math.round(cv.clientWidth * dpr)), H = Math.max(1, Math.round(cv.clientHeight * dpr)); if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; } this.paint(W, H);
     void gl;
@@ -131,10 +137,10 @@ export class View3D {
   private paint(W: number, H: number) {
     const gl = this.gl, s = this.scene!, v = this.shown, c = this.cam, [r, u, k] = axes(c.yaw, c.pitch), eye: P3 = [c.t[0] + k[0] * c.d, c.t[1] + k[1] * c.d, c.t[2] + k[2] * c.d], R = Math.hypot(s.box.max[0] - s.box.min[0], s.box.max[1], 1500) + 1500, near = Math.max(20, c.d - R), far = c.d + R * 1.6, f = 1 / Math.tan(FOV / 2);
     const P = new Float32Array([(f * H) / W, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]), V = mul(P, look(eye, r, u, k)), list = this.visible(), whole = !v.only, bg: P3 = v.dark ? [0.1, 0.115, 0.15] : [0.925, 0.94, 0.965];
-    if (this.stale) { this.stale = false; for (const b of list) if (b.s.loops.length) { b.loops?.kill(); b.loops = this.up(loopsOf(b.s, b.s.hinge.lift ? 0 : OPEN * ease(this.t))); } if (this.sm) this.shadows(list, whole); }
+    if (this.stale) { this.stale = false; for (const b of list) if (b.s.loops.length) { b.loops?.kill(); b.loops = this.up(loopsOf(b.s, this.angle(b.s))); } if (this.sm) this.shadows(list, whole); }
     gl.viewport(0, 0, W, H); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
     const q = this.solid; gl.useProgram(q.p); gl.uniformMatrix4fv(q.u('V'), false, V); gl.uniformMatrix4fv(q.u('S'), false, this.light); gl.uniform3fv(q.u('eye'), eye); gl.uniform3fv(q.u('sun'), SUN); gl.uniform3fv(q.u('bg'), bg); gl.uniform1f(q.u('pick'), v.pick); gl.uniform1f(q.u('dim'), v.pick >= WIRE0 ? 1 : 0); gl.uniform1f(q.u('shade'), this.sm ? 1 : 0); gl.uniform1f(q.u('fade'), 0); gl.uniform1f(q.u('solo'), 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.sm?.t ?? this.blank ?? null); gl.uniform1i(q.u('sm'), 1); gl.activeTexture(gl.TEXTURE0);
-    const face = (b: Buf | undefined, m: M4) => { if (!b?.n) return; gl.uniformMatrix4fv(q.u('M'), false, m); gl.bindVertexArray(b.vao); gl.drawElements(gl.TRIANGLES, b.n, gl.UNSIGNED_INT, 0); }, up = this.t < 0.5, doors = (b: CabBuf) => !b.s.hinge.lift || up;
+    const face = (b: Buf | undefined, m: M4) => { if (!b?.n) return; gl.uniformMatrix4fv(q.u('M'), false, m); gl.bindVertexArray(b.vao); gl.drawElements(gl.TRIANGLES, b.n, gl.UNSIGNED_INT, 0); }, doors = (b: CabBuf) => !b.s.hinge.lift || this.ajar(b.s) < 0.5;
     // Sol et mur, fondus dans le lointain.
     const box = this.boxes(), mid: P3 = [(box.min[0] + box.max[0]) / 2, 0, (box.min[2] + box.max[2]) / 2], fade = Math.max(1800, (box.max[0] - box.min[0]) * 0.9 + 1400); if (!this.floor || this.dark !== v.dark) { this.dark = v.dark; this.floor?.kill(); this.floor = this.up(planes(v.dark)); }
     gl.uniform1f(q.u('fade'), fade); gl.uniform3fv(q.u('mid'), mid); face(this.floor, model([1, 0, 0, mid[0], 0, 1, 0, 0, 0, 0, 1, 0])); gl.uniform1f(q.u('fade'), 0);
@@ -152,33 +158,33 @@ export class View3D {
   private dark = false;
   /** Carte des ombres, vue du soleil. */
   private shadows(list: CabBuf[], whole: boolean) {
-    const gl = this.gl, b = this.boxes(), wide = Math.max(0, ...list.map((x) => (x.s.hinge.lift || !x.s.door.solid.m ? 0 : x.s.c.w))) * (this.t > 0 ? 1 : 0), lo: P3 = [b.min[0] - wide * 0.5 - 60, Math.max(0, b.min[1] - 200), -10], hi: P3 = [b.max[0] + 60, b.max[1] + 20, b.max[2] + wide + 60], up: P3 = [0, 1, 0], k = SUN, r = unit([up[1] * k[2] - up[2] * k[1], up[2] * k[0] - up[0] * k[2], up[0] * k[1] - up[1] * k[0]]), u: P3 = [k[1] * r[2] - k[2] * r[1], k[2] * r[0] - k[0] * r[2], k[0] * r[1] - k[1] * r[0]];
+    const gl = this.gl, b = this.boxes(), wide = Math.max(0, ...list.map((x) => (x.s.hinge.lift || !x.s.door.solid.m || !this.ajar(x.s) ? 0 : x.s.c.w))), lo: P3 = [b.min[0] - wide * 0.5 - 60, Math.max(0, b.min[1] - 200), -10], hi: P3 = [b.max[0] + 60, b.max[1] + 20, b.max[2] + wide + 60], up: P3 = [0, 1, 0], k = SUN, r = unit([up[1] * k[2] - up[2] * k[1], up[2] * k[0] - up[0] * k[2], up[0] * k[1] - up[1] * k[0]]), u: P3 = [k[1] * r[2] - k[2] * r[1], k[2] * r[0] - k[0] * r[2], k[0] * r[1] - k[1] * r[0]];
     const e = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]; for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) [r, u, k].forEach((a, i) => { const q = dot([x, y, z], a); e[i * 2] = Math.min(e[i * 2], q); e[i * 2 + 1] = Math.max(e[i * 2 + 1], q); });
     const S = (i: number) => 2 / (e[i * 2 + 1] - e[i * 2]), T = (i: number) => -(e[i * 2 + 1] + e[i * 2]) / (e[i * 2 + 1] - e[i * 2]); this.light = mul(new Float32Array([S(0), 0, 0, 0, 0, S(1), 0, 0, 0, 0, -S(2), 0, T(0), T(1), -T(2), 1]), look([0, 0, 0], r, u, k));
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sm!.f); gl.viewport(0, 0, 2048, 2048); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3); const d = this.depth; gl.useProgram(d.p); gl.uniformMatrix4fv(d.u('S'), false, this.light);
     const face = (x: Buf | undefined, m: M4) => { if (!x?.n) return; gl.uniformMatrix4fv(d.u('M'), false, m); gl.bindVertexArray(x.vao); gl.drawElements(gl.TRIANGLES, x.n, gl.UNSIGNED_INT, 0); }, v = this.shown;
-    for (const x of list) { const m = model(x.s.m); face(x.body, m); if (v.cover) face(x.cover, m); if (v.wires) face(x.wires, m); if (!x.s.hinge.lift || this.t < 0.5) face(x.door, this.doorM(x)); } if (whole) { face(this.out!.body, ID); if (v.wires) face(this.out!.cables, ID); } gl.disable(gl.POLYGON_OFFSET_FILL); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    for (const x of list) { const m = model(x.s.m); face(x.body, m); if (v.cover) face(x.cover, m); if (v.wires) face(x.wires, m); if (!x.s.hinge.lift || this.ajar(x.s) < 0.5) face(x.door, this.doorM(x)); } if (whole) { face(this.out!.body, ID); if (v.wires) face(this.out!.cables, ID); } gl.disable(gl.POLYGON_OFFSET_FILL); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
   /** Ce qui est touché : l'appareil le plus proche dont le volume est traversé, sinon un fil sous le doigt, sinon le coffret. Les portes fermées cachent l'intérieur. */
   hit(x: number, y: number): { pick?: Pick; wire?: number; cab?: string } | null {
-    const s = this.scene; if (!s) return null; const cv = this.canvas, c = this.cam, [r, u, k] = axes(c.yaw, c.pitch), ty = Math.tan(FOV / 2), nx = ((x / cv.clientWidth) * 2 - 1) * ty * (cv.clientWidth / cv.clientHeight), ny = (1 - (y / cv.clientHeight) * 2) * ty, eye: P3 = [0, 1, 2].map((i) => c.t[i] + k[i] * c.d) as P3, dir = unit([0, 1, 2].map((i) => r[i] * nx + u[i] * ny - k[i]) as P3), open = this.t > 0.5, only = this.shown.only;
+    const s = this.scene; if (!s) return null; const cv = this.canvas, c = this.cam, [r, u, k] = axes(c.yaw, c.pitch), ty = Math.tan(FOV / 2), nx = ((x / cv.clientWidth) * 2 - 1) * ty * (cv.clientWidth / cv.clientHeight), ny = (1 - (y / cv.clientHeight) * 2) * ty, eye: P3 = [0, 1, 2].map((i) => c.t[i] + k[i] * c.d) as P3, dir = unit([0, 1, 2].map((i) => r[i] * nx + u[i] * ny - k[i]) as P3), open = (q: CabScene) => this.ajar(q) > 0.5, only = this.shown.only;
     const cast = (b: Box3, o: P3, d: P3, pad: number) => { let a = 0, z = Infinity; for (let i = 0; i < 3; i++) { const p = (b.min[i] - pad - o[i]) / (d[i] || 1e-9), q = (b.max[i] + pad - o[i]) / (d[i] || 1e-9); a = Math.max(a, Math.min(p, q)); z = Math.min(z, Math.max(p, q)); } return a <= z ? a : Infinity; }; let best: Pick | undefined, near = Infinity; const cabs = new Map(s.cabs.map((q) => [q.key, q])), pad = c.d * 0.004;
-    for (const p of s.picks) { if (only && p.cab !== only) continue; const q = cabs.get(p.cab)!; if (!p.door && q.c.enc && !open && p.item.on !== 'free' && p.item.on !== 'top' && !(q.c.enc.kind === 'desk' && p.item.on === 'door')) continue; if (p.door && q.hinge.lift && open) continue; let o = eye, d = dir;
-      if (p.door && !q.hinge.lift) { const t = OPEN * ease(this.t), ax = q.m[3] + q.hinge.x, az = q.m[11] + q.hinge.z, cs = Math.cos(t), sn = Math.sin(t), turn = (v: P3, a: number, b: number): P3 => { const X = v[0] - a, Z = v[2] - b; return [cs * X + sn * Z + a, v[1], -sn * X + cs * Z + b]; }; o = turn(eye, ax, az); d = turn(dir, 0, 0); }
+    for (const p of s.picks) { if (only && p.cab !== only) continue; const q = cabs.get(p.cab)!; if (!p.door && q.c.enc && !open(q) && p.item.on !== 'free' && p.item.on !== 'top' && !(q.c.enc.kind === 'desk' && p.item.on === 'door')) continue; if (p.door && q.hinge.lift && open(q)) continue; let o = eye, d = dir;
+      if (p.door && !q.hinge.lift) { const t = this.angle(q), ax = q.m[3] + q.hinge.x, az = q.m[11] + q.hinge.z, cs = Math.cos(t), sn = Math.sin(t), turn = (v: P3, a: number, b: number): P3 => { const X = v[0] - a, Z = v[2] - b; return [cs * X + sn * Z + a, v[1], -sn * X + cs * Z + b]; }; o = turn(eye, ax, az); d = turn(dir, 0, 0); }
       const n = cast(p.box, o, d, pad); if (n < near) { near = n; best = p; } }
     if (best) return { pick: best, cab: best.cab }; if (this.shown.wires) { const w = this.wireAt(eye, dir, open, only); if (w) return w; } let cab: string | undefined; for (const q of s.cabs) { if (only && q.key !== only) continue; const n = cast(q.box, eye, dir, 0); if (n < near) { near = n; cab = q.key; } } return cab ? { cab } : null;
   }
   /** Fil dont le tracé passe au plus près du rayon, à un demi-doigt près. */
-  private wireAt(eye: P3, dir: P3, open: boolean, only: string | null): { wire: number; cab: string } | null {
+  private wireAt(eye: P3, dir: P3, open: (q: CabScene) => boolean, only: string | null): { wire: number; cab: string } | null {
     const s = this.scene!, tol = (18 * Math.tan(FOV / 2)) / Math.max(1, this.canvas.clientHeight); let n = 0, best: { wire: number; cab: string } | null = null, score = 1;
     for (const q of s.cabs) {
-      const l = q.c.strands; if ((only && q.key !== only) || (q.c.enc && !open)) { n += l.length; continue; }
+      const l = q.c.strands; if ((only && q.key !== only) || (q.c.enc && !open(q))) { n += l.length; continue; }
       const o: P3 = [eye[0] - q.m[3], q.m[7] - eye[1], eye[2] - q.m[11]], d: P3 = [dir[0], -dir[1], dir[2]];
       l.forEach((w, i) => { for (let k = 1; k < w.pts.length; k++) { const a = w.pts[k - 1], b = w.pts[k], u: P3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e: P3 = [a[0] - o[0], a[1] - o[1], a[2] - o[2]], uu = dot(u, u), ud = dot(u, d), ue = dot(u, e), de = dot(d, e), den = uu - ud * ud, t = uu < 1e-6 ? 0 : Math.max(0, Math.min(1, den > 1e-6 ? (ud * de - ue) / den : 0)), z = de + t * ud; if (z < 1) continue; const g = Math.hypot(e[0] + u[0] * t - d[0] * z, e[1] + u[1] * t - d[1] * z, e[2] + u[2] * t - d[2] * z) / (w.od / 2 + z * tol); if (g < score) { score = g; best = { wire: n + i, cab: q.key }; } } }); n += l.length;
     } return best;
   }
   /** Image au format voulu, indépendante de l'écran. */
-  shot(w: number, h: number, type = 'image/png'): string { const cv = this.canvas, was = [cv.width, cv.height]; cv.width = w; cv.height = h; const wait = this.t; this.t = this.shown.open ? 1 : 0; if (wait !== this.t) this.stale = true; this.paint(w, h); const url = cv.toDataURL(type, 0.92); cv.width = was[0]; cv.height = was[1]; this.ask(); return url; }
+  shot(w: number, h: number, type = 'image/png'): string { const cv = this.canvas, was = [cv.width, cv.height]; cv.width = w; cv.height = h; this.snap(); this.stale = true; this.paint(w, h); const url = cv.toDataURL(type, 0.92); cv.width = was[0]; cv.height = was[1]; this.ask(); return url; }
   dispose() { this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.rest); this.canvas.removeEventListener('webglcontextlost', this.onLost); this.canvas.removeEventListener('webglcontextrestored', this.onBack); this.drop(); this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
 }
 const ease = (t: number) => t * t * (3 - 2 * t);

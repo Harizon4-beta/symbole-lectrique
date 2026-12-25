@@ -42,6 +42,8 @@ export function route(c: Cabinet, links: Links): Strand[] {
   /** Goulotte la plus proche au-dessus ou au-dessous d'une borne. */
   const near = (p: Pin): Way => { if (p.door) return h.reduce((a, b) => (Math.abs(b.mid - p.y) < Math.abs(a.mid - p.y) ? b : a)); const l = h.filter((w) => (p.up ? w.mid < p.y : w.mid > p.y)); return l.length ? (p.up ? l[l.length - 1] : l[0]) : p.up ? h[0] : h[h.length - 1]; };
   const travel = (a: Pin, b: Pin, od: number): { pts: P3[]; door?: P3[] } => {
+    // Boîte à boutons : les boutons se touchent presque, le fil les contourne par le côté.
+    if (flat) { const n = out.length, s = (n % 2 ? 1 : -1) * Math.min(c.w / 2 - 8, 17 + (n >> 1) * 3), z = Math.max(6, a.z - 3); return { pts: [], door: [[a.x, a.y, a.z], [a.x + s, a.y, z], [b.x + s, b.y, z], [b.x, b.y, b.z]] }; }
     if (a.door && b.door) { const z = c.d - 14, y = (a.y + b.y) / 2; return { pts: [], door: [[a.x, a.y, a.z], [a.x, a.y, z], ...(Math.abs(a.y - b.y) > 20 && Math.abs(a.x - b.x) > 20 ? ([[a.x, y, z], [b.x, y, z]] as P3[]) : ([] as P3[])), [b.x, b.y, z], [b.x, b.y, b.z]] }; }
     if (a.door) { const r = travel(b, a, od); return { pts: r.pts.reverse(), ...(r.door ? { door: r.door.reverse() } : {}) }; }
     const wa = near(a), wb = near(b), exit = (p: Pin, w: Way, lane: [number, number]): P3[] => { const edge = p.up ? w.d.y + w.d.h : w.d.y, s = p.up ? -1 : 1; return [[p.x, p.y, p.z], [p.x, p.y + s * 5, p.z + 3], [p.x, edge, clamp(p.z, BACK + 8, BACK + hd - 6)], [p.x, w.mid + lane[0], lane[1]]]; };
@@ -55,16 +57,14 @@ export function route(c: Cabinet, links: Links): Strand[] {
     const s = v.reduce((p, q) => (Math.abs(a.x - q.mid) + Math.abs(b.x - q.mid) < Math.abs(a.x - p.mid) + Math.abs(b.x - p.mid) ? q : p)), ls = slot(s, od), lb = slot(wb, od), xs = s.mid + ls[0]; fill(wa, a.x, xs, od); fill(s, wa.mid, wb.mid, od); fill(wb, b.x, xs, od);
     return { pts: [...exit(a, wa, la), [xs, wa.mid + la[0], la[1]], [xs, wb.mid + lb[0], ls[1]], ...exit(b, wb, lb).reverse()] };
   };
-  const add = (o: LinkNet | undefined, kind: WireKind, a: Pin, b: Pin, mm2: number) => { const od = wireOd(mm2), t = travel(a, b, od), L = length(t.pts) + (t.door ? length(t.door) + 120 : 0); out.push({ net: o, name: o?.name ?? '', kind, hex: o?.hex ?? '#1c9a45', mm2, od, a: a.tip, b: b.tip, len: Math.ceil((L + 60) / 10) * 10, ...t }); };
-  // Façade d'un pupitre : son dessus incliné n'a pas de goulotte, la nappe descend à gauche.
-  const inner = flat ? [] : links.nets;
-  for (const o of inner) {
+  const add = (o: LinkNet | undefined, kind: WireKind, a: Pin, b: Pin, mm2: number) => { const od = wireOd(mm2), t = travel(a, b, od), L = length(t.pts) + (t.door ? length(t.door) + (flat ? 0 : 120) : 0); out.push({ net: o, name: o?.name ?? '', kind, hex: o?.hex ?? '#1c9a45', mm2, od, a: a.tip, b: b.tip, len: Math.ceil((L + 60) / 10) * 10, ...t }); };
+  for (const o of links.nets) {
     const l = pins(o), tb = terms.filter((i) => i.term?.net === o).map((i) => pin(i, -1, 0.5, { tag: i.tag, n: i.text, ids: i.ids })); if (l.length + tb.length < 1) continue;
     if (o.kind === 'pe') {
       // Chaque masse rejoint la borne de terre la plus proche ; le rail relie ces bornes entre elles.
       const pe = terms.filter((i) => i.text === 'PE').map((i) => pin(i, -1, 0.5, { tag: i.tag, n: 'PE', ids: i.ids })), own = l.filter((p) => p.i.look !== 'term'); if (pe.length) for (const p of own) add(o, 'pe', p, pe.reduce((a, b) => (Math.abs(b.x - p.x) < Math.abs(a.x - p.x) ? b : a)), 2.5); else own.slice(1).forEach((p, k) => add(o, 'pe', own[k], p, 2.5)); continue;
     }
-    const all = [...l, ...tb].sort((a, b) => Number(a.door) - Number(b.door) || Math.round(a.i.y / 60) - Math.round(b.i.y / 60) || a.x - b.x);
+    const all = [...l, ...tb].sort((a, b) => Number(a.door) - Number(b.door) || (flat ? a.y - b.y : Math.round(a.i.y / 60) - Math.round(b.i.y / 60)) || a.x - b.x);
     for (let k = 1; k < all.length; k++) {
       const a = all[k - 1], b = all[k];
       // Relais thermique accroché sous son contacteur : broches directes, pas de fil.

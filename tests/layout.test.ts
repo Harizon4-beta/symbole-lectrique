@@ -6,6 +6,7 @@ import { ALL, BIG, tpl } from './plans';
 import { FAMILIES } from '../src/plan/catalog';
 import { encById, enclosures } from '../src/plan/enclosures';
 import { planOf, type Cabinet, type Item, type Plan } from '../src/plan/layout';
+import { coreName } from '../src/plan/lists';
 import { route } from '../src/plan/route';
 import { checks, wellColored } from '../src/plan/rules';
 import { shapeOf } from '../src/plan/shapes';
@@ -36,7 +37,7 @@ describe.each(ALL)('implantation : %s', (_, make) => {
   it('n’a aucune cote manquante', () => { expect(JSON.stringify(cabs.map((c) => [c.w, c.h, c.d, c.base, c.used, c.loss, c.dT, c.items.map((i) => [i.x, i.y, i.z, i.w, i.h, i.d]), c.ducts.map((d) => [d.x, d.y, d.w, d.h, d.fill]), c.strands.map((s) => [s.pts, s.door ?? 0, s.len])]))).not.toMatch(/null|NaN/); for (const c of cabs) for (const i of c.items) { const s = shapeOf(i); expect(s.length, i.look).toBeGreaterThan(0); expect(JSON.stringify(s), `${i.look} ${i.tag}`).not.toMatch(/null|undefined/); } });
   it('relie entre elles toutes les bornes d’un même potentiel', () => {
     for (const c of o.cabs) {
-      if (!c.enc || c.enc.kind === 'buttons') continue;
+      if (!c.enc) continue;
       const by = new Map<string, Item>(); for (const i of c.items) for (const id of i.ids) if (!by.has(id)) by.set(id, i);
       for (const n of o.links.nets) {
         if (n.kind === 'pe') continue;
@@ -62,7 +63,10 @@ describe('coffrets auxiliaires', () => {
   });
   it('monte les boutons déportés dans une boîte percée', () => {
     const o = planOf(BIG.boutons()), b = at(o, '+BB1'); expect(b.enc!.kind).toBe('buttons'); expect(front(b).map((i) => i.tag).sort()).toEqual(['S0', 'S1', 'S2']); expect(at(o, '+AR1').items.some((i) => i.tag === 'S1')).toBe(false);
-    expect(b.enc!.holes!).toBeGreaterThanOrEqual(3); expect(b.strands.length).toBeGreaterThan(0);
+    expect(b.enc!.holes!).toBeGreaterThanOrEqual(3);
+    // Trois conducteurs du câble, puis les fils d'un bouton à l'autre ; le vert/jaune n'a pas de borne dans une boîte en plastique.
+    expect(b.strands.map((s) => `${s.cable ? 'câble' : s.a.tag} ${s.b.tag}`).sort()).toEqual(['S1 S0', 'S1 S2', 'câble S0', 'câble S2', 'câble S2']);
+    const k = o.links.cables.find((c) => c.to === '+BB1')!; expect(k.cores.map((c) => coreName(o, k, c)).slice(-1)).toEqual(['PE (isolé, en attente)']); expect(checks(o).some((c) => c.box === '+BB1' && c.level === 'ok' && c.text.includes(`vert/jaune de ${k.id}`))).toBe(true);
   });
   it('accroche capteurs et réducteurs au vérin qui les porte', () => {
     const o = planOf(tpl('s7-grafcet')), f = o.field!, held = f.items.filter((i) => i.host); expect(held.length).toBeGreaterThanOrEqual(8);
@@ -89,8 +93,10 @@ describe('contrôle des normes', () => {
   it('demande une coupure générale et une protection différentielle', () => {
     expect(checks(planOf(tpl('direct'))).some((c) => c.level === 'ok' && /Coupure générale par Q1/.test(c.text))).toBe(true);
     expect(checks(planOf(tpl('building'))).some((c) => c.level === 'ok' && /différentielle/.test(c.text))).toBe(true);
-    expect(checks(planOf(tpl('twoway'))).some((c) => c.level === 'warn' && /différentiel/.test(c.text))).toBe(true);
+    const p = tpl('twoway'), bare: Project = { ...p, folios: p.folios.map((f) => ({ ...f, syms: f.syms.map((s) => (s.tag === 'Q1' ? { ...s, def: 'q-mt1n' } : s)) })) };
+    expect(checks(planOf(p)).filter((c) => c.level !== 'ok')).toEqual([]); expect(checks(planOf(bare)).some((c) => c.level === 'warn' && /différentiel/.test(c.text))).toBe(true);
   });
+  it('les modèles et les blocs fournis suivent le code couleur', () => { for (const [id, make] of ALL) expect(checks(planOf(make())).filter((c) => c.color).map((c) => c.text), id).toEqual([]); });
   it('refuse le vert/jaune hors de la terre et signale les couleurs inhabituelles', () => {
     const b = new Builder('Couleurs'); b.folio('A'); const s = b.s('src-3ppe', 100, 100, 'X0'), q = b.s('q-mt3', 100, 240, 'Q1'), m = b.s('m-3', 100, 480, 'M1');
     b.w('vertjaune', [s, 0], [q, 0]); b.w('jaune', [q, getDef(b.p, 'q-mt3').terms.findIndex((t) => t.dir === 'S')], [m, 0]); const l = checks(planOf(b.p));

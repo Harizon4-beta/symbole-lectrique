@@ -1,4 +1,5 @@
 import type { Project } from '../model/types';
+import { uid } from '../model/geom';
 import { go, init, lad, on, program, rung, sfc, step, tr } from '../plc/build';
 import { Builder, pt } from './builder';
 
@@ -66,6 +67,8 @@ export function s7Grafcet(): Project {
   // L'arrêt d'urgence coupe l'alimentation des sorties : les vérins restent où ils sont.
   const s0 = b.s('au-nc', 230, 130, 'S0', { label: 'Arrêt d’urgence' });
   b.w(DC, pt(230, 80), [s0, 0]).w(DC, [s0, 1], [a, 17], [230, 480], [660, 480]).w(DC, [a, 18], pt(700, 700));
+  // L'opérateur garde ses boutons près de la machine : dans la vue 3D, ils quittent la porte de l'armoire.
+  b.f.frames.push({ id: uid(), x: 100, y: 96, w: 430, h: 104, label: '+BB1', box: 'boutons' });
   ([['YV1', 'Serrer'], ['YV2', 'Desserrer'], ['YV3', 'Descendre'], ['YV4', 'Monter']] as const).forEach(([t, label], i) => {
     const x = i ? 650 + 140 * i : 620, s = b.s('y-dist', x, 570, t, { label }), at = 740 + 40 * i, y = i > 2 ? 500 : 520;
     b.w(DC, [a, 19 + i], [s, 0], [at, y], [x, y]).w(DC, [s, 1], pt(x, 700));

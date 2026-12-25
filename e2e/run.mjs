@@ -1,6 +1,6 @@
 /**
  * Parcours complets dans un vrai navigateur, au doigt, sur un écran de tablette.
- *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,renvois,ensembles,fluides,programme,arduino,securite,android,modeles,ecrans pour choisir)
+ *   npm run build && npm run e2e            (SHOTS=dossier pour garder des captures, ONLY=edition,dossier,renvois,ensembles,fluides,programme,arduino,securite,android,modeles,implantation,ecrans pour choisir)
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -844,6 +844,8 @@ await u.ctx.close();
 async function arduino() {
 const u = await open(), { page } = u;
 const texte = () => page.inputValue('[data-testid=code]'), garde = async () => (await u.saved()).progs[0].parts[0];
+/** L'enregistrement suit la frappe avec un léger retard : on relit jusqu'à ce qu'il convienne. */
+const bientot = async (lire, motif) => { let t = await lire(); for (let i = 0; i < 40 && !motif.test(t); i++) { await page.waitForTimeout(100); t = await lire(); } assert.match(t, motif); };
 /** Place le curseur juste après un texte. */
 const apres = (s) => page.evaluate((q) => { const t = document.querySelector('[data-testid=code]'), i = t.value.indexOf(q) + q.length; t.focus(); t.setSelectionRange(i, i); }, s);
 const nouveau = async (carte, genre) => { await page.tap('[data-testid=new-project]'); await page.waitForSelector('.editor'); await page.tap('[data-panel=prog]'); await page.tap(`.panel [data-sym="${carte}"]`); await page.tap(`[data-new=${genre}]`); };
@@ -863,7 +865,7 @@ await scenario(u, 'un croquis écrit au doigt : retraits, mots proposés, touche
   await page.locator('[data-testid=code-msg]', { hasText: 'Ligne 5 :' }).waitFor(); assert.equal(await page.locator('[data-mark="5"]').count(), 1);
   await u.shot('80-croquis-erreur');
   await page.tap('[data-line="2"]'); await page.waitForSelector('[data-testid=code-msg]', { state: 'detached' });
-  assert.match((await garde()).text, /\n {2}\/\/ \{a\};\n\}$/);
+  await bientot(async () => (await garde()).text, /\n {2}\/\/ \{a\};\n\}$/);
   // Le clavier s'ouvre et réduit la page : la ligne du curseur reste visible.
   const visible = () => page.evaluate(() => { const t = document.querySelector('[data-testid=code]'), c = getComputedStyle(t), b = t.closest('.prog-s').getBoundingClientRect(), y = t.getBoundingClientRect().y + parseFloat(c.paddingTop) + t.value.slice(0, t.selectionEnd).split('\n').length * parseFloat(c.lineHeight); return y > b.top && y <= b.bottom; });
   await page.setViewportSize({ width: 1180, height: 300 }); await page.waitForTimeout(200); assert.ok(await visible(), 'ligne cachée par le clavier'); await page.setViewportSize({ width: 1180, height: 820 });
@@ -1062,7 +1064,7 @@ async function affichage([name, viewport, extra]) {
         assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.width <= size.width && r.y + r.height <= size.height, `fenêtre hors de l'écran : ${what}, ${JSON.stringify(r)}`);
         const seen = () => page.$eval(end, (e) => { const b = e.getBoundingClientRect(), t = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!t && e.contains(t); });
         for (let i = 0; i < 40 && !(await seen()); i++) await v.swipe({ x: r.x + r.width / 2, y: r.y + r.height - 30 }, { x: r.x + r.width / 2, y: r.y + 70 }, 4);
-        assert.ok(await seen(), `fin de la fenêtre hors d'atteinte : ${what}`);
+        assert.ok(await seen(), `fin de la fenêtre hors d'atteinte : ${what}, ${await page.evaluate((end) => JSON.stringify({ fin: document.querySelector(end)?.getBoundingClientRect(), dessus: ((e) => { const b = e?.getBoundingClientRect(), t = b && document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return t && `${t.tagName}.${t.className}`; })(document.querySelector(end)), defile: [...document.querySelectorAll('.modal, .modal *')].filter((q) => q.scrollHeight > q.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(q).overflowY)).map((q) => [q.className, q.scrollTop, q.scrollHeight, q.clientHeight]) }), end)}`);
         if (open.includes('check')) assert.ok((await page.locator('.issues li').count()) >= 40);
         await page.tap('.modal [aria-label=Fermer]');
       }
@@ -1107,8 +1109,119 @@ async function tuiles() {
   await v.ctx.close();
 }
 
+/** Vue 3D et plans cotés. Les machines d'essai dessinent la 3D sans carte graphique : la première image se fait attendre. */
+async function implantation() {
+const u = await open({ width: 1280, height: 800 }), { page } = u;
+const relief = (v = u) => v.page.waitForSelector('[data-testid=plan-3d][data-ready="1"]', { timeout: 40000 });
+/** Nombre de teintes de l'image : une vue vide n'en compte que quelques-unes. */
+const teintes = async (sel) => page.evaluate(async (b64) => {
+  const i = new Image(); i.src = `data:image/png;base64,${b64}`; await i.decode();
+  const c = document.createElement('canvas'); c.width = 160; c.height = 100; const g = c.getContext('2d'); g.drawImage(i, 0, 0, 160, 100);
+  const d = g.getImageData(0, 0, 160, 100).data, s = new Set(); for (let k = 0; k < d.length; k += 4) s.add(`${d[k] >> 4},${d[k + 1] >> 4},${d[k + 2] >> 4}`);
+  return s.size;
+}, (await page.locator(sel).screenshot()).toString('base64'));
+const vue = async () => (await page.locator('[data-testid=plan-3d]').screenshot()).toString('base64');
+const prendre = async (id) => { const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.tap(`[data-export=${id}]`)]); if (shots) await d.saveAs(`${shots}/plan-${d.suggestedFilename()}`); return { name: d.suggestedFilename(), data: readFileSync(await d.path()) }; };
+const pages = (b) => (b.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length, images = (b) => (b.toString('latin1').match(/\/Subtype \/Image/g) ?? []).length;
+
+await scenario(u, 'vue 3D : tourner, ouvrir un coffret, retrouver un appareil sur le schéma', async () => {
+  await page.tap('[data-template=direct]'); await page.waitForSelector('.editor');
+  await page.tap('[data-panel=plan]'); await relief();
+  assert.deepEqual(await page.$$eval('.places [data-at]', (e) => e.map((x) => x.dataset.at)), ['', '+AR1', '~']);
+  assert.ok(await teintes('[data-testid=plan-3d]') > 15, 'la vue est dessinée');
+  await u.shot('80-vue-3d');
+  const r = await page.locator('[data-testid=plan-3d]').boundingBox(), avant = await vue(), my = r.y + r.height / 2;
+  await u.swipe({ x: r.x + 300, y: my }, { x: r.x + 460, y: my + 20 }); await page.waitForTimeout(400);
+  assert.notEqual(await vue(), avant, 'un doigt fait tourner la vue');
+  await page.tap('[data-at="+AR1"]'); await page.waitForTimeout(700);
+  assert.match(await page.textContent('[data-testid=plan-sheet]'), /NSYCRN54250/);
+  const ouverte = await vue(); await page.tap('[data-show=open]'); await page.waitForTimeout(700);
+  assert.notEqual(await vue(), ouverte, 'la porte se ferme');
+  await page.tap('[data-show=open]');
+  await page.tap('[data-fold=items]'); await page.tap('[data-device=KM1]'); await page.waitForTimeout(700);
+  assert.match(await page.textContent('[data-testid=plan-sheet]'), /LC1D09B7/);
+  await u.shot('81-appareil-3d');
+  await page.tap('[data-testid=plan-sheet-of]'); await page.waitForSelector('.selbar');
+  assert.equal(await page.isVisible('[data-testid=plan]'), false);
+  assert.ok((await page.$$eval('.tabs [aria-selected=true]', (e) => e.map((x) => x.textContent))).join().includes('Puissance'), 'le contacteur se montre par ses pôles');
+  await page.tap('[data-testid=props]'); await page.locator('[data-testid=see-3d]').tap(); await relief();
+  assert.match(await page.textContent('[data-testid=plan-sheet] h2'), /^KM1$/);
+});
+
+await scenario(u, 'plan coté : façade, choix au toucher, taille imposée', async () => {
+  await page.tap('[role=radio]:has-text("Plan coté")'); await page.waitForSelector('[data-testid=plan-2d]');
+  const toucher = async (sel) => { const b = await page.locator(sel).first().boundingBox(); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(80); };
+  const q1 = await page.$$eval('[data-testid=plan-2d] [data-item]', (e) => e.map((x) => x.dataset.item)); assert.ok(q1.length > 8);
+  await page.tap('[data-testid=plan-unpick]'); await page.tap('[data-show=door]');
+  const texte = () => page.textContent('[data-testid=plan-2d]'); assert.match(await texte(), /Arrêt/); assert.match(await texte(), /241/);
+  await u.shot('82-facade');
+  await toucher('[data-item="S0"]'); assert.match(await page.textContent('[data-testid=plan-sheet]'), /XB4BS8442/);
+  await page.tap('[data-testid=plan-unpick]'); await page.tap('[data-show=dims]'); assert.doesNotMatch(await texte(), /241/); await page.tap('[data-show=dims]'); await page.tap('[data-show=inside]');
+  const tailles = await page.$$eval('[data-testid=plan-size] option', (e) => e.map((x) => x.value)); assert.ok(tailles.length > 3);
+  await page.selectOption('[data-testid=plan-size]', tailles[tailles.length - 1]);
+  assert.deepEqual((await u.saved()).plan.size, { '+AR1': tailles[tailles.length - 1] });
+  await page.selectOption('[data-testid=plan-size]', ''); assert.deepEqual((await u.saved()).plan?.size ?? {}, {});
+  await page.tap('[data-testid=plan-close]');
+});
+
+await scenario(u, 'normes : les fils mal colorés se corrigent d’un geste et s’annulent', async () => {
+  const p = await u.saved(), couleurs = (q) => q.folios.flatMap((f) => f.wires.map((w) => w.color)).join();
+  await page.tap('.home-b'); await page.waitForSelector('.home');
+  await page.setInputFiles('#import', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...p, folios: p.folios.map((f) => ({ ...f, wires: f.wires.map((w) => ({ ...w, color: w.color === 'vertjaune' ? 'noir' : 'bleu' })) })) })) });
+  await page.waitForSelector('.editor'); const faux = couleurs(await u.saved());
+  await page.tap('[data-panel=plan]'); await page.waitForSelector('[data-testid=plan]'); await page.tap('[data-testid=plan-check]');
+  assert.match(await page.textContent('[data-testid=plan-sheet]'), /pas en vert\/jaune/);
+  await page.locator('[data-testid=plan-colors]').tap(); await page.waitForSelector('[data-testid=plan-colors]', { state: 'detached' });
+  const juste = couleurs(await u.saved()).split(','); assert.equal(juste.filter((c) => c === 'vertjaune').length, 1); assert.deepEqual([...new Set(juste)].sort(), ['bleu', 'noir', 'rouge', 'vertjaune']); await page.tap('.toast button'); await page.waitForTimeout(150); assert.equal(couleurs(await u.saved()), faux);
+  await page.tap('[data-testid=plan-close]');
+});
+
+await scenario(u, 'boîte à boutons déportée : un cadre sur le folio, un boîtier et son câble dans la vue', async () => {
+  await page.tap('.home-b'); await page.waitForSelector('.home'); await page.tap('[data-template=direct]'); await page.waitForSelector('.editor');
+  await page.tap('.tabs button:nth-child(2)');
+  const f = (await u.saved()).folios[1], bp = f.syms.filter((s) => /^S[012]$/.test(s.tag)), x = Math.min(...bp.map((s) => s.x)), y = Math.min(...bp.map((s) => s.y)), y2 = Math.max(...bp.map((s) => s.y));
+  await page.tap('[data-panel=text]'); await page.tap('[data-box=boutons]'); await u.drag(x - 60, y - 16, x + 30, y2 + 76);
+  const r = (await u.saved()).folios[1].frames.find((q) => q.box === 'boutons'); assert.ok(r, 'boîtier créé'); assert.match(r.label, /^\+BB1/);
+  await u.shot('83-cadre'); await page.tap('[data-testid=box-3d]'); await page.waitForSelector('[data-testid=plan]');
+  assert.equal(await page.getAttribute('[data-at="+BB1"]', 'aria-pressed'), 'true');
+  await page.tap('[data-fold=items]'); assert.deepEqual(await page.$$eval('[data-device]', (e) => e.map((q) => q.dataset.device)), ['S0', 'S1', 'S2']);
+  await page.tap('[data-fold=cables]'); assert.match(await page.textContent('[data-cable]'), /\+AR1 vers \+BB1/);
+  // La boîte se montre fermée, boutons devant ; un fil choisi dans une fiche ouvre le couvercle, et lui seul.
+  await relief(); const ouvert = () => page.getAttribute('[data-show=open]', 'aria-pressed'); await page.waitForTimeout(500); await u.shot('84-boite');
+  assert.match(await page.textContent('[data-show=open]'), /Couvercle/); assert.equal(await ouvert(), 'false');
+  await page.tap('[data-device=S1]'); assert.equal(await ouvert(), 'false'); const avant = await vue(); await page.locator('[data-wire]').first().tap(); await page.waitForTimeout(700);
+  assert.equal(await ouvert(), 'true'); assert.notEqual(await vue(), avant, 'le couvercle s’ouvre'); await u.shot('85-boite-ouverte');
+  await page.tap('[data-show=open]'); assert.equal(await ouvert(), 'false');
+  await page.tap('[data-at=""]'); assert.match(await page.textContent('[data-show=open]'), /Portes/); assert.equal(await ouvert(), 'true');
+});
+
+await scenario(u, 'exporter : dossier avec ou sans implantation, plans, vue, listes', async () => {
+  await page.tap('[data-testid=plan-export]'); await u.shot('85-exports');
+  assert.match(await page.textContent('.modal h3'), /Implantation/, 'rubrique de la vue affichée en premier');
+  const plans = await prendre('plans'); assert.ok(plans.data.toString('latin1').startsWith('%PDF')); assert.match(plans.name, /-implantation\.pdf$/); const n = pages(plans.data); assert.ok(n >= 7, `${n} pages`); assert.ok(images(plans.data) >= 4, 'images 3D');
+  const all = await prendre('pdf'); assert.equal(pages(all.data), n + 2);
+  await page.locator('.exports + .switch').tap(); assert.equal((await u.saved()).plan.pdf, false); const seul = await prendre('pdf'); assert.equal(pages(seul.data), 2); await page.locator('.exports + .switch').tap(); assert.equal((await u.saved()).plan?.pdf, undefined);
+  const png = await prendre('vue'); assert.ok(png.data.toString('latin1').startsWith('\x89PNG')); assert.ok(png.data.length > 30000);
+  const svg = await prendre('cote'); assert.match(svg.data.toString(), /^<\?xml/); assert.match(svg.data.toString().slice(0, 4000), /width="[\d.]+mm"/);
+  for (const [id, head] of [['fils', 'Coffret;Fil;Couleur'], ['cables', 'Câble;De;Vers'], ['bornes', 'Coffret;Borne;Fil']]) { const c = (await prendre(id)).data.toString(); assert.ok(c.startsWith(`\ufeff${head}`), id); assert.ok(c.trim().split('\r\n').length > 2, id); }
+  await page.tap('.modal [aria-label=Fermer]');
+});
+await u.ctx.close();
+
+// Tablette sans WebGL 2 : le plan coté remplace la 3D, à l'écran comme dans le dossier.
+const v = await open(undefined, {}, () => { const own = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : own.call(this, t, ...a); }; });
+await scenario(v, 'sans 3D : le plan coté prend la place', async () => {
+  const q = v.page; await q.tap('[data-template=hydraulic]'); await q.waitForSelector('.editor');
+  await q.tap('[data-panel=plan]'); await q.waitForSelector('[data-testid=plan-2d]'); assert.equal(await q.isVisible('[data-testid=plan-3d]'), false);
+  await q.tap('[role=radio]:has-text("3D")'); assert.match(await q.textContent('.toast'), /3D n’est pas disponible/); assert.equal(await q.isVisible('[data-testid=plan-2d]'), true);
+  await v.shot('86-sans-3d'); await q.tap('[data-testid=plan-export]');
+  const [d] = await Promise.all([q.waitForEvent('download', { timeout: 60000 }), q.tap('[data-export=plans]')]), b = readFileSync(await d.path()); assert.ok(pages(b) >= 5); assert.equal(images(b), 0);
+});
+await v.ctx.close();
+}
+
 const ecrans = [['portrait', { width: 820, height: 1180 }, {}], ['paysage sombre', { width: 1180, height: 820 }, { colorScheme: 'dark' }], ['telephone', { width: 400, height: 800 }, {}]];
-const groupes = { edition, dossier, renvois, ensembles, fluides, programme, arduino, securite, android, modeles, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
+const groupes = { edition, dossier, renvois, ensembles, fluides, programme, arduino, securite, android, modeles, implantation, ecrans: () => Promise.all([tuiles(), ...ecrans.map(affichage)]) };
 const choix = process.env.ONLY?.split(',') ?? Object.keys(groupes);
 await Promise.all(choix.map((g) => groupes[g]()));
 
