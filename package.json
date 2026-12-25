@@ -1,0 +1,27 @@
+{
+  "name": "atelier-cao",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Modeleur 3D paramétrique (esquisses + fonctions) pour tablette Android",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "apk": "npm run build && bash android/build.sh"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "preact": "^11.3.0",
+    "replicad-opencascadejs": "^1.2.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

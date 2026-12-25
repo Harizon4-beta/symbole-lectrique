@@ -1,0 +1,479 @@
+// Reconstruction de l'arbre de création : chaque fonction part du corps précédent.
+import { STD, add, cross, dist, dot, mul, sub as vsub, toLocal, toWorld, unit } from '../core/math';
+import { profiles, type Loop } from '../core/regions';
+import { solve } from '../core/solver';
+import type {
+  AxisRef, EdgeMeta, EdgeRef, Ext, FChamfer, FCircular, FExtrude, FFillet, FHole, FImport, FLinear, FLoft, FMirror, FRevolve, FShell, FSweep,
+  FaceRef, FeatResult, Feature, Frame, MassProps, MeshData, Op, PlaneRef, Prim, ProjView, RebuildResult, Sketch, V2, V3, VertexRef, ViewName,
+} from '../core/types';
+import {
+  type Body, CadError, type OC, type Shape, ShapeMap, type Topo, ax1, ax2, bbox, carryNames, compound, cut, describe, dir, edgeGeom, emptyBody, errText,
+  faceFrame, fillNames, freeArena, fuse, getOC, heapMB, k, list, meshOf, mirroring, plnOf, pnt, range, readP, rotation, setOC, sub, transform, translation, unlist, vec, volume,
+} from './occ';
+
+interface Tool { op: Op; body: Body }
+interface Res { key: string; body: Body; bodyKey: string; out: FeatResult; tools?: Tool[] }
+
+const RAD = Math.PI / 180;
+
+// ---------------------------------------------------------------- projection de géométrie du modèle dans une esquisse
+
+/** Met à jour les coordonnées d'une entité liée au modèle. Renvoie false si la projection n'est pas exploitable. */
+export function projectEdge(sk: Sketch, id: string, m: EdgeMeta, f: Frame): boolean {
+  const e = sk.ents.find(x => x.id === id); if (!e) return false;
+  const L = (p: V3): V2 => { const q = toLocal(f, p); return [q[0], q[1]]; };
+  const set = (pid: string, v: V2) => { sk.pts[pid] = { x: v[0], y: v[1] }; };
+  if (e.t === 'line' && m.t === 'line') {
+    const a = L(m.p0), b = L(m.p1), old = sk.pts[e.a], ob = sk.pts[e.b];
+    const flip = old && ob && Math.hypot(old.x - a[0], old.y - a[1]) + Math.hypot(ob.x - b[0], ob.y - b[1]) > Math.hypot(old.x - b[0], old.y - b[1]) + Math.hypot(ob.x - a[0], ob.y - a[1]);
+    set(e.a, flip ? b : a); set(e.b, flip ? a : b); return true;
+  }
+  if (m.t === 'circle' && Math.abs(Math.abs(dot(m.ax!, f.z)) - 1) < 1e-6) {
+    if (e.t === 'circle' && m.closed) { set(e.o, L(m.c!)); e.r = m.r!; return true; }
+    if (e.t === 'arc' && !m.closed) { const s = dot(m.ax!, f.z) > 0; set(e.o, L(m.c!)); set(e.a, L(s ? m.p0 : m.p1)); set(e.b, L(s ? m.p1 : m.p0)); return true; }
+  }
+  return false;
+}
+
+export class Engine {
+  private cache: Res[] = [];
+  private topos = new Map<string, Topo>();
+  private meshes = new Map<string, MeshData>();
+  private blobs = new Map<string, Uint8Array>();
+  private bodies = new Map<string, Body>();
+  private lastBody: { key: string; body: Body } = { key: '0', body: emptyBody() };
+
+  constructor(oc: OC) { setOC(oc); this.bodies.set('0', emptyBody()); }
+
+  setBlob(id: string, data: Uint8Array) { this.blobs.set(id, data); }
+  hasBlob(id: string) { return this.blobs.has(id); }
+  heap() { return heapMB(); }
+
+  // ---- références
+
+  private topo(r: { bodyKey: string; body: Body }): Topo {
+    let t = this.topos.get(r.bodyKey); if (!t) { t = describe(r.body); this.topos.set(r.bodyKey, t); } return t;
+  }
+  private findFace(r: Res, ref: FaceRef): number {
+    const F = this.topo(r).faces; let best = -1, bd = Infinity;
+    F.forEach((f, i) => { if (f.m.n === ref.n) { const d = dist(f.m.p, ref.p); if (d < bd) { bd = d; best = i; } } });
+    if (best < 0) F.forEach((f, i) => { const d = dist(f.m.p, ref.p); if ((!ref.t || ref.t === f.m.t) && d < 1e-3 && d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  private findEdge(r: Res, ref: EdgeRef): number {
+    const E = this.topo(r).edges; let best = -1, bd = Infinity; const [a, b] = [...ref.f].sort();
+    E.forEach((e, i) => { const [x, y] = [...e.m.f].sort(); if (x === a && y === b) { const d = dist(e.m.m, ref.m) + (ref.t && ref.t !== e.m.t ? 1e3 : 0); if (d < bd) { bd = d; best = i; } } });
+    if (best < 0) E.forEach((e, i) => { const d = dist(e.m.m, ref.m); if ((!ref.t || ref.t === e.m.t) && d < 1e-3 && d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  private findVertex(r: Res, ref: VertexRef): number {
+    const V = this.topo(r).verts; let best = -1, bd = Infinity; const n = [...ref.f].sort().join('|');
+    V.forEach((v, i) => { if (v.m.f.join('|') === n) { const d = dist(v.m.m, ref.m); if (d < bd) { bd = d; best = i; } } });
+    if (best < 0) V.forEach((v, i) => { const d = dist(v.m.m, ref.m); if (d < 1e-3 && d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  private face(r: Res, ref: FaceRef) { const i = this.findFace(r, ref); if (i < 0) throw new CadError('Une face sélectionnée n’existe plus.'); return this.topo(r).faces[i]; }
+  private edge(r: Res, ref: EdgeRef) { const i = this.findEdge(r, ref); if (i < 0) throw new CadError('Une arête sélectionnée n’existe plus.'); return this.topo(r).edges[i]; }
+
+  private plane(r: Res, done: Map<string, Res>, p: PlaneRef | null): Frame {
+    if (!p) throw new CadError('Sélectionnez un plan ou une face plane.');
+    if (p.k === 'std') return STD[p.p];
+    if (p.k === 'feat') { const f = done.get(p.id)?.out.frame; if (!f) throw new CadError('Le plan de référence est introuvable.'); return f; }
+    return faceFrame(this.face(r, p.ref).m);
+  }
+  private axis(r: Res, done: Map<string, Res>, a: AxisRef | null): { o: V3; d: V3 } {
+    if (!a) throw new CadError('Sélectionnez une direction ou un axe.');
+    if (a.k === 'std') return { o: [0, 0, 0], d: a.p === 'x' ? [1, 0, 0] : a.p === 'y' ? [0, 1, 0] : [0, 0, 1] };
+    if (a.k === 'edge') { const m = this.edge(r, a.ref).m; if (m.t === 'line') return { o: m.p0, d: unit(vsub(m.p1, m.p0)) }; if (m.t === 'circle') return { o: m.c!, d: m.ax! }; throw new CadError('Cette arête ne définit pas d’axe.'); }
+    if (a.k === 'face') { const m = this.face(r, a.ref).m; if (m.t === 'plane') return { o: m.p, d: m.nrm! }; if (m.t === 'cyl') return { o: m.o!, d: m.ax! }; throw new CadError('Cette face ne définit pas d’axe.'); }
+    const s = done.get(a.sketch); const e = s?.out.sk?.ents.find(x => x.id === a.ent); if (!s?.out.frame || !e || e.t !== 'line') throw new CadError('La ligne d’axe est introuvable.');
+    const P = s.out.sk!.pts, p = toWorld(s.out.frame, P[e.a].x, P[e.a].y), q = toWorld(s.out.frame, P[e.b].x, P[e.b].y);
+    return { o: p, d: unit(vsub(q, p)) };
+  }
+  private sketch(done: Map<string, Res>, id: string): { sk: Sketch; f: Frame } {
+    const s = done.get(id)?.out; if (!s?.sk || !s.frame) throw new CadError('L’esquisse de cette fonction est introuvable ou en erreur.'); return { sk: s.sk, f: s.frame };
+  }
+
+  // ---- construction
+
+  /** Fil OCC à partir d'un contour ; mémorise l'entité d'origine de chaque arête. */
+  private wire(l: Loop, f: Frame, src: { e: Shape; ent: string }[], closed = true): Shape {
+    const oc = getOC(); const w = k(new oc.BRepBuilderAPI_MakeWire()); const P = (p: V2) => pnt(toWorld(f, p[0], p[1]));
+    const verts = l.map(s => k(new oc.BRepBuilderAPI_MakeVertex(P(s.p))).Vertex()); if (!closed) verts.push(k(new oc.BRepBuilderAPI_MakeVertex(P(l[l.length - 1].q))).Vertex());
+    verts.forEach(k);
+    l.forEach((s, i) => {
+      const a = verts[i], b = closed ? verts[(i + 1) % l.length] : verts[i + 1]; let me: any;
+      if (s.t === 'line') me = k(new oc.BRepBuilderAPI_MakeEdge(a, b));
+      else {
+        const c = k(new oc.gp_Circ(ax2(toWorld(f, s.c![0], s.c![1]), s.ccw ? f.z : mul(f.z, -1), f.x), s.r!));
+        me = l.length === 1 && closed ? k(new oc.BRepBuilderAPI_MakeEdge(c)) : k(new oc.BRepBuilderAPI_MakeEdge(c, a, b));
+      }
+      if (!me.IsDone()) throw new CadError('Un élément de l’esquisse est dégénéré (longueur nulle ?).');
+      w.Add(k(me.Edge())); src.push({ e: k(w.Edge()), ent: s.ent });
+    });
+    if (!w.IsDone()) throw new CadError('Le contour de l’esquisse n’a pas pu être fermé.');
+    return k(w.Wire());
+  }
+  private faces(sk: Sketch, f: Frame, regions: { k: string; p: V2 }[]): { face: Shape; outer: Shape; holes: Shape[]; src: { e: Shape; ent: string }[] }[] {
+    const oc = getOC(); const p = profiles(sk, regions);
+    if (!p.faces.length) throw new CadError(p.open.length ? 'Le contour de l’esquisse est ouvert : fermez-le pour créer un volume.' : 'L’esquisse ne contient pas de contour fermé.');
+    return p.faces.map(q => {
+      const src: { e: Shape; ent: string }[] = []; const outer = this.wire(q.outer, f, src), holes = q.holes.map(h => this.wire(h, f, src));
+      const mf = k(new oc.BRepBuilderAPI_MakeFace(plnOf(f), outer, true)); for (const h of holes) mf.Add(h);
+      if (!mf.IsDone()) throw new CadError('Impossible de créer la face du profil.');
+      return { face: k(mf.Face()), outer, holes, src };
+    });
+  }
+  /** Nomme les faces d'un volume balayé (prisme, révolution). */
+  private sweepNames(id: string, mk: any, src: { e: Shape; ent: string }[], solid: Shape): Body {
+    const names = new ShapeMap<string>();
+    for (const s of src) for (const g of unlist(mk.Generated(s.e))) names.set(g, `${id}:s${s.ent}`);
+    const first = k(mk.FirstShape()), last = k(mk.LastShape());
+    if (!first.IsNull()) for (const x of sub(first, 'FACE')) if (!names.has(x)) names.set(x, `${id}:start`);
+    if (!last.IsNull()) for (const x of sub(last, 'FACE')) if (!names.has(x)) names.set(x, `${id}:end`);
+    const solids = sub(solid, 'SOLID'); return fillNames({ solids, names }, id);
+  }
+  private join(parts: Body[]): Body { const names = new ShapeMap<string>(); for (const p of parts) for (const [s, n] of p.names.items) names.set(s, n); return { solids: parts.flatMap(p => p.solids), names }; }
+
+  /** Étendue du corps le long d'une direction, depuis un point. */
+  private extent(body: Body, o: V3, d: V3): [number, number] {
+    const b = bbox(body.solids); if (!b) return [0, 0]; let a = Infinity, c = -Infinity;
+    for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) { const v = dot(vsub([x, y, z], o), d); a = Math.min(a, v); c = Math.max(c, v); }
+    return [a, c];
+  }
+
+  private extrudeTool(F: FExtrude, prev: Res, done: Map<string, Res>): Body {
+    const oc = getOC(); const { sk, f } = this.sketch(done, F.sketch); const fs = this.faces(sk, f, F.regions);
+    const s = (F.op === 'cut' ? -1 : 1) * (F.reverse ? -1 : 1); const d = mul(f.z, s);
+    const [lo, hi] = this.extent(prev.body, f.o, d); const m = Math.max(1, (hi - lo) * 0.02);
+    let from = 0, to = F.depth;
+    if (F.end === 'mid') { from = -F.depth / 2; to = F.depth / 2; }
+    else if (F.end === 'through' || F.end === 'both') {
+      if (!prev.body.solids.length) throw new CadError('« À travers tout » nécessite un corps existant.');
+      to = hi + m; if (F.end === 'both') from = lo - m;
+      if (to <= 1e-6) throw new CadError('Aucune matière dans cette direction : inversez la direction.');
+    } else if (F.end === 'upto') {
+      if (!F.upto) throw new CadError('Sélectionnez la face « Jusqu’à la surface ».'); const t = this.face(prev, F.upto).m;
+      if (!t.nrm || Math.abs(Math.abs(dot(t.nrm, d)) - 1) > 1e-6) throw new CadError('« Jusqu’à la surface » accepte ici une face plane parallèle à l’esquisse.');
+      to = dot(vsub(t.p, f.o), d); if (Math.abs(to) < 1e-6) throw new CadError('La surface choisie est confondue avec l’esquisse.');
+    }
+    if (F.dir2 && (F.end === 'blind' || F.end === 'through' || F.end === 'upto')) from = -Math.abs(F.depth2);
+    if (Math.abs(to - from) < 1e-6) throw new CadError('La profondeur doit être supérieure à zéro.');
+    return this.join(fs.map(q => {
+      const base = Math.abs(from) > 1e-9 ? translation(mul(d, from)) : null; let face = q.face, src = q.src;
+      if (base) { const t = k(new oc.BRepBuilderAPI_Transform(q.face, base, true, false)); face = k(t.Shape()); src = q.src.map(x => ({ ent: x.ent, e: k(t.ModifiedShape(x.e)) })); }
+      const mk = k(new oc.BRepPrimAPI_MakePrism(face, vec(mul(d, to - from)), false, true)); mk.Build(range());
+      let b = this.sweepNames(F.id, mk, src, k(mk.Shape()));
+      if (F.draft > 1e-6) {
+        const neutral = plnOf({ ...f, z: d, y: cross(d, f.x) });
+        const dr = k(new oc.BRepOffsetAPI_DraftAngle(b.solids[0]));
+        for (const [x, n] of b.names.items) if (n.startsWith(`${F.id}:s`) && n !== `${F.id}:start`) dr.Add(k(oc.TopoDS.Face(x)), dir(d), (F.draftOut ? -1 : 1) * F.draft * RAD, neutral, true);
+        dr.Build(range()); if (!dr.IsDone()) throw new CadError('La dépouille est impossible avec cet angle.');
+        const r = k(dr.Shape()); const names = new ShapeMap<string>(); for (const [x, n] of b.names.items) names.set(k(dr.ModifiedShape(x)), n); b = fillNames({ solids: sub(r, 'SOLID'), names }, F.id);
+      }
+      for (const x of b.solids) if (volume(x) < 0) x.Reverse();
+      return b;
+    }));
+  }
+
+  private revolveTool(F: FRevolve, prev: Res, done: Map<string, Res>): Body {
+    const oc = getOC(); const { sk, f } = this.sketch(done, F.sketch); const a = this.axis(prev, done, F.axis);
+    if (Math.abs(dot(a.d, f.z)) > 1e-6 || Math.abs(toLocal(f, a.o)[2]) > 1e-6) throw new CadError('L’axe doit être dans le plan de l’esquisse.');
+    if (!(F.angle > 0 && F.angle <= 360)) throw new CadError('L’angle doit être compris entre 0 et 360°.');
+    const full = F.angle > 359.999, d = F.reverse ? mul(a.d, -1) : a.d;
+    // le profil ne doit pas traverser l'axe
+    const o2 = toLocal(f, a.o), dx = dot(a.d, f.x), dy = dot(a.d, f.y); let mn = 0, mx = 0;
+    for (const q of profiles(sk, F.regions).faces) for (const s of q.outer) for (const p of s.t === 'arc' ? [s.p, s.q, ...[0.25, 0.5, 0.75].map(u => { const w = s.a0! + (s.a1! - s.a0!) * u; return [s.c![0] + s.r! * Math.cos(w), s.c![1] + s.r! * Math.sin(w)] as V2; })] : [s.p, s.q]) { const v = (p[0] - o2[0]) * dy - (p[1] - o2[1]) * dx; mn = Math.min(mn, v); mx = Math.max(mx, v); }
+    if (mn < -1e-5 && mx > 1e-5) throw new CadError('Le profil coupe l’axe de révolution : gardez-le d’un seul côté.');
+    return this.join(this.faces(sk, f, F.regions).map(q => {
+      const mk = full ? k(new oc.BRepPrimAPI_MakeRevol(q.face, ax1(a.o, d), false)) : k(new oc.BRepPrimAPI_MakeRevol(q.face, ax1(a.o, d), F.angle * RAD, false)); mk.Build(range());
+      let b = this.sweepNames(F.id, mk, q.src, k(mk.Shape()));
+      if (F.mid && !full) b = transform(b, rotation(a.o, d, -F.angle * RAD / 2), '');
+      for (const x of b.solids) if (volume(x) < 0) x.Reverse();
+      return b;
+    }));
+  }
+
+  /** Fil de trajectoire : entités non-construction mises bout à bout. */
+  private path(sk: Sketch, f: Frame): { w: Shape; src: { e: Shape; ent: string }[]; corners: boolean; start: V3; tan: V3 } {
+    const segs: Loop = []; const P = (id: string): V2 => [sk.pts[id].x, sk.pts[id].y];
+    const rest = sk.ents.filter(e => !e.c && e.t !== 'point').map(e => {
+      if (e.t === 'line') return { ent: e.id, t: 'line', p: P(e.a), q: P(e.b) } as Loop[0];
+      if (e.t === 'circle') { const c = P(e.o); return { ent: e.id, t: 'arc', p: [c[0] + e.r, c[1]], q: [c[0] + e.r, c[1]], c, r: e.r, a0: 0, a1: 2 * Math.PI, ccw: true } as Loop[0]; }
+      if (e.t !== 'arc') throw 0;
+      const c = P(e.o), a = P(e.a), b = P(e.b), a0 = Math.atan2(a[1] - c[1], a[0] - c[0]); let a1 = Math.atan2(b[1] - c[1], b[0] - c[0]); if (a1 <= a0) a1 += 2 * Math.PI;
+      return { ent: e.id, t: 'arc', p: a, q: b, c, r: Math.hypot(a[0] - c[0], a[1] - c[1]), a0, a1, ccw: true } as Loop[0];
+    });
+    if (!rest.length) throw new CadError('La trajectoire est vide.');
+    const rev = (s: Loop[0]): Loop[0] => s.t === 'line' ? { ...s, p: s.q, q: s.p } : { ...s, p: s.q, q: s.p, a0: s.a1, a1: s.a0, ccw: !s.ccw };
+    const near = (a: V2, b: V2) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-4;
+    const ends = rest.flatMap(s => [s.p, s.q]); let i0 = rest.findIndex(s => ends.filter(e => near(e, s.p)).length === 1), flip = false;
+    if (i0 < 0) { i0 = rest.findIndex(s => ends.filter(e => near(e, s.q)).length === 1); flip = i0 >= 0; if (i0 < 0) i0 = 0; }
+    let cur = rest.splice(i0, 1)[0]; if (flip) cur = rev(cur); segs.push(cur);
+    while (rest.length) { const i = rest.findIndex(s => near(s.p, cur.q) || near(s.q, cur.q)); if (i < 0) throw new CadError('La trajectoire doit être une seule ligne continue.'); const n = rest.splice(i, 1)[0]; cur = near(n.p, cur.q) ? n : rev(n); segs.push(cur); }
+    const tg = (s: Loop[0], end: boolean): V2 => { if (s.t === 'line') { const l = Math.hypot(s.q[0] - s.p[0], s.q[1] - s.p[1]); return [(s.q[0] - s.p[0]) / l, (s.q[1] - s.p[1]) / l]; } const a = end ? s.a1! : s.a0!, g = s.ccw ? 1 : -1; return [-Math.sin(a) * g, Math.cos(a) * g]; };
+    let corners = false; for (let i = 1; i < segs.length; i++) { const a = tg(segs[i - 1], true), b = tg(segs[i], false); if (a[0] * b[0] + a[1] * b[1] < 0.9999) corners = true; }
+    const closed = near(segs[0].p, segs[segs.length - 1].q); const src: { e: Shape; ent: string }[] = []; const t0 = tg(segs[0], false);
+    return { w: this.wire(segs, f, src, closed), src, corners, start: toWorld(f, ...segs[0].p), tan: vsub(toWorld(f, ...t0), f.o) };
+  }
+
+  private sweepTool(F: FSweep, done: Map<string, Res>): Body {
+    const oc = getOC(); if (!F.path) throw new CadError('Sélectionnez l’esquisse de la trajectoire.'); const { sk, f } = this.sketch(done, F.sketch); const pa = this.sketch(done, F.path);
+    const path = this.path(pa.sk, pa.f);
+    if (Math.abs(dot(path.tan, f.z)) < 0.05) throw new CadError('Le profil doit être (à peu près) perpendiculaire au départ de la trajectoire.');
+    const shell = (w: Shape, src: { e: Shape; ent: string }[]): Body => {
+      const mk = k(new oc.BRepOffsetAPI_MakePipeShell(path.w)); mk.SetMode(false); if (path.corners) mk.SetTransitionMode('BRepBuilderAPI_RightCorner');
+      mk.Add(w, false, false); if (!mk.IsReady()) throw new CadError('Balayage impossible avec ce profil.'); mk.Build(range()); if (!mk.IsDone() || !mk.MakeSolid()) throw new CadError('Le balayage a échoué : vérifiez les rayons de la trajectoire.');
+      const r = k(mk.Shape()); const names = new ShapeMap<string>(); for (const s of src) unlist(mk.Generated(s.e)).forEach(g => { for (const x of g.ShapeType() === 'TopAbs_FACE' ? [g] : sub(g, 'FACE')) names.set(x, `${F.id}:s${s.ent}`); });
+      const solids = sub(r, 'SOLID'); for (const x of solids) if (volume(x) < 0) x.Reverse(); return fillNames({ solids, names }, F.id);
+    };
+    return this.join(this.faces(sk, f, F.regions).map(q => { let b = shell(q.outer, q.src); for (const h of q.holes) b = cut(b, shell(h, q.src)).body; return b; }));
+  }
+
+  private loftTool(F: FLoft, done: Map<string, Res>): Body {
+    const oc = getOC(); if (F.sketches.length < 2) throw new CadError('Sélectionnez au moins deux esquisses de profil.');
+    const mk = k(new oc.BRepOffsetAPI_ThruSections(true, F.ruled, 1e-6)); mk.CheckCompatibility(true); const src: { e: Shape; ent: string }[] = [];
+    for (const id of F.sketches) { const { sk, f } = this.sketch(done, id); const q = this.faces(sk, f, []); if (q.length !== 1) throw new CadError('Chaque profil de lissage doit contenir un seul contour fermé.'); if (!src.length) src.push(...q[0].src); mk.AddWire(k(oc.TopoDS.Wire(q[0].outer))); }
+    mk.Build(range()); if (!mk.IsDone()) throw new CadError('Le lissage a échoué.');
+    const r = k(mk.Shape()); const names = new ShapeMap<string>();
+    for (const s of src) { try { unlist(mk.Generated(s.e)).forEach(g => { if (g.ShapeType() === 'TopAbs_FACE') names.set(g, `${F.id}:s${s.ent}`); }); } catch { /* noms par défaut */ } }
+    for (const [sh, n] of [[mk.FirstShape(), 'start'], [mk.LastShape(), 'end']] as const) { k(sh); if (!sh.IsNull()) for (const x of sub(sh, 'FACE')) names.set(x, `${F.id}:${n}`); }
+    const solids = sub(r, 'SOLID'); for (const x of solids) if (volume(x) < 0) x.Reverse(); return fillNames({ solids, names }, F.id);
+  }
+
+  private holeTool(F: FHole, prev: Res, done: Map<string, Res>): Body {
+    const oc = getOC(); const { sk, f } = this.sketch(done, F.sketch); if (!prev.body.solids.length) throw new CadError('Un perçage nécessite un corps existant.');
+    let at: { id: string; p: V2 }[] = sk.ents.filter(e => e.t === 'point' && !e.c && !e.ext).map(e => ({ id: e.id, p: [sk.pts[(e as any).p].x, sk.pts[(e as any).p].y] as V2 }));
+    if (!at.length) at = sk.ents.filter(e => e.t === 'circle' && !e.c).map(e => ({ id: e.id, p: [sk.pts[(e as any).o].x, sk.pts[(e as any).o].y] as V2 }));
+    if (!at.length) throw new CadError('L’esquisse de position doit contenir au moins un point.');
+    const d = mul(f.z, F.reverse ? 1 : -1); const [, hi] = this.extent(prev.body, f.o, d); const thru = F.end === 'through'; const L = thru ? Math.max(hi, 0) + 1 : F.depth; const r = F.dia / 2;
+    if (!(r > 0) || !(L > 0)) throw new CadError('Diamètre et profondeur doivent être positifs.');
+    // profil (r, z) du trou, z vers l'intérieur
+    const pr: [V2, string][] = [[[0, 0], 'top']];
+    if (F.kind === 'cbore') { if (F.cbDia <= F.dia) throw new CadError('Le lamage doit être plus large que le perçage.'); if (F.cbDepth >= L) throw new CadError('Le lamage est plus profond que le trou.'); pr.push([[F.cbDia / 2, 0], 'cbw'], [[F.cbDia / 2, F.cbDepth], 'cbf'], [[r, F.cbDepth], 'wall']); }
+    else if (F.kind === 'csink') { const h = (F.csDia / 2 - r) / Math.tan(F.csAngle * RAD / 2); if (!(h > 0)) throw new CadError('La fraisure doit être plus large que le perçage.'); if (h >= L) throw new CadError('La fraisure est plus profonde que le trou.'); pr.push([[F.csDia / 2, 0], 'cs'], [[r, h], 'wall']); }
+    else pr.push([[r, 0], 'wall']);
+    pr.push([[r, L], thru ? 'end' : 'tip']); pr.push([[0, thru ? L : L + r / Math.tan(59 * RAD)], 'axis']);
+    const x: V3 = f.x;
+    return this.join(at.map(c => {
+      const o = toWorld(f, c.p[0], c.p[1]); const W = (p: V2) => pnt(add(add(o, mul(x, p[0])), mul(d, p[1])));
+      const w = k(new oc.BRepBuilderAPI_MakeWire()); const src: { e: Shape; ent: string }[] = [];
+      pr.forEach(([p, n], i) => { const q = pr[(i + 1) % pr.length][0]; w.Add(k(k(new oc.BRepBuilderAPI_MakeEdge(W(p), W(q))).Edge())); src.push({ e: k(w.Edge()), ent: `${c.id}.${n}` }); });
+      const face = k(k(new oc.BRepBuilderAPI_MakeFace(k(w.Wire()), true)).Face()); const mk = k(new oc.BRepPrimAPI_MakeRevol(face, ax1(o, d), false)); mk.Build(range());
+      const names = new ShapeMap<string>(); for (const s of src) for (const g of unlist(mk.Generated(s.e))) names.set(g, `${F.id}:h${s.ent}`);
+      const solids = sub(k(mk.Shape()), 'SOLID'); for (const s of solids) if (volume(s) < 0) s.Reverse(); return fillNames({ solids, names }, F.id);
+    }));
+  }
+
+  private apply(prev: Res, t: Tool, merge: boolean, out: FeatResult): Body {
+    if (t.op === 'boss') return fuse(prev.body, t.body, merge);
+    if (!prev.body.solids.length) throw new CadError('Il n’y a pas de matière à enlever.');
+    const r = cut(prev.body, t.body); if (!r.body.solids.length) throw new CadError('Cette fonction supprimerait toute la pièce.');
+    if (!r.changed) out.warning = 'Cette fonction n’enlève pas de matière : vérifiez la direction.';
+    return r.body;
+  }
+
+  private blend(F: FFillet | FChamfer, prev: Res): Body {
+    const oc = getOC(); const T = this.topo(prev); const idx = new Set<number>(); let lost = 0;
+    for (const r of F.edges) { const i = this.findEdge(prev, r); if (i < 0) lost++; else idx.add(i); }
+    for (const r of F.faces) { const fi = this.findFace(prev, r); if (fi < 0) { lost++; continue; } T.edges.forEach((e, i) => { if (e.faces.includes(fi) && !e.m.smooth) idx.add(i); }); }
+    if (!idx.size) throw new CadError(lost ? 'Les arêtes sélectionnées n’existent plus.' : 'Sélectionnez des arêtes ou des faces.');
+    const fil = F.type === 'fillet'; if (fil ? !(F.radius > 0) : !(F.dist > 0)) throw new CadError('La valeur doit être supérieure à zéro.');
+    const parts: Body[] = [];
+    prev.body.solids.forEach((s, si) => {
+      const mine = [...idx].filter(i => T.edges[i].m.solid === si); const one: Body = { solids: [s], names: prev.body.names };
+      if (!mine.length) { parts.push({ solids: [s], names: this.namesIn(s, prev.body) }); return; }
+      const mk = k(fil ? new oc.BRepFilletAPI_MakeFillet(s, 'ChFi3d_Rational') : new oc.BRepFilletAPI_MakeChamfer(s));
+      for (const i of mine) {
+        const e = T.edges[i]; if (mk.Contour(e.s) > 0) continue;
+        if (fil) mk.Add(F.radius, e.s);
+        else if (F.mode === 'equal') mk.Add(F.dist, e.s);
+        else { const fc = k(oc.TopoDS.Face(T.faces[e.faces[F.flip ? 1 : 0]].s)); if (F.mode === 'da') mk.AddDA(F.dist, F.angle * RAD, e.s, fc); else mk.Add(F.dist, F.dist2, e.s, fc); }
+      }
+      try { mk.Build(range()); } catch { /* traité ci-dessous */ }
+      if (!mk.IsDone()) throw new CadError(fil ? 'Congé impossible : rayon trop grand pour cette géométrie.' : 'Chanfrein impossible : distance trop grande pour cette géométrie.');
+      const r = k(mk.Shape());
+      const names = carryNames(mk, [one], r, nm => { for (const i of T.edges.map((_, i) => i).filter(i => T.edges[i].m.solid === si)) { const e = T.edges[i]; for (const g of unlist(mk.Generated(e.s))) if (g.ShapeType() === 'TopAbs_FACE' && !nm.has(g)) nm.set(g, `${F.id}:(${[...e.m.f].sort().join('|')})`); } });
+      const solids = sub(r, 'SOLID'); if (!solids.length || !(volume(solids[0]) > 0)) throw new CadError(fil ? 'Congé impossible avec ce rayon.' : 'Chanfrein impossible avec cette distance.');
+      if (!k(new oc.BRepCheck_Analyzer(r, true, false, false)).IsValid()) throw new CadError(fil ? 'Congé impossible : la géométrie obtenue serait invalide. Réduisez le rayon.' : 'Chanfrein impossible : réduisez la distance.');
+      parts.push(fillNames({ solids, names }, F.id));
+    });
+    const b = this.join(parts); if (lost) (b as any).lost = lost; return b;
+  }
+  private namesIn(s: Shape, b: Body) { const m = new ShapeMap<string>(); for (const f of sub(s, 'FACE')) { const n = b.names.get(f); if (n !== undefined) m.set(f, n); } return m; }
+
+  private shellBody(F: FShell, prev: Res): Body {
+    const oc = getOC(); const T = this.topo(prev); if (!F.faces.length) throw new CadError('Sélectionnez la ou les faces à ouvrir.'); if (!(F.thickness > 0)) throw new CadError('L’épaisseur doit être supérieure à zéro.');
+    const open = F.faces.map(r => { const i = this.findFace(prev, r); if (i < 0) throw new CadError('Une face à ouvrir n’existe plus.'); return i; });
+    const parts: Body[] = prev.body.solids.map((s, si) => {
+      const mine = open.filter(i => T.faces[i].m.solid === si); const one: Body = { solids: [s], names: this.namesIn(s, prev.body) }; if (!mine.length) return one;
+      for (const join of ['GeomAbs_Intersection', 'GeomAbs_Arc']) try {
+        const mk = k(new oc.BRepOffsetAPI_MakeThickSolid()); mk.MakeThickSolidByJoin(s, list(mine.map(i => T.faces[i].s)), F.outward ? F.thickness : -F.thickness, 1e-3, 'BRepOffset_Skin', false, false, join, false); mk.Build(range());
+        if (!mk.IsDone()) continue; const r = k(mk.Shape()); const solids = sub(r, 'SOLID'); if (!solids.length) continue; for (const x of solids) if (volume(x) < 0) x.Reverse();
+        const v0 = volume(s), v1 = solids.reduce((t, x) => t + volume(x), 0); if (!(v1 > 0) || (!F.outward && v1 >= v0 * 0.99999)) continue; if (!k(new oc.BRepCheck_Analyzer(r, true, false, false)).IsValid()) continue;
+        const names = carryNames(mk, [one], r, nm => { for (const [f, n] of one.names.items) for (const g of unlist(mk.Generated(f))) if (g.ShapeType() === 'TopAbs_FACE' && !nm.has(g)) nm.set(g, `${F.id}:i(${n})`); });
+        return fillNames({ solids, names }, F.id);
+      } catch (e) { if (e instanceof CadError) throw e; }
+      throw new CadError('Coque impossible : épaisseur trop grande pour cette géométrie.');
+    });
+    return this.join(parts);
+  }
+
+  private seeds(F: FLinear | FCircular | FMirror, prev: Res, done: Map<string, Res>): Tool[] {
+    if (F.bodies) { if (!prev.body.solids.length) throw new CadError('Aucun corps à répéter.'); return [{ op: 'boss', body: { solids: prev.body.solids, names: this.join(prev.body.solids.map(s => ({ solids: [s], names: this.namesIn(s, prev.body) }))).names } }]; }
+    if (!F.seeds.length) throw new CadError('Sélectionnez les fonctions à répéter.');
+    return F.seeds.flatMap(id => { const r = done.get(id); if (!r) throw new CadError('Une fonction à répéter est introuvable.'); if (!r.tools) throw new CadError('Les congés, chanfreins et coques ne se répètent pas seuls : répétez le corps entier.'); return r.tools; });
+  }
+  private replicate(F: FLinear | FCircular | FMirror, prev: Res, done: Map<string, Res>, trs: any[], out: FeatResult): { body: Body; tools: Tool[] } {
+    const seeds = this.seeds(F, prev, done); const tools: Tool[] = []; let cur = prev.body;
+    trs.forEach((t, i) => { for (const s of seeds) tools.push({ op: s.op, body: transform(s.body, t, `${F.id}.${i + 1}/`) }); });
+    for (const op of ['boss', 'cut'] as const) { const ts = tools.filter(t => t.op === op); if (ts.length) cur = this.apply({ ...prev, body: cur }, { op, body: this.join(ts.map(t => t.body)) }, true, out); }
+    return { body: cur, tools };
+  }
+
+  private importBody(F: FImport): Body {
+    const oc = getOC(); const data = this.blobs.get(F.blob); if (!data) throw new CadError('Le fichier importé est manquant.');
+    oc.FS.writeFile('/in.step', data); const r = k(new oc.STEPControl_Reader()); const st = r.ReadFile('/in.step'); oc.FS.unlink('/in.step');
+    if (st !== 'IFSelect_RetDone') throw new CadError('Ce fichier STEP est illisible.'); r.TransferRoots(range()); const s = k(r.OneShape()); if (s.IsNull()) throw new CadError('Ce fichier STEP ne contient pas de géométrie.');
+    let solids = sub(s, 'SOLID');
+    if (!solids.length) { const sw = k(new oc.BRepBuilderAPI_Sewing(1e-3)); sw.Add(s); sw.Perform(range()); for (const sh of sub(k(sw.SewedShape()), 'SHELL')) { const fx = k(new oc.ShapeFix_Solid()); solids.push(k(fx.SolidFromShell(k(oc.TopoDS.Shell(sh))))); } }
+    solids = solids.filter(x => Math.abs(volume(x)) > 1e-9); for (const x of solids) if (volume(x) < 0) x.Reverse();
+    if (!solids.length) throw new CadError('Ce fichier STEP ne contient aucun volume.');
+    return fillNames({ solids, names: new ShapeMap() }, F.id);
+  }
+
+  private run(F: Feature, prev: Res, done: Map<string, Res>, key: string): Res {
+    const out: FeatResult = { id: F.id }; const same = (o: Partial<Res> = {}): Res => ({ key, body: prev.body, bodyKey: prev.bodyKey, out, ...o }); const next = (body: Body, tools?: Tool[]): Res => ({ key, body, bodyKey: key, out, tools });
+    if (F.suppressed) return same();
+    try {
+      switch (F.type) {
+        case 'sketch': {
+          const f = this.plane(prev, done, F.plane); const sk: Sketch = JSON.parse(JSON.stringify(F.sk)); out.frame = f; let lost = 0;
+          for (const e of sk.ents) if (e.ext) { const x: Ext = e.ext; let ok = false; if (x.edge) { const i = this.findEdge(prev, x.edge); ok = i >= 0 && projectEdge(sk, e.id, this.topo(prev).edges[i].m, f); } else if (x.vertex && e.t === 'point') { const i = this.findVertex(prev, x.vertex); if (i >= 0) { const q = toLocal(f, this.topo(prev).verts[i].m.m); sk.pts[e.p] = { x: q[0], y: q[1] }; ok = true; } } if (!ok) lost++; if (ok) delete x.lost; else x.lost = true; }
+          const r = solve(sk, { analyse: false }); if (!r.ok) out.warning = 'Esquisse sur-contrainte : certaines relations sont incompatibles.'; else if (lost) out.warning = 'Des références du modèle n’existent plus (géométrie conservée à sa dernière position).';
+          out.sk = sk; return same(); }
+        case 'plane': { const b = this.plane(prev, done, F.base); let f: Frame = { ...b, o: add(b.o, mul(b.z, F.reverse ? -F.offset : F.offset)) };
+          if (F.angle) { const a = F.axis === 'x' ? f.x : f.y, t = F.angle * RAD, R = (v: V3): V3 => add(add(mul(v, Math.cos(t)), mul(cross(a, v), Math.sin(t))), mul(a, dot(a, v) * (1 - Math.cos(t)))); f = { o: f.o, x: R(f.x), y: R(f.y), z: R(f.z) }; }
+          out.frame = f; return same(); }
+        case 'extrude': case 'revolve': case 'sweep': case 'loft': {
+          const body = F.type === 'extrude' ? this.extrudeTool(F, prev, done) : F.type === 'revolve' ? this.revolveTool(F, prev, done) : F.type === 'sweep' ? this.sweepTool(F, done) : this.loftTool(F, done);
+          const t: Tool = { op: F.op, body }; const r = same({ tools: [t] }); const b = this.apply(prev, t, F.merge, out); return { ...r, body: b, bodyKey: key }; }
+        case 'hole': { const t: Tool = { op: 'cut', body: this.holeTool(F, prev, done) }; return next(this.apply(prev, t, true, out), [t]); }
+        case 'fillet': case 'chamfer': { const b = this.blend(F, prev); if ((b as any).lost) out.warning = `${(b as any).lost} arête(s) sélectionnée(s) n’existe(nt) plus.`; return next(b); }
+        case 'shell': return next(this.shellBody(F, prev));
+        case 'linear': {
+          const a = this.axis(prev, done, F.dir); const d = mul(a.d, F.reverse ? -1 : 1); const b = F.dir2 && F.count2 > 1 ? this.axis(prev, done, F.dir2) : null; const e = b ? mul(b.d, F.reverse2 ? -1 : 1) : null; out.axis = { o: a.o, d };
+          const trs: any[] = []; const n = Math.round(F.count), m = b ? Math.round(F.count2) : 1; if (n * m < 2) throw new CadError('Il faut au moins 2 occurrences.'); if (n * m > 500) throw new CadError('Trop d’occurrences (500 au maximum).');
+          for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) if (i || j) trs.push(translation(add(mul(d, i * F.spacing), e ? mul(e, j * F.spacing2) : [0, 0, 0])));
+          const r = this.replicate(F, prev, done, trs, out); return next(r.body, r.tools); }
+        case 'circular': {
+          const a = this.axis(prev, done, F.axis); out.axis = a; const n = Math.round(F.count); if (n < 2) throw new CadError('Il faut au moins 2 occurrences.'); if (n > 360) throw new CadError('Trop d’occurrences (360 au maximum).');
+          const full = Math.abs(F.angle) > 359.999; const st = (F.reverse ? -1 : 1) * F.angle * RAD / (full ? n : n - 1);
+          const r = this.replicate(F, prev, done, Array.from({ length: n - 1 }, (_, i) => rotation(a.o, a.d, st * (i + 1))), out); return next(r.body, r.tools); }
+        case 'mirror': { const f = this.plane(prev, done, F.plane); const r = this.replicate(F, prev, done, [mirroring(f)], out); return next(r.body, r.tools); }
+        case 'import': { const b = this.importBody(F); const t: Tool = { op: 'boss', body: b }; return next(fuse(prev.body, b, false), [t]); }
+      }
+    } catch (e) { out.error = errText(e); return same(); }
+  }
+
+  rebuild(features: Feature[], opt: { preview?: string; known?: string[] } = {}): RebuildResult {
+    const t0 = performance.now(); const known = new Set(opt.known ?? []); const done = new Map<string, Res>(); const list: Res[] = [];
+    let prev: Res = { key: '0', body: this.bodies.get('0')!, bodyKey: '0', out: { id: '' } }; let before: Res | null = null, chain = '0';
+    for (const F of features) {
+      const { name: _n, hidden: _h, ...rest } = F as any; chain = hashStr(chain + JSON.stringify(rest)); const c = this.cache[list.length]; if (F.id === opt.preview) before = prev;
+      const r = c && c.key === chain ? c : this.cache.find(x => x.key === chain) ?? this.run(F, prev, done, chain); list.push(r); if (!F.suppressed) done.set(F.id, r); prev = r;
+    }
+    this.cache = list; this.lastBody = { key: prev.bodyKey, body: prev.body };
+    const mesh = (r: { bodyKey: string; body: Body }): MeshData => { let m = this.meshes.get(r.bodyKey); if (!m) { m = meshOf(r.body, this.topo(r), r.bodyKey); this.meshes.set(r.bodyKey, m); } return m; };
+    const res: RebuildResult = { feats: list.map(r => r.out), key: prev.bodyKey, ms: 0 };
+    if (!known.has(prev.bodyKey)) res.mesh = mesh(prev);
+    if (opt.preview && before) {
+      const me = done.get(opt.preview); res.prevKey = before.bodyKey; if (!known.has(before.bodyKey) && before.bodyKey !== prev.bodyKey) res.prevMesh = mesh(before);
+      const t = me?.tools; res.tool = t?.length ? { op: t[0].op, mesh: (() => { const b = this.join(t.map(x => x.body)); return meshOf(b, describe(b), 'tool'); })() } : null;
+    }
+    this.sweep(new Set([prev.bodyKey, before?.bodyKey ?? '0'])); res.ms = performance.now() - t0; return res;
+  }
+
+  /** Libère la mémoire WASM des étapes qui ne sont plus dans l'arbre. */
+  private sweep(meshKeys: Set<string>) {
+    const live = new Set<string>(this.cache.map(r => r.bodyKey)); live.add('0'); for (const x of [...this.topos.keys()]) if (!live.has(x)) this.topos.delete(x); for (const x of [...this.meshes.keys()]) if (!meshKeys.has(x)) this.meshes.delete(x);
+    const keep = new Set<any>(); const hold = (b: Body) => { b.solids.forEach(s => keep.add(s)); for (const [s] of b.names.items) keep.add(s); };
+    for (const r of this.cache) { hold(r.body); r.tools?.forEach(t => hold(t.body)); } hold(this.bodies.get('0')!);
+    for (const t of this.topos.values()) { t.faces.forEach(f => keep.add(f.s)); t.edges.forEach(e => keep.add(e.s)); t.verts.forEach(v => keep.add(v.s)); }
+    freeArena(keep);
+  }
+  private tidy<T>(f: () => T): T { try { return f(); } catch (e) { throw new CadError(errText(e)); } finally { this.sweep(new Set(this.meshes.keys())); } }
+
+  // ---- sorties
+
+  exportStep(name: string): Uint8Array {
+    return this.tidy(() => {
+      const oc = getOC(); const b = this.lastBody.body; if (!b.solids.length) throw new CadError('La pièce ne contient aucun volume.');
+      const w = k(new oc.STEPControl_Writer()); oc.Interface_Static.SetCVal('write.step.product.name', name.replace(/[^\x20-\x7e]/g, '_').replace(/'/g, '_')); oc.Interface_Static.SetCVal('write.step.unit', 'MM');
+      for (const s of b.solids) if (w.Transfer(s, 'STEPControl_ManifoldSolidBrep', true, range()) !== 'IFSelect_RetDone') throw new CadError('Échec de la conversion STEP.');
+      if (w.Write('/out.step') !== 'IFSelect_RetDone') throw new CadError('Échec de l’écriture STEP.'); const d = oc.FS.readFile('/out.step') as Uint8Array; oc.FS.unlink('/out.step'); return d.slice();
+    });
+  }
+  exportMesh(defl: number, ang: number): MeshData { return this.tidy(() => { const b = this.lastBody.body; if (!b.solids.length) throw new CadError('La pièce ne contient aucun volume.'); return meshOf(b, this.topo({ bodyKey: this.lastBody.key, body: b }), 'export', defl, ang); }); }
+
+  mass(): MassProps {
+    return this.tidy(() => { const oc = getOC(); const s = this.lastBody.body.solids; if (!s.length) throw new CadError('La pièce ne contient aucun volume.'); const c = compound(s), v = k(new oc.GProp_GProps()), a = k(new oc.GProp_GProps());
+      oc.BRepGProp.VolumeProperties(c, v, false, false, false); oc.BRepGProp.SurfaceProperties(c, a, false, false); const b = bbox(s)!; return { volume: v.Mass(), area: a.Mass(), c: readP(v.CentreOfMass()), min: b.min, max: b.max, solids: s.length }; });
+  }
+
+  /** Distance minimale entre deux éléments sélectionnés. */
+  distance(a: { k: 'face' | 'edge' | 'vertex'; ref: any }, b: { k: 'face' | 'edge' | 'vertex'; ref: any }): { d: number; p: V3; q: V3 } {
+    return this.tidy(() => { const oc = getOC(); const r: Res = { key: '', body: this.lastBody.body, bodyKey: this.lastBody.key, out: { id: '' } }; const T = this.topo(r);
+      const get = (x: typeof a) => { const i = x.k === 'face' ? this.findFace(r, x.ref) : x.k === 'edge' ? this.findEdge(r, x.ref) : this.findVertex(r, x.ref); if (i < 0) throw new CadError('Élément introuvable.'); return x.k === 'face' ? T.faces[i].s : x.k === 'edge' ? T.edges[i].s : T.verts[i].s; };
+      const x = k(new oc.BRepExtrema_DistShapeShape(get(a), get(b))); if (!x.IsDone()) throw new CadError('Mesure impossible.'); return { d: x.Value(), p: readP(x.PointOnShape1(1)), q: readP(x.PointOnShape2(1)) }; });
+  }
+
+  /** Vues projetées avec arêtes cachées (pour la mise en plan). */
+  project(views: ViewName[]): Partial<Record<ViewName, ProjView>> {
+    return this.tidy(() => {
+      const oc = getOC(); const s = this.lastBody.body.solids; if (!s.length) throw new CadError('La pièce ne contient aucun volume.'); const i = Math.SQRT1_2;
+      const dirs: Record<ViewName, [V3, V3]> = { front: [[0, 0, 1], [1, 0, 0]], top: [[0, 1, 0], [1, 0, 0]], left: [[-1, 0, 0], [0, 0, 1]], iso: [[1, 1, 1], [i, 0, -i]] }; const out: Partial<Record<ViewName, ProjView>> = {};
+      for (const v of views) {
+        const a = k(new oc.HLRBRep_Algo()); for (const x of s) a.Add(x, 0); a.Projector(k(new oc.HLRAlgo_Projector(ax2([0, 0, 0], dirs[v][0], dirs[v][1])))); a.Update(); a.Hide(); const h = k(new oc.HLRBRep_HLRToShape(a));
+        const get = (names: string[]): Prim[] => { const o: Prim[] = []; for (const n of names) { const c = k(h[n]()); if (!c || c.IsNull()) continue; oc.BRepLib.BuildCurves3d(c); for (const e of sub(c, 'EDGE')) { const p = prim(e); if (p) o.push(p); } } return dedupe(o); };
+        const r: ProjView = { visible: get(['VCompound', 'OutLineVCompound']), smooth: get(['Rg1LineVCompound']), hidden: get(['HCompound', 'OutLineHCompound']), min: [Infinity, Infinity], max: [-Infinity, -Infinity] };
+        for (const p of [...r.visible, ...r.smooth]) for (const q of primPts(p)) { r.min = [Math.min(r.min[0], q[0]), Math.min(r.min[1], q[1])]; r.max = [Math.max(r.max[0], q[0]), Math.max(r.max[1], q[1])]; }
+        out[v] = r;
+      }
+      return out;
+    });
+  }
+}
+
+function prim(e: Shape): Prim | null {
+  const g = edgeGeom(e); const T = (p: V3): V2 => [p[0], p[1]]; const oc = getOC();
+  if (g.t === 'line') return g.l < 1e-6 ? null : { t: 'l', a: T(g.p0), b: T(g.p1) };
+  if (g.t === 'circle' && Math.abs(Math.abs(g.ax![2]) - 1) < 1e-6) {
+    const c = T(g.c!), s = g.ax![2] > 0; const A = (p: V3) => Math.atan2(p[1] - c[1], p[0] - c[0]); if (g.closed) return { t: 'c', c, r: g.r!, a0: 0, a1: 2 * Math.PI };
+    const a0 = A(s ? g.p0 : g.p1); let a1 = A(s ? g.p1 : g.p0); while (a1 <= a0) a1 += 2 * Math.PI; return { t: 'c', c, r: g.r!, a0, a1 };
+  }
+  const c = new oc.BRepAdaptor_Curve(k(oc.TopoDS.Edge(e))); const q = new oc.GCPnts_TangentialDeflection(c, c.FirstParameter(), c.LastParameter(), 0.08, 0.02, 3, 1e-9, 1e-7); const pts: V2[] = []; for (let i = 1; i <= q.NbPoints(); i++) { const p = readP(q.Value(i)); pts.push([p[0], p[1]]); } q.delete(); c.delete();
+  // les cercles vus de biais arrivent parfois sous forme de splines : reconnaît cercles et droites
+  const fit = fitCircle(pts); if (fit) return fit; const a = pts[0], b = pts[pts.length - 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (l > 1e-6 && pts.every(p => Math.abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / l < 1e-4)) return { t: 'l', a, b };
+  return pts.length > 1 && g.l > 1e-6 ? { t: 'p', pts } : null;
+}
+function fitCircle(p: V2[]): Prim | null {
+  if (p.length < 5) return null; const closed = Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) < 1e-5; const a = p[0], b = p[Math.floor(p.length / 3)], c = p[Math.floor(2 * p.length / 3)];
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1])); if (Math.abs(d) < 1e-9) return null; const A = a[0] ** 2 + a[1] ** 2, B = b[0] ** 2 + b[1] ** 2, C = c[0] ** 2 + c[1] ** 2;
+  const o: V2 = [(A * (b[1] - c[1]) + B * (c[1] - a[1]) + C * (a[1] - b[1])) / d, (A * (c[0] - b[0]) + B * (a[0] - c[0]) + C * (b[0] - a[0])) / d]; const r = Math.hypot(a[0] - o[0], a[1] - o[1]); if (r > 1e4 || !p.every(q => Math.abs(Math.hypot(q[0] - o[0], q[1] - o[1]) - r) < 1e-4 * Math.max(1, r))) return null;
+  if (closed) return { t: 'c', c: o, r, a0: 0, a1: 2 * Math.PI }; const w = (q: V2) => Math.atan2(q[1] - o[1], q[0] - o[0]); const ccw = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0; const s = ccw ? a : p[p.length - 1], e = ccw ? p[p.length - 1] : a; const a0 = w(s); let a1 = w(e); while (a1 <= a0) a1 += 2 * Math.PI; return { t: 'c', c: o, r, a0, a1 };
+}
+export function primPts(p: Prim): V2[] {
+  if (p.t === 'l') return [p.a, p.b]; if (p.t === 'p') return p.pts; const n = Math.max(4, Math.ceil((p.a1 - p.a0) / 0.1));
+  return Array.from({ length: n + 1 }, (_, i) => { const a = p.a0 + (p.a1 - p.a0) * i / n; return [p.c[0] + p.r * Math.cos(a), p.c[1] + p.r * Math.sin(a)] as V2; });
+}
+function dedupe(ps: Prim[]): Prim[] {
+  const seen = new Set<string>(); const q = (v: number) => Math.round(v * 1e4); return ps.filter(p => { const s = p.t === 'l' ? [p.a, p.b].map(x => x.map(q).join()).sort().join(';') : p.t === 'c' ? `c${p.c.map(q)}${q(p.r)}${q(p.a0)}${q(p.a1)}` : [p.pts[0], p.pts[p.pts.length - 1]].map(x => x.map(q).join()).sort().join(';') + p.pts.length; if (seen.has(s)) return false; seen.add(s); return true; });
+}
+
+/** Empreinte 2 × 32 bits (cyrb53). */
+export function hashStr(s: string): string {
+  let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (b >>> 0).toString(36) + (a >>> 0).toString(36);
+}
