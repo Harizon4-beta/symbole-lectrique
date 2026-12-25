@@ -80,7 +80,7 @@ export function Home() {
         <div className="lead">
           <div>
             <h1>Que souhaitez-vous câbler aujourd'hui ?</h1>
-            <p>{LIBRARY.length} symboles électriques, électroniques, pneumatiques et hydrauliques, des fils en couleur et une simulation au doigt.</p>
+            <p>{LIBRARY.length} symboles électriques, électroniques, pneumatiques et hydrauliques, des fils en couleur, une simulation au doigt et l'armoire en 3D.</p>
             <div className="start">
               <button className="white" data-testid="new-project" onClick={blank}><Plus size={22} /> Nouveau schéma</button>
               <Segmented label="Format du folio" value={format} onChange={setFormat} options={[{ v: 'A4', l: 'A4' }, { v: 'A3', l: 'A3' }]} />

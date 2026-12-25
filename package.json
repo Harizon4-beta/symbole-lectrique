@@ -1,7 +1,7 @@
 {
   "name": "schemelec",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Schématisation électrique, électronique, pneumatique et hydraulique pour tablette",
   "type": "module",
   "scripts": {

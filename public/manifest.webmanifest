@@ -1,7 +1,7 @@
 {
   "name": "Schémélec",
   "short_name": "Schémélec",
-  "description": "Schémas électriques, électroniques, pneumatiques et hydrauliques sur tablette",
+  "description": "Schémas électriques, électroniques, pneumatiques et hydrauliques sur tablette, avec l'armoire en 3D",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
