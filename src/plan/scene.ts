@@ -112,10 +112,17 @@ export function sceneOf(o: Plan): Scene {
 /** Câbles entre coffrets et vers la machine, puis tuyaux d'air et d'huile. */
 function link(o: Plan, cabs: CabScene[], g: Group, mesh: Mesh, ids: Map<string, number>, first: number) {
   const by = new Map(cabs.map((c) => [c.key, c])), field = by.get('~'), I = shift(0, 0, 0), bottoms = cabs.filter((c) => c.c.enc && c.c.base > 150).map((c) => c.c.base), ty = bottoms.length ? Math.max(90, Math.min(...bottoms) - 170) : 60, x0 = Math.min(0, ...cabs.map((c) => c.box.min[0])) - 260; let lane = 0, far = -Infinity;
-  /** Derniers points avant un appareil de la machine : derrière le châssis, ou au sol puis derrière l'appareil. */
+  /** Du dessous d'un coffret au chemin de câbles : tout droit, ou par le sol puis derrière s'il est posé à terre. */
+  const rise = (c: CabScene, p: P3, y: number, z: number): P3[] => (c.key !== '~' && c.m[11] > 100 ? [[p[0], 14, p[2]], [p[0], 14, z], [p[0], y, z]] : [[p[0], y, p[2]], [p[0], y, z]]);
+  /** Du chemin de câbles à un coffret ou à un appareil de la machine : derrière le châssis, ou au sol puis derrière l'appareil. */
   const tail = (key: string, b: P3, y: number, z: number): P3[] => {
-    const i = key.startsWith('~') ? field?.c.items.find((q) => `~${q.id}` === key) : undefined; if (!i) return by.get(key)!.m[11] > 100 ? [[b[0], y, z], [b[0], 14, z], [b[0], 14, b[2]], b] : [[b[0], y, z], [b[0], y, b[2]], b]; if (i.on === 'free' && i.y + i.h > field!.c.h - 5) { const back = field!.m[11] + i.z - 40; return [[b[0], y, z], [b[0], 14, z], [b[0], 14, back], [b[0], b[1] - 8, back], [b[0], b[1] - 8, b[2]]]; }
-    return [[b[0], y, z], [b[0], b[1] - 34, Math.min(z, 90)], [b[0], b[1] - 34, b[2]], b];
+    const i = key.startsWith('~') ? field?.c.items.find((q) => `~${q.id}` === key) : undefined; if (!i) return [...rise(by.get(key)!, b, y, z).reverse(), b];
+    const low = (q: Item) => q.on === 'free' && q.y + q.h > field!.c.h - 5; if (low(i)) {
+      // Au sol, il passe entre les appareils des files de derrière.
+      const X = field!.m[3], back = field!.m[11] + i.z - 40, wall = field!.c.items.filter((q) => low(q) && q.z < i.z).map((q) => [X + q.x - 14, X + q.x + q.w + 14]), free = (x: number) => wall.every(([p, q]) => x <= p || x >= q), x = [b[0], ...wall.flat()].filter(free).sort((p, q) => Math.abs(p - b[0]) - Math.abs(q - b[0]))[0] ?? b[0];
+      return [[x, y, z], [x, 14, z], [x, 14, back], ...(x === b[0] ? [] : [[b[0], 14, back] as P3]), [b[0], b[1] - 8, back], [b[0], b[1] - 8, b[2]]];
+    }
+    const zb = Math.min(z, 90); return [[b[0], y, z], ...(zb < z ? [[b[0], y, zb] as P3] : []), [b[0], b[1] - 34, zb], [b[0], b[1] - 34, b[2]], b];
   };
   const spot = (key: string, k: Cable): P3 | null => {
     if (key === '~réseau') return null; const c = by.get(key);
@@ -127,7 +134,7 @@ function link(o: Plan, cabs: CabScene[], g: Group, mesh: Mesh, ids: Map<string, 
   for (const k of o.links.cables) {
     let a = spot(k.from, k), b = spot(k.to, k); if (k.feed) b = a && [x0, ty, 60]; if (!a || !b) continue; const A = over(k.from, k, a), B = over(k.to, k, b); a = A[A.length - 1]; b = B[B.length - 1]; if (k.feed) [a, b] = [b, a]; const z = 34 + (lane % 9) * 12, y = ty + 4 + Math.floor((lane % 27) / 9) * 9; lane++;
     // Un appareil posé au sol est pris par l'arrière : le câble remonte derrière lui.
-    const path = k.feed ? [[x0, y, z] as P3, [b[0], y, z] as P3, [b[0], y, b[2]] as P3, b] : [...A, [a[0], y, a[2]] as P3, [a[0], y, z] as P3, ...tail(k.to, b, y, z), ...B.slice(0, -1).reverse()]; far = Math.max(far, a[0], b[0]); mesh.id = first + lane; ids.set(`câble|${k.id}`, mesh.id); mesh.tube(I, soften(path, 34), Math.max(2, k.od / 2), k.cores.some((c) => c.kind === 'ph' || c.kind === 'n') ? '#30353a' : '#7d858d'); const t = k.feed ? b : a; g.labels.push({ m: [1, 0, 0, t[0], 0, -1, 0, t[1] - 26, 0, 0, 1, t[2] + k.od / 2 + 1], x: 0, y: 0, z: 0, s: k.id, fs: 9, c: '#1b2a44', bg: '#fff7d1', bold: true, tag: true });
+    const path = k.feed ? [[x0, y, z] as P3, ...tail(k.from, b, y, z)] : [...A.slice(0, -1), ...tail(k.from, a, y, z).reverse(), ...tail(k.to, b, y, z), ...B.slice(0, -1).reverse()]; far = Math.max(far, ...path.map((q) => q[0])); mesh.id = first + lane; ids.set(`câble|${k.id}`, mesh.id); mesh.tube(I, soften(path, 34), Math.max(2, k.od / 2), k.cores.some((c) => c.kind === 'ph' || c.kind === 'n') ? '#30353a' : '#7d858d'); const t = k.feed ? b : a; g.labels.push({ m: [1, 0, 0, t[0], 0, -1, 0, t[1] - 26, 0, 0, 1, t[2] + k.od / 2 + 1], x: 0, y: 0, z: 0, s: k.id, fs: 9, c: '#1b2a44', bg: '#fff7d1', bold: true, tag: true });
   }
   if (lane) { const L = far - x0 + 60; g.solid.box(I, x0, ty - 3, 14, L, 2, 124, ZINC); g.solid.box(I, x0, ty - 3, 14, L, 34, 1.5, ZINC); g.solid.box(I, x0, ty - 3, 136.5, L, 34, 1.5, ZINC); for (let q = x0 + 200; q < far; q += 900) { g.solid.box(I, q, ty - 13, 2, 26, 10, 136, '#9aa2aa'); } }
   mesh.id = 0;
@@ -140,14 +147,14 @@ function link(o: Plan, cabs: CabScene[], g: Group, mesh: Mesh, ids: Map<string, 
   for (const n of o.links.pipes) {
     const seen = new Set<string>(), l = n.ends.map(place).filter((q): q is Port => !!q && (q.i.look !== 'hpu') && !seen.has(`${q.c.key}|${q.i.id}|${Math.round(q.p[0])}|${q.up}`) && !!seen.add(`${q.c.key}|${q.i.id}|${Math.round(q.p[0])}|${q.up}`)).sort((a, b) => Number(a.c.key === '~') - Number(b.c.key === '~') || a.p[1] - b.p[1] || a.p[0] - b.p[0]);
     // Arrivée d'air : elle suit le chemin de câbles jusqu'au traitement d'air.
-    if (l.length === 1 && l[0].i.look === 'frl' && l[0].c.c.enc) { const q = l[0], c = q.c, X = Math.max(26, q.p[0] - 26), e = apply(c.m, X, c.c.h + 20, glandZ(c.c)); c.body.solid.rod(I, 'y', X, c.c.h - 9, glandZ(c.c), 9, 26, '#3b4147'); mesh.tube(I, soften([apply(c.m, ...q.p), apply(c.m, X, q.p[1], q.p[2]), e, [e[0], ty + 8, e[2]], [e[0], ty + 8, 128], [x0, ty + 8, 128]], 40), 5, HOSE); }
+    if (l.length === 1 && l[0].i.look === 'frl' && l[0].c.c.enc) { const q = l[0], c = q.c, X = Math.max(26, q.p[0] - 26), e = apply(c.m, X, c.c.h + 20, glandZ(c.c)); c.body.solid.rod(I, 'y', X, c.c.h - 9, glandZ(c.c), 9, 26, '#3b4147'); mesh.tube(I, soften([apply(c.m, ...q.p), apply(c.m, X, q.p[1], q.p[2]), e, ...rise(c, e, ty + 8, 128), [x0, ty + 8, 128]], 40), 5, HOSE); }
     for (let i = 1; i < l.length; i++) {
       const a = l[i - 1], b = l[i], oil = a.i.maker === 'Bosch Rexroth' || b.i.maker === 'Bosch Rexroth', r = oil ? 8 : 3, col = oil ? '#23272b' : HOSE, out = 14 + (hose++ % 5) * 7;
       if (a.i.host === b.i.id || b.i.host === a.i.id || (a.c === b.c && a.c.c.kind === 'hydrau' && !a.c.c.enc)) continue;
       const s = (q: Port): P3 => (q.side ? [q.p[0] + q.side * out, q.p[1], q.p[2]] : [q.p[0], q.p[1] + (q.up ? -out : out), q.p[2] + 6]); if (a.c === b.c) { mesh.tube(a.c.m, soften([a.p, s(a), [(a.p[0] + b.p[0]) / 2, (s(a)[1] + s(b)[1]) / 2, Math.max(a.p[2], b.p[2]) + 26], s(b), b.p], 30), r, col); continue; }
       // D'un coffret à l'autre, ou vers la machine : passe-cloison en bas, puis chemin de câbles.
       const w = 0.18 + ((hose * 7) % 13) / 20, down = (q: Port): P3[] => (q.c.c.enc && q.c.body.solid.rod(I, 'y', q.c.c.w * w, q.c.c.h - 9, glandZ(q.c.c), r * 2.4, 26, '#3b4147'), q.c.c.enc ? [q.p, s(q), [q.c.c.w * w, s(q)[1] + 20, q.p[2] + 20], [q.c.c.w * w, q.c.c.h + 20, glandZ(q.c.c)]] : [q.p, [q.p[0], q.p[1] - 26, q.p[2]], [q.p[0], q.p[1] - 26, -10], [q.p[0], q.c.c.h - ty, -10]]), A1 = down(a).map((q) => apply(a.c.m, ...q)), B1 = down(b).map((q) => apply(b.c.m, ...q)), z = 118 + (hose % 3) * 7, y = ty + 6 + (hose % 4) * 7;
-      mesh.tube(I, soften([...A1, [A1[A1.length - 1][0], y, A1[A1.length - 1][2]], [A1[A1.length - 1][0], y, z], [B1[B1.length - 1][0], y, z], [B1[B1.length - 1][0], y, B1[B1.length - 1][2]], ...B1.reverse()], 40), r, col);
+      const up = (q: Port, l: P3[]) => (q.c.c.enc ? rise(q.c, l[l.length - 1], y, z) : [[l[l.length - 1][0], y, l[l.length - 1][2]] as P3, [l[l.length - 1][0], y, z] as P3]); mesh.tube(I, soften([...A1, ...up(a, A1), ...up(b, B1).reverse(), ...B1.reverse()], 40), r, col);
     }
   }
 }

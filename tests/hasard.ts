@@ -17,6 +17,13 @@ function sheet(b: Builder) {
   return { put, tie, net: () => `n${++n}` };
 }
 
+/** Longueur d'un segment à l'intérieur d'un pavé. */
+export const inside = (a: readonly number[], b: readonly number[], lo: readonly number[], hi: readonly number[]): number => {
+  let t0 = 0, t1 = 1;
+  for (let k = 0; k < 3; k++) { const d = b[k] - a[k]; if (Math.abs(d) < 1e-9) { if (a[k] <= lo[k] || a[k] >= hi[k]) return 0; continue; } const u = (lo[k] - a[k]) / d, v = (hi[k] - a[k]) / d; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v)); }
+  return t1 > t0 ? (t1 - t0) * Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) : 0;
+};
+
 /** Machine : départs moteurs, commande, capteurs, bornes dessinées ou non, coffrets auxiliaires. */
 export function machine(seed: number): Project {
   const { r, p: chance, of: pick } = dice(seed), b = new Builder(`Machine ${seed}`, 'A3'), { put, tie, net } = sheet(b);
@@ -91,7 +98,7 @@ export function faults(o: Plan): string[] {
     const want = net.ends.map((e) => { const c = cab.get(e.place), i = c?.items.find((q) => q.ids.includes(e.sym) && (e.pole === undefined || e.f.def === 'x-plug' || q.pole === e.pole)); return !c ? `~${e.f.g.key}` : !c.enc ? c.key : !i ? `?${e.f.g.m.s.tag}` : i.look === 'term' ? `${c.key}/${i.id}` : `${i.ids[0]}/${e.n}`; });
     for (const c of o.cabs) for (const s of c.strands) if (!s.cable && s.net === net) join(key(c, s.a, s.pts[0]), key(c, s.b, s.pts[s.pts.length - 1]));
     // Relais thermique accroché sous son contacteur : ses broches font la liaison.
-    for (const c of o.cabs) for (const t of c.items.filter((i) => i.look === 'overload')) { const k = c.items.find((i) => i.look === 'contactor' && Math.abs(i.x - t.x) < 12 && Math.abs(i.y + i.h - t.y) < 45), end = (i?: Item) => net.ends.filter((e) => e.place === c.key && i?.ids.includes(e.sym)).map((e) => `${i!.ids[0]}/${e.n}`); for (const a of end(k)) for (const b of end(t)) join(a, b); }
+    for (const c of o.cabs) for (const t of c.items.filter((i) => i.look === 'overload')) { const k = c.items.find((i) => i.look === 'contactor' && Math.abs(i.x - t.x) < 12 && Math.abs(i.y + i.h - t.y) < 45), end = (i?: Item) => net.ends.filter((e) => e.place === c.key && i?.ids.includes(e.sym) && /^\d\/[LT]\d$/.test(e.n)).map((e) => `${i!.ids[0]}/${e.n}`); for (const a of end(k)) for (const b of end(t)) join(a, b); if (k && c.strands.some((s) => [s.a, s.b].some((x) => x.ids.includes(t.ids[0]) && /L\d$/.test(x.n)))) bad.push(`${c.key} ${t.tag} : fil sur une broche déjà dans ${k.tag}`); }
     for (const k of o.links.cables) {
       const core = k.cores.find((q) => q.net === net), ends: string[] = []; if (!core) continue;
       for (const side of [k.from, k.to]) { const c = cab.get(side); if (!c?.enc) { ends.push(side); continue; } const l = c.strands.filter((s) => s.cable === k && s.net === net && (s.kind === 'pe') === (core.kind === 'pe')); if (l.length === 1) ends.push(key(c, l[0].b, l[0].pts[l[0].pts.length - 1])); else if (l.length || core.kind !== 'pe' || c.enc.kind !== 'buttons') bad.push(`${k.id} : ${net.name} aboutit ${l.length} fois dans ${side}`); }
@@ -114,11 +121,15 @@ export function faults(o: Plan): string[] {
     door.forEach((a, k) => door.slice(k + 1).forEach((b) => { if (over(a, b)) bad.push(`${at} : ${a.tag} et ${b.tag} se touchent sur la porte`); }));
     for (const i of [...rail, ...door, ...c.items.filter((q) => q.on === 'plate')]) if (i.x < -0.5 || i.y < -0.5 || i.x + i.w > c.w + 0.5 || i.y + i.h > c.h + 0.5) bad.push(`${at} : ${i.tag}:${i.text} sort du coffret`);
     for (const s of c.strands) if (!(s.len > 0 && s.len < 12000) || [...s.pts, ...(s.door ?? [])].some((q) => !q.every(Number.isFinite) || q.some((v) => v < -1) || q[0] > c.w + 1 || q[1] > c.h + 1 || q[2] > c.d + 60)) bad.push(`${at} : fil ${s.a.tag}:${s.a.n} → ${s.b.tag}:${s.b.n} hors du coffret`);
+    // Un fil contourne les appareils ; il ne touche que ceux qu'il relie.
+    const solid = c.items.filter((i) => i.on === 'rail' || i.on === 'plate'), end = (i: Item, t: { tag: string; n: string }) => i.tag === t.tag && (i.look !== 'term' || !i.text || i.text === t.n);
+    for (const s of c.strands) for (const i of solid) if (!end(i, s.a) && !end(i, s.b) && s.pts.some((q, k) => k > 0 && inside(s.pts[k - 1], q, [i.x + 3, i.y + 3, i.z + 3], [i.x + i.w - 3, i.y + i.h - 3, i.z + i.d - 3]) > 4)) bad.push(`${at} : fil ${s.a.tag}:${s.a.n} → ${s.b.tag}:${s.b.n} à travers ${i.tag}:${i.text}`);
     // Une borne reçoit un conducteur extérieur, deux dans une boîte de jonction ; une terre seulement sur du vert/jaune.
     for (const i of T) { const hit = (t: { tag: string; n: string }, q?: readonly number[]) => touched(c, q, t.tag, t.n) === i, l = c.strands.filter((s) => (hit(s.a, s.pts[0]) || hit(s.b, s.pts[s.pts.length - 1])) && s.a.tag !== s.b.tag), ext = l.filter((s) => s.cable).length; if (ext > (l.length > ext ? 1 : 2) || (i.text === 'PE' && ext > 1)) bad.push(`${at} ${i.tag}:${i.text} reçoit ${ext} câbles et ${l.length - ext} fils`); }
     for (const k of o.links.cables) if (k.from === at || k.to === at) { const n = c.strands.filter((s) => s.cable === k).length, w = k.cores.filter((q) => !box || q.kind !== 'pe').length; if (n !== w) bad.push(`${at} ${k.id} : ${n} conducteurs raccordés sur ${w}`); }
-    // Deux conducteurs au plus sous la vis d'un appareil, un seul neutre sur une barrette.
+    // Deux conducteurs au plus sous la vis d'un appareil, broche de relais comprise, et un seul neutre sur une barrette.
     const held = new Map<string, number>(), neutral = new Set<unknown>();
+    for (const t of c.items) if (t.look === 'overload') { const k = c.items.find((i) => i.look === 'contactor' && Math.abs(i.x - t.x) < 12 && Math.abs(i.y + i.h - t.y) < 45); if (k) for (const net of o.links.nets) if (net.ends.some((e) => t.ids.includes(e.sym) && /\/L\d$/.test(e.n))) for (const e of net.ends) if (k.ids.includes(e.sym) && /\/T\d$/.test(e.n)) held.set(`${k.tag}:${e.n}|${net.root}`, 1); }
     for (const s of c.strands) for (const t of [s.a, s.b]) { if (t.ids.length && !T.some((i) => i.ids.some((x) => t.ids.includes(x)))) { const k = `${t.tag}:${t.n}|${s.net?.root}`; held.set(k, (held.get(k) ?? 0) + 1); } if (t.tag === 'N' && !t.ids.length) neutral.add(s.net); }
     for (const [k, v] of held) if (v > 2) bad.push(`${at} ${k.split('|')[0]} : ${v} conducteurs sur la même vis`); if (neutral.size > 1) bad.push(`${at} : ${neutral.size} neutres mêlés sur la barrette`);
     // Les terres : chaque masse est reliée, chaque vert/jaune arrive sur une borne ou une barrette de terre.

@@ -45,10 +45,12 @@ export function linksOf(p: Project, net: Netlist, grid: Grid, list: Fit[], place
   const power = new Set<number>(), earth = new Set<number>(), neutral = new Set<number>(), dcv = new Set<number>();
   for (const y of net.syms) {
     const f = of.get(y.s.id), src = y.def.sim?.src ?? [], xs = y.def.terms.map((t) => t.x), ys = y.def.terms.map((t) => t.y), x0 = Math.min(...xs), span = Math.max(1, Math.max(...xs) - x0), mid = (Math.min(...ys) + Math.max(...ys)) / 2;
+    // Bornes à la même abscisse d'un même côté, comme celles d'une carte : réparties sur la largeur que leur colonne occupe.
+    const sides = y.def.terms.map((t): -1 | 1 => (t.dir === 'N' ? -1 : t.dir === 'S' ? 1 : t.y < mid ? -1 : 1)), along = y.def.terms.map((t, i) => { const row = y.def.terms.map((_, k) => k).filter((k) => sides[k] === sides[i]), col = row.filter((k) => xs[k] === t.x).sort((a, b) => ys[a] - ys[b]), all = [...new Set(row.map((k) => xs[k]))].sort((a, b) => a - b); return col.length < 2 ? (span === 1 ? 0.5 : (t.x - x0) / span) : (all.indexOf(t.x) + (col.indexOf(i) + 0.5) / col.length) / all.length; });
     y.def.terms.forEach((t, i) => {
       const o = at(y.nodes[i]), r = same(o.root); if (t.fl) o.pipe = true;
       if (/^PE$/i.test(t.n) || y.def.id === 'pe') earth.add(r); if (/^PE$/i.test(t.n) && src.length) o.ground = true; if (y.def.id === 'pot-n' || (src.length && t.n === 'N')) neutral.add(r);
-      if (f && !(y.def.family === 'potential')) o.ends.push({ f, place: place(f), sym: y.s.id, n: y.s.terms?.[i] ?? t.n, side: t.dir === 'N' ? -1 : t.dir === 'S' ? 1 : t.y < mid ? -1 : 1, at: xs.length < 2 || span === 1 ? 0.5 : (t.x - x0) / span, ...(/^x-/.test(y.def.id) ? { pole: i % (y.def.terms.length / 2) } : {}) });
+      if (f && !(y.def.family === 'potential')) o.ends.push({ f, place: place(f), sym: y.s.id, n: y.s.terms?.[i] ?? t.n, side: sides[i], at: along[i], ...(/^x-/.test(y.def.id) ? { pole: i % (y.def.terms.length / 2) } : {}) });
     });
     for (const q of src) { const o = at(y.nodes[q.t]); if (!q.dc && !/^PE$/i.test(y.def.terms[q.t].n) && y.def.id !== 'pe') o.feed = true; if (q.dc && y.def.family === 'potential') o.bare = true; }
     if (f && (polesOf(y, 'up').length > 1 || (y.def.sim?.role?.startsWith('motor') && y.def.id !== 'm-dc') || /^(u-var|u-soft)$/.test(y.def.id))) for (const n of [...polesOf(y, 'up'), ...polesOf(y, 'down')]) power.add(same(n));

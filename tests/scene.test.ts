@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { planOf } from '../src/plan/layout';
+import { planOf, type Plan } from '../src/plan/layout';
 import { apply, ears, Mesh, shift, soften } from '../src/plan/mesh';
 import { loopsOf, sceneOf, swing, WIRE0 } from '../src/plan/scene';
 import type { P3 } from '../src/plan/route';
+import { inside, machine } from './hasard';
 import { ALL, BIG, tpl } from './plans';
 
 const sound = (m: Mesh, name: string) => { let bad = 0; const v = m.verts, ix = m.index, e = m.edges; for (let i = 0; i < m.n; i++) for (let k = 0; k < 3; k++) if (!Number.isFinite(v[i * 6 + k])) bad++; for (let i = 0; i < m.m; i++) if (ix[i] >= m.n) bad++; for (let i = 0; i < e.length; i += 5) if (!Number.isFinite(e[i] + e[i + 1] + e[i + 2])) bad++; expect(bad, name).toBe(0); expect(m.m % 3).toBe(0); expect(m.e % 2).toBe(0); };
+
+/** Câbles extérieurs qui passent à travers un coffret ou un appareil de la machine. */
+const pierced = (o: Plan): string[] => {
+  const s = sceneOf(o), v = s.cables.verts, ix = s.cables.index, out = new Set<string>(), cable = new Map(o.links.cables.map((k) => [s.ids.get(`câble|${k.id}`)!, k]));
+  const walls = s.cabs.flatMap((c) => c.c.enc ? [{ name: c.key, own: () => false, lo: [c.m[3] + 6, c.c.base + (c.c.base ? 6 : 46), c.m[11] + 6], hi: [c.m[3] + c.c.w - 6, c.c.base + c.c.h - 6, c.m[11] + c.c.d - 6] }]
+    : c.c.items.filter((i) => !i.host).map((i) => { const mine = [i.id, ...c.c.items.filter((q) => q.host === i.id).map((q) => q.id)].map((x) => `~${x}`); return { name: i.tag, own: (a: string, b: string) => mine.includes(a) || mine.includes(b) || (i.look === 'case' && (a === c.key || b === c.key)), lo: [c.m[3] + i.x + 6, c.m[7] - i.y - i.h + 6, c.m[11] + i.z + 6], hi: [c.m[3] + i.x + i.w - 6, c.m[7] - i.y - 6, c.m[11] + i.z + i.d - 6] }; }));
+  for (let t = 0; t < ix.length; t += 3) { const k = cable.get(v[ix[t] * 6 + 5]); if (!k) continue; const p = [0, 1, 2].map((n) => Array.from(v.subarray(ix[t + n] * 6, ix[t + n] * 6 + 3))); for (const w of walls) if (!w.own(k.from, k.to) && (inside(p[0], p[1], w.lo, w.hi) || inside(p[1], p[2], w.lo, w.hi) || inside(p[2], p[0], w.lo, w.hi))) out.add(`${k.id} (${k.tag}) à travers ${w.name}`); }
+  return [...out];
+};
 
 describe('maillage', () => {
   it('découpe un contour en triangles, même rentrant', () => {
@@ -37,6 +47,7 @@ describe.each(ALL)('scène 3D : %s', (_, make) => {
     expect(s.picks).toHaveLength(all.reduce((n, c) => n + c.items.length, 0)); expect(s.picks.length).toBeLessThan(WIRE0); expect(s.strands).toBe(all.reduce((n, c) => n + c.strands.length, 0));
     for (const q of s.picks) { const id = s.ids.get(q.item.id)!; expect(id).toBeGreaterThan(0); for (const x of q.item.ids) expect(s.ids.has(x)).toBe(true); }
   });
+  it('contourne les coffrets et les appareils avec les câbles', () => { expect(pierced(o)).toEqual([]); });
   it('garde les coffrets côte à côte, sans se toucher', () => { for (let i = 1; i < s.cabs.length; i++) expect(s.cabs[i].box.min[0]).toBeGreaterThan(s.cabs[i - 1].box.max[0]); });
 });
 
@@ -54,5 +65,6 @@ describe('porte et nappes', () => {
 describe('machine', () => {
   const o = planOf(BIG.machine()), s = sceneOf(o);
   it('tire les câbles et les tuyaux hors des coffrets', () => { expect(o.links.cables.length).toBeGreaterThan(5); expect(o.links.pipes.length).toBeGreaterThan(5); expect(s.cables.m).toBeGreaterThan(3000); expect(s.outside.labels.filter((l) => /^W\d+$/.test(l.s)).length).toBeGreaterThanOrEqual(o.links.cables.length - 1); });
+  it('contourne aussi les pupitres et les moteurs de machines tirées au hasard', () => { for (let i = 1; i <= 60; i++) expect([i, pierced(planOf(machine(i)))]).toEqual([i, []]); });
   it('laisse les conduits d’un bâtiment dans les murs', () => { expect(sceneOf(planOf(tpl('building'))).cables.m).toBe(0); });
 });
