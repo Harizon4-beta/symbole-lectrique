@@ -47,13 +47,17 @@ export class Grid {
   private uf; private at = new Map<number, V[]>(); private by = new Map<string, NetSym>();
   /** Bornes d'amont et d'aval des appareils de puissance, par nœud. */
   private feeds = new Map<number, NetSym[]>(); private earth = new Set<number>();
+  /** Potentiels reliés à une source dessinée, tous les appareils étant fermés. */
+  private all; private live = new Set<number>();
   constructor(readonly p: Project, readonly net: Netlist) {
     const uf = this.uf = net.uf.clone(); let k = 0;
     // Tous les contacts de commande sont vus fermés : la tension d'une bobine est celle de la source au bout de sa branche.
     for (const y of net.syms) { this.by.set(y.s.id, y); if (!isPoles(y.def)) for (const c of y.def.sim?.contacts ?? []) uf.union(y.nodes[c.a], y.nodes[c.b]); }
+    const all = this.all = uf.clone(); for (const y of net.syms) if (isPoles(y.def)) for (const c of y.def.sim?.contacts ?? []) all.union(y.nodes[c.a], y.nodes[c.b]);
     const put = (n: number, v: V) => { const r = uf.find(n); this.at.set(r, [...(this.at.get(r) ?? []), v]); };
     for (const y of net.syms) {
       const sim = y.def.sim; if (!sim) continue;
+      if (y.def.family !== 'potential') for (const t of [...(sim.src ?? []).map((q) => q.t), ...[sim.sec, ...(sim.rails ?? [])].flatMap((q) => (q ? [q.p, q.m] : []))]) this.live.add(all.find(y.nodes[t]));
       for (const q of sim.src ?? []) { put(y.nodes[q.t], { v: q.v, ph: q.ph, dc: !!q.dc, of: '' }); if (!q.v) this.earth.add(net.uf.find(y.nodes[q.t])); }
       for (const q of [sim.sec, ...(sim.rails ?? [])]) if (q) { const of = `s${k++}`, dc = !!q.dc || q !== sim.sec; put(y.nodes[q.p], { v: (q === sim.sec && (y.s.params?.usec ?? y.def.defaults?.usec)) || q.v, ph: 0, dc, of }); put(y.nodes[q.m], { v: 0, ph: 0, dc, of }); }
       for (const n of ends(y, 'up')) { const r = net.uf.find(n); this.feeds.set(r, [...(this.feeds.get(r) ?? []), y]); }
@@ -69,6 +73,8 @@ export class Grid {
     }
     return undefined;
   }
+  /** Une source dessinée alimente-t-elle ce nœud ? Un potentiel posé seul n'en est pas une. */
+  supplied(node: number) { return this.live.has(this.all.find(node)); }
   /** Potentiel d'un nœud, tous les contacts de commande étant fermés. */
   potential(node: number): V | undefined { return (this.at.get(this.uf.find(node)) ?? []).reduce<V | undefined>((b, v) => (!b || Math.abs(v.v) > Math.abs(b.v) ? v : b), undefined); }
   /** Récepteurs alimentés à travers un appareil, et nombre de leurs bornes atteintes. */

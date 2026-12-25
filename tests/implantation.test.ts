@@ -46,11 +46,12 @@ describe.each(ALL)('dossier d’implantation : %s', (_, make) => {
     for (const s of planSheets(p, false, o)) expect(renderToStaticMarkup(createElement('svg', null, createElement(PlanSheetArt, { sheet: s, format: p.format, shots: new Map() }))), s.title).not.toMatch(/NaN|undefined|Infinity|null|\[object/);
   });
   it('cite chaque appareil, chaque câble et chaque borne', () => {
+    const strips = planSheets(p).filter((s) => s.title.startsWith('Borniers')).flatMap((s) => s.blocks.flatMap((b) => (b.k === 'table' ? [b] : [])));
     for (const c of o.cabs) {
       const rows = tablesOf(p, new RegExp(`^Implantation \\${c.tag} : (?!perçages)`)).map((r) => r[0]); expect(rows).toEqual(expect.arrayContaining(devicesOf(c).map((i) => i.tag)));
-      expect(tablesOf(p, new RegExp(`^Borniers \\${c.tag}`))).toHaveLength(termLines(o).filter((t) => t.c === c).length);
+      expect(strips.filter((b) => b.head[0] === c.tag).flatMap((b) => b.rows), c.tag).toHaveLength(termLines(o).filter((t) => t.c === c).length);
     }
-    expect(tablesOf(p, /^Carnet de câbles/).map((r) => r[0])).toEqual(o.links.cables.map((k) => k.id)); if (o.field) expect(tablesOf(p, /^Appareils sur la machine/)).toHaveLength(devicesOf(o.field).length);
+    expect(tablesOf(p, /^Carnet de câbles/).map((r) => r[0])).toEqual(o.links.cables.map((k) => k.id)); if (o.field) expect(tablesOf(p, /^Appareils (sur la machine|dans les locaux)/)).toHaveLength(devicesOf(o.field).length);
   });
   it('mesure chaque fil et nomme ses deux bouts', () => {
     const rows = wireRows(o); expect(rows).toHaveLength(o.cabs.reduce((n, c) => n + c.strands.filter((s) => !s.cable).length, 0));

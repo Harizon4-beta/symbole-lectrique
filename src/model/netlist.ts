@@ -105,7 +105,7 @@ export function buildNetlist(p: Project): Netlist {
         if (n === undefined) { n = uf.make(); at.set(k, n); }
         return n;
       });
-      if (def.sim?.link) nodes.forEach((n) => join(s.tag, n));
+      if (def.sim?.link) nodes.forEach((n) => join(potential(s.tag, def), n));
       if (def.family === 'none' && def.sim?.src) terms.forEach((t, i) => join(t.n, nodes[i]));
       // Unité centrale répartie sur plusieurs folios : 1M reste une seule borne, même dessinée deux fois.
       if (def.sim?.plc?.part && s.tag) terms.forEach((t, i) => join(`${normTag(s.tag)}\n${t.n}`, nodes[i]));
@@ -132,6 +132,8 @@ export function buildNetlist(p: Project): Netlist {
   return { uf, syms, wires, dots, links, loose };
 }
 
+/** Nom d'un potentiel. Sans repère, il garde celui de son symbole : toutes les masses « GND » sont un seul et même fil. */
+const potential = (tag: string, def: SymbolDef) => tag.trim() || (def.family === 'potential' && def.sim?.src && def.id !== 'pe' ? def.tag ?? '' : '');
 /** Attribue un numéro ou un nom de potentiel à chaque équipotentielle. Une conduite n'est numérotée que si on le demande. */
 export function nameNets(p: Project, net: Netlist): Map<number, string> {
   const names = new Map<number, string>(), pipes = new Set<number>();
@@ -139,7 +141,7 @@ export function nameNets(p: Project, net: Netlist): Map<number, string> {
   for (const { s, def, nodes, terms } of net.syms) {
     if (def.sim?.fluid) nodes.forEach((n) => pipes.add(root(n)));
     // Un renvoi de folio ne nomme pas le fil : il garde son numéro d'un folio à l'autre.
-    else if (def.family === 'potential' && s.tag && !def.sim?.jump) nodes.forEach((n) => names.set(root(n), s.tag.trim()));
+    else if (def.family === 'potential' && potential(s.tag, def) && !def.sim?.jump) nodes.forEach((n) => names.set(root(n), potential(s.tag, def)));
     else if (def.family === 'none' && def.sim?.src) terms.forEach((t, i) => names.set(root(nodes[i]), t.n));
   }
   const used = new Set<string>();

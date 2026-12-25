@@ -3,6 +3,7 @@ import { fr } from './catalog';
 import { isPad } from './enclosures';
 import type { Cabinet, Item, Plan } from './layout';
 import type { LinkNet, WireKind } from './links';
+import type { Strand } from './route';
 
 /** Point contrôlé. `ids` : symboles à montrer ; `color` : se corrige en recolorant les fils. */
 export interface Check { box: string; level: 'ok' | 'info' | 'warn'; text: string; norm?: string; ids?: string[]; color?: boolean }
@@ -15,7 +16,7 @@ const WHAT: Record<WireKind, string> = { ph: 'puissance', n: 'neutre', ac: 'comm
 /** Module électronique : ses cordons de liaison n'ont pas de couleur imposée. */
 const isToy = (f: Plan['fits'][number]) => f.g.m.def?.cat === 'electro';
 /** Couleur conforme ; le commun « 0 V » reste admis en bleu, le primaire d'un transformateur en rouge. */
-export const wellColored = (o: LinkNet) => !o.color || WANT[o.kind].ok.includes(o.color) || (o.kind === 'ac' && o.color === 'bleu' && /^(0\s?V|N\b)/i.test(o.name)) || (o.kind === 'ph' && o.color === 'rouge' && o.ends.some((e) => e.f?.product.look === 'transfo')) || (o.kind !== 'pe' && o.color !== 'vertjaune' && o.ends.some((e) => isToy(e.f)));
+export const wellColored = (o: LinkNet) => !o.color || WANT[o.kind].ok.includes(o.color) || (o.kind === 'ac' && o.color === 'bleu' && (o.zero || /^(0\s?V|N\b)/i.test(o.name))) || (o.kind === 'ph' && o.color === 'rouge' && o.ends.some((e) => e.f?.product.look === 'transfo')) || (o.kind !== 'pe' && o.color !== 'vertjaune' && o.ends.some((e) => isToy(e.f)));
 
 /** Montage d'électronique : sa très basse tension suit d'autres habitudes, rouge pour le plus et noir pour le moins. */
 const isBench = (fits: Plan['fits']) => fits.filter(isToy).length * 2 > fits.length;
@@ -24,8 +25,7 @@ const isToyNet = (o: LinkNet) => o.kind === 'dc' && o.color !== 'vertjaune';
 const suits = (o: LinkNet, { homely: home, fits }: Pick<Plan, 'homely' | 'fits'>) => (home && o.kind !== 'pe' && o.color !== 'vertjaune' ? !o.color || (o.kind === 'n') === (o.color === 'bleu') : wellColored(o) || (isToyNet(o) && isBench(fits)));
 /** Fils à recolorer pour suivre le code usuel. Rend le même projet s'il n'y a rien à changer. */
 export function recolor(p: Project, plan: Plan): { p: Project; n: number } {
-  const { links, net, homely: home } = plan;
-  const by = new Map(links.nets.map((o) => [net.uf.find(o.root), o])); let n = 0;
+  const { links, net, homely: home } = plan, by = new Map(links.nets.map((o) => [o.root, o])); let n = 0;
   const folios = p.folios.map((f) => { let hit = false; const wires = f.wires.map((w) => { const at = net.wires.get(w.id), o = at === undefined ? undefined : by.get(net.uf.find(at)); if (!o || suits({ ...o, color: w.color }, plan)) return w; hit = true; n++; return { ...w, color: home && o.kind !== 'pe' && o.kind !== 'n' ? ('rouge' as const) : WANT[o.kind].ok[0] }; }); return hit ? { ...f, wires } : f; });
   return { p: n ? { ...p, folios } : p, n };
 }
@@ -60,14 +60,19 @@ export function checks(plan: Plan): Check[] {
     else if (dev.some((i) => i.look === 'drive')) say(c.key, 'ok', '50 mm libres au-dessus et au-dessous du variateur.');
   }
   // Tête d'installation.
-  const feed = links.cables.find((k) => k.feed), heads = main ? main.strands.filter((s) => s.cable?.feed && s.kind !== 'pe').flatMap((s) => s.b.ids) : [], head = main?.items.find((i) => i.f && i.ids.some((id) => heads.includes(id)));
-  if (feed && main) {
-    if (home) { const rc = main.items.filter((i) => i.look === 'rccb' || /différentiel/i.test(i.name)); if (rc.length) say(main.key, 'ok', `Protection différentielle : ${list(rc.map((i) => i.tag))}.`, 'NF C 15-100', rc.flatMap((i) => i.ids)); else say(main.key, 'warn', 'Aucun dispositif différentiel 30 mA dans le tableau.', 'NF C 15-100'); }
-    else if (head && (/^(switch|fuse)$/.test(head.look) || head.f?.def === 'q-sf3')) say(main.key, 'ok', `Coupure générale par ${head.tag}, en tête de l’arrivée.`, 'NF EN 60204-1, § 5.3', head.ids);
-    else if (head && /^(gv|gvp|mcb|rccb)$/.test(head.look)) say(main.key, 'info', `L’arrivée aboutit à ${head.tag}. Ajoutez un interrupteur-sectionneur général, ou vérifiez que ce disjoncteur convient au sectionnement.`, 'NF EN 60204-1, § 5.3', head.ids);
-    else say(main.key, 'warn', 'Aucun organe de coupure générale sur l’arrivée du réseau.', 'NF EN 60204-1, § 5.3');
+  const feed = links.cables.find((k) => k.feed), inlet = cabs.find((c) => c.key === feed?.from) ?? main, heads = inlet ? inlet.strands.filter((s) => s.cable?.feed && s.kind !== 'pe').flatMap((s) => s.b.ids) : [], first = inlet?.items.find((i) => i.f && i.ids.some((id) => heads.includes(id)));
+  // Arrivée sur un bornier dessiné : l'appareil de tête est celui que rejoignent ses fils.
+  const holds = (i: Item, s: Strand) => [s.a, s.b].some((t) => t.ids.some((id) => i.ids.includes(id))), head = first?.look !== 'term' ? first : inlet!.items.find((i) => i.f && i.look !== 'term' && inlet!.strands.some((s) => !s.cable && holds(first, s) && holds(i, s)));
+  if (feed && inlet) {
+    if (home) { const rc = cabs.flatMap((c) => c.items).filter((i) => i.look === 'rccb' || /différentiel/i.test(i.name)); if (rc.length) say(inlet.key, 'ok', `Protection différentielle : ${list(rc.map((i) => i.tag))}.`, 'NF C 15-100', rc.flatMap((i) => i.ids)); else say(inlet.key, 'warn', 'Aucun dispositif différentiel 30 mA dans le tableau.', 'NF C 15-100'); }
+    else if (head && (/^(switch|fuse)$/.test(head.look) || head.f?.def === 'q-sf3')) say(inlet.key, 'ok', `Coupure générale par ${head.tag}, en tête de l’arrivée.`, 'NF EN 60204-1, § 5.3', head.ids);
+    else if (head && /^(gv|gvp|mcb|rccb)$/.test(head.look)) say(inlet.key, 'info', `L’arrivée aboutit à ${head.tag}. Ajoutez un interrupteur-sectionneur général, ou vérifiez que ce disjoncteur convient au sectionnement.`, 'NF EN 60204-1, § 5.3', head.ids);
+    else say(inlet.key, 'warn', 'Aucun organe de coupure générale sur l’arrivée du réseau.', 'NF EN 60204-1, § 5.3');
   }
   if (feed && !home && fits.some((f) => /^(motor|cyl|drive)$/.test(f.product.look)) && !net.syms.some((y) => /^au-/.test(y.def.id) || y.def.id === 'sec-rope')) say(main?.key ?? '', 'info', 'Aucun arrêt d’urgence sur le schéma. L’analyse des risques dit s’il est nécessaire.', 'NF EN 60204-1, § 9.2');
+  // Schéma incomplet : ce qui manque sur le plan n'est pas passé sous silence.
+  const bare = [...new Set(links.nets.filter((o) => o.bare && o.ends.length).map((o) => o.name).filter(Boolean))]; if (bare.length) say(main?.key ?? '', 'info', `Aucune alimentation dessinée pour ${list(bare)}. Ajoutez-la au schéma pour qu’elle figure dans ${home ? 'le tableau' : 'l’armoire'}.`);
+  const held = new Set(fits.flatMap((f) => f.g.all.map((d) => d.s.id))), lone = net.syms.filter((y) => y.def.family === 'slave' && !held.has(y.s.id)), who = [...new Set(lone.map((y) => y.s.tag).filter(Boolean))]; if (lone.length) say('', 'warn', `Contacts dessinés sans leur appareil${who.length ? ` : ${list(who)}` : ''}. Dessinez l’appareil (bobine, relais thermique…) ou corrigez le repère pour qu’il figure sur le plan.`, undefined, lone.map((y) => y.s.id));
   // Couleurs et sections des conducteurs.
   const wires = links.nets.filter((o) => o.ends.length + (o.feed || o.kind === 'pe' ? 1 : 0) > 1 && o.color), off = wires.flatMap((o) => { const c = (o.colors ?? [o.color!]).find((x) => !suits({ ...o, color: x }, plan)); return c ? [{ ...o, color: c }] : []; }), names = (l: LinkNet[]) => list(l.map((o) => o.name).filter(Boolean), 4), ends = (l: LinkNet[]) => l.flatMap((o) => o.ends.map((e) => e.sym)); let fine = true;
   const earth = off.filter((o) => o.kind === 'pe'), other = off.filter((o) => o.kind !== 'pe' && o.color !== 'vertjaune');
@@ -76,6 +81,6 @@ export function checks(plan: Plan): Check[] {
   if (home && other.length) { fine = false; say('', 'warn', `Bleu clair réservé au neutre : ${names(other) || (other.length > 1 ? `${other.length} liaisons à corriger` : 'une liaison à corriger')}.`, 'NF C 15-100', ends(other), true); }
   const green = off.filter((o) => o.kind !== 'pe' && o.color === 'vertjaune'); if (green.length) { fine = false; say('', 'warn', `Vert/jaune réservé à la terre : ${names(green) || 'une liaison à corriger'}.`, home ? 'NF C 15-100' : 'NF EN 60204-1, § 13.2.2', ends(green), true); }
   if (fine && wires.some((o) => !o.ends.every((e) => isToy(e.f)))) say('', 'ok', home ? 'Bleu clair réservé au neutre, vert/jaune à la terre.' : 'Couleurs des fils : puissance, commande et terre conformes au code usuel.', home ? 'NF C 15-100' : 'NF EN 60204-1, § 13.2');
-  const thin = links.nets.filter((o) => o.min && o.mm2 < o.min * 0.99); if (thin.length) say('', 'warn', `Section trop faible pour la protection en amont : ${list(thin.map((o) => `${o.name || 'fil'} (${fr(o.mm2)} mm² au lieu de ${fr(o.min!)})`), 4)}.`, 'NF EN 60204-1, § 12.4', ends(thin)); else if (links.nets.some((o) => o.min)) say('', 'ok', 'Sections des conducteurs adaptées au calibre des protections.', 'NF EN 60204-1, § 12.4');
+  const thin = links.nets.filter((o) => o.min && o.mm2 < o.min * 0.99); if (thin.length) say('', 'warn', `Section trop faible pour la protection en amont : ${list(thin.map((o) => `${o.name || 'fil'} (${fr(o.mm2)} mm² au lieu de ${fr(o.min!)})`), 4)}.`, home ? 'NF C 15-100' : 'NF EN 60204-1, § 12.4', ends(thin)); else if (links.nets.some((o) => o.min)) say('', 'ok', 'Sections des conducteurs adaptées au calibre des protections.', home ? 'NF C 15-100' : 'NF EN 60204-1, § 12.4');
   const rank = { warn: 0, info: 1, ok: 2 }; return out.map((c, i) => [c, i] as const).sort(([a, i], [b, k]) => rank[a.level] - rank[b.level] || i - k).map(([c]) => c);
 }

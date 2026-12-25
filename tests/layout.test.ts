@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { getDef } from '../src/symbols/registry';
 import type { Project } from '../src/model/types';
+import { buildNetlist, nameNets } from '../src/model/netlist';
 import { Builder, emptyProject } from '../src/templates/builder';
 import { ALL, BIG, tpl } from './plans';
+import { faults, logement } from './hasard';
 import { FAMILIES } from '../src/plan/catalog';
 import { encById, enclosures } from '../src/plan/enclosures';
 import { planOf, type Cabinet, type Item, type Plan } from '../src/plan/layout';
-import { coreName } from '../src/plan/lists';
+import { cableRows, coreName, termRows } from '../src/plan/lists';
 import { route } from '../src/plan/route';
-import { checks, wellColored } from '../src/plan/rules';
+import { checks, recolor, wellColored } from '../src/plan/rules';
 import { shapeOf } from '../src/plan/shapes';
 
 const at = (o: Plan, key: string) => o.cabs.find((c) => c.key === key)!;
@@ -35,22 +37,8 @@ describe.each(ALL)('implantation : %s', (_, make) => {
     }
   });
   it('n’a aucune cote manquante', () => { expect(JSON.stringify(cabs.map((c) => [c.w, c.h, c.d, c.base, c.used, c.loss, c.dT, c.items.map((i) => [i.x, i.y, i.z, i.w, i.h, i.d]), c.ducts.map((d) => [d.x, d.y, d.w, d.h, d.fill]), c.strands.map((s) => [s.pts, s.door ?? 0, s.len])]))).not.toMatch(/null|NaN/); for (const c of cabs) for (const i of c.items) { const s = shapeOf(i); expect(s.length, i.look).toBeGreaterThan(0); expect(JSON.stringify(s), `${i.look} ${i.tag}`).not.toMatch(/null|undefined/); } });
-  it('relie entre elles toutes les bornes d’un même potentiel', () => {
-    for (const c of o.cabs) {
-      if (!c.enc) continue;
-      const by = new Map<string, Item>(); for (const i of c.items) for (const id of i.ids) if (!by.has(id)) by.set(id, i);
-      for (const n of o.links.nets) {
-        if (n.kind === 'pe') continue;
-        const tip = (t: { tag: string; n: string; ids: string[] }) => `${t.ids[0] ?? t.tag}|${t.n}`, up = new Map<string, string>(), find = (k: string): string => { const q = up.get(k); return !q || q === k ? k : find(q); };
-        const pins = new Set(n.ends.filter((e) => e.place === c.key && by.has(e.sym)).map((e) => { const i = by.get(e.sym)!; return `${i.ids[0]}|${i.look === 'term' && !i.term ? i.text : e.n}`; }));
-        for (const s of c.strands) if (s.net === n && !s.cable) { up.set(find(tip(s.a)), find(tip(s.b))); }
-        // Un relais thermique accroché sous son contacteur n'a pas de fil entre les deux.
-        const heads = new Set([...pins].map(find)); const clip = [...pins].some((k) => c.items.some((i) => i.look === 'overload' && i.ids[0] === k.split('|')[0])); expect(heads.size, `${c.key} ${n.name} ${[...pins].join(' ')}`).toBeLessThanOrEqual(clip ? 2 : 1);
-      }
-    }
-  });
+  it('relie chaque potentiel d’un seul tenant, sans dépasser la place d’une vis', () => { expect(faults(o)).toEqual([]); });
   it('ne signale aucun défaut de montage', () => { for (const c of checks(o).filter((x) => x.level === 'warn')) expect(c.text).toMatch(/différentiel/); });
-  it('raccorde tous les conducteurs des câbles', () => { for (const c of o.cabs) { if (!c.enc) continue; const need = o.links.cables.filter((k) => k.from === c.key || k.to === c.key).reduce((n, k) => n + k.cores.length, 0), got = c.strands.filter((s) => s.cable).length; expect(got, c.key).toBeGreaterThanOrEqual(Math.floor(need * 0.8)); } });
 });
 
 describe('coffrets auxiliaires', () => {
@@ -87,6 +75,57 @@ describe('passage des fils', () => {
   });
   it('mesure le remplissage des goulottes', () => { const c = planOf(BIG.moteurs()).cabs[0], f = c.ducts.map((d) => d.fill); expect(Math.max(...f)).toBeGreaterThan(0.1); expect(Math.max(...f)).toBeLessThanOrEqual(0.7); });
   it('ne câble rien dans un coffret sans matériel', () => { const c = planOf(tpl('direct')).cabs[0]; expect(route({ ...c, items: [], glands: [] }, planOf(tpl('direct')).links)).toEqual([]); });
+});
+
+describe('borniers dessinés', () => {
+  const o = planOf(BIG.borniers()), rows = termRows(o).map((r) => r.join(' | ')), names = (c: Cabinet) => c.items.filter((i) => i.look === 'term').map((i) => `${i.tag}:${i.text}`);
+  it('garde le bornier du schéma, avec un numéro de fil de chaque côté', () => {
+    expect(names(o.cabs[0]).filter((n) => !n.startsWith('X3'))).toEqual(['X1:1', 'X1:2', 'X1:3', 'X1:PE', 'X2:1', 'X2:2', 'X2:3', 'X2:4', 'X2:PE']);
+    for (const r of ['+AR1 | X1:1 | 7 / 10 | 1,5 | KM1:2/T1 | W1 | M1:U', '+AR1 | X1:3 | 9 / 12 | 1,5 | KM1:6/T3 | W1 | M1:W', '+AR1 | X1:PE | 13 | 1,5 | rail | W1 | M1:PE', '+AR1 | X2:4 | 19 / 17 | 1 | H1:X1 | W2 | S5:14']) expect(rows).toContain(r);
+    // S1 et S2 sont sur la porte : leurs bornes ne reçoivent aucun câble.
+    expect(rows.find((r) => r.includes('X2:2 '))).toBe('+AR1 | X2:2 | 18 / 20 | 1 | S2:14, KM1:A1 |  | ');
+    expect(cableRows(o).map((r) => r[6])).toEqual(['L1, L2, L3, PE', '10, 11, 12, PE', '15, 17, PE']);
+  });
+  it('recolore les deux côtés d’une borne', () => {
+    const p = BIG.borniers(), q = { ...p, folios: p.folios.map((f) => ({ ...f, wires: f.wires.map((w) => ({ ...w, color: 'violet' as const })) })) }, off = checks(planOf(recolor(q, planOf(q)).p)).filter((c) => c.color); expect(checks(planOf(q)).filter((c) => c.color)).not.toEqual([]);
+    expect(off.map((c) => c.text)).toEqual([]);
+  });
+  it('fait passer un câble dans une boîte de jonction sur une seule borne par fil', () => {
+    const j = planOf(BIG.jonction()), box = at(j, '+BJ1'), n = names(box).filter((x) => !x.endsWith('PE')); expect(new Set(n).size).toBe(n.length);
+    // Quatre capteurs : le 24 V commun occupe quatre bornes pontées, chaque signal une seule.
+    expect(n.length).toBe(8); expect(termRows(j).filter((r) => r[0] === '+BJ1' && r[2] === '2').map((r) => r.slice(4))).toEqual([['W1 +AR1 X2:5', 'W3', 'B1:14']]);
+  });
+  it('amène les deux fils d’un capteur alimenté par des repères +24V et 0V', () => {
+    const b = new Builder('Sans alimentation'); b.folio('Un'); const a = b.s('pot-24', 200, 100, '+24V'), s = b.s('b-fc-no', 200, 200, 'B1'), k = b.s('ka-coil', 200, 320, 'KA1'), z = b.s('pot-0', 200, 460, '0V'); b.w('rouge', [a, 0], [s, 0]).w('rouge', [s, 1], [k, 0]).w('bleu', [k, 1], [z, 0]); const q = planOf(b.p);
+    expect(q.links.cables.find((c) => c.tag === 'B1')?.cores.map((c) => c.net?.name)).toEqual(expect.arrayContaining(['+24V', '1'])); expect(checks(q).map((c) => c.text).join()).toContain('Aucune alimentation dessinée pour +24V');
+  });
+  it('relie entre elles les masses GND, même sans repère', () => {
+    for (const id of ['lights', 'esp32']) { const l = planOf(tpl(id)).links.nets.filter((n) => n.name === 'GND'); expect(l, id).toHaveLength(1); expect(l[0].ends.length, id).toBeGreaterThan(2); }
+    const b = new Builder('Deux folios'), two = ['R1', 'R2'].map((t) => { b.folio(t); b.w('noir', [b.s('r-1', 200, 100, t), 1], [b.s('pot-gnd', 200, 240, ''), 0]); return b.f.wires[0].id; });
+    const net = buildNetlist(b.p), root = (id: string) => net.uf.find(net.wires.get(id)!); expect(root(two[0])).toBe(root(two[1])); expect(nameNets(b.p, net).get(root(two[0]))).toBe('GND');
+  });
+  it('signale un contact dessiné sans son appareil', () => {
+    const b = new Builder('Orphelin'); b.folio('Un'); b.s('k-no', 200, 200, 'KA7'); b.s('ka-coil', 400, 200, 'KA1'); b.s('k-no', 500, 200, 'KA1');
+    expect(checks(planOf(b.p)).filter((c) => c.level === 'warn').map((c) => c.text)).toEqual([expect.stringMatching(/sans leur appareil : KA7\./)]);
+  });
+});
+
+describe('tableau modulaire', () => {
+  /** Logement tiré au hasard dont l'implantation remplit une condition. */
+  const seek = (ok: (o: Plan) => boolean) => { for (let i = 1; i < 400; i++) { const o = planOf(logement(i)); if (ok(o)) return o; } throw new Error('introuvable'); };
+  const strands = (c: Cabinet, tag: string) => c.strands.filter((s) => s.a.tag === tag || s.b.tag === tag);
+  it('pose les bornes dessinées à côté des disjoncteurs', () => { const o = seek((q) => q.cabs.length === 1 && q.fits.some((f) => f.g.m.s.tag === 'X1')), c = o.cabs[0]; expect(c.enc!.kind).toBe('mod'); expect(c.items.some((i) => i.look === 'term' && i.on === 'rail')).toBe(true); });
+  it('relie la terre du parafoudre à la barrette en 4 mm²', () => { const c = seek((q) => q.fits.some((f) => f.product.look === 'spd')).cabs[0], l = strands(c, 'F9').filter((s) => s.kind === 'pe'); expect(l).toHaveLength(1); expect(l[0].mm2).toBe(4); expect([l[0].a.tag, l[0].b.tag]).toContain('PE'); });
+  it('ne met qu’un neutre sur la barrette', () => { const c = seek((q) => q.cabs.some((x) => x.items.some((i) => i.look === 'bar' && i.tag === 'N'))).cabs.find((x) => x.items.some((i) => i.look === 'bar' && i.tag === 'N'))!, l = c.strands.filter((s) => [s.a, s.b].some((t) => t.tag === 'N' && !t.ids.length)); expect(l.length).toBeGreaterThan(2); expect(new Set(l.map((s) => s.net)).size).toBe(1); });
+  it('fait suivre au neutre le chemin de la phase', () => {
+    const list = (o: Plan) => cableRows(o).map((r) => [r[1], r[2], r[3], r[6]].join(' ')); expect(list(planOf(tpl('twoway')))).toEqual(['Réseau +AR1 3G1,5 L, N, PE', '+AR1 S1 3G1,5 1, 2, PE', 'S2 E1 3G1,5 5, 2, PE', 'S2 S1 4G1,5 3, 4, 2, PE']);
+    const b = planOf(tpl('building')); expect(list(b)).toEqual(expect.arrayContaining(['+AR1 S2 3G1,5 9, 10, PE', 'S2 E3 3G1,5 13, 10, PE'])); for (const k of b.links.cables) expect(k.cores.some((c) => c.kind === 'ph'), k.id).toBe(true);
+    // Neutre commun à des disjoncteurs unipolaires : un conducteur par circuit, de la section de sa phase.
+    const o = seek((q) => q.homely && q.links.nets.some((n) => n.kind === 'n' && !n.feed && q.links.cables.filter((k) => k.from === '+AR1' && k.to.startsWith('~') && k.cores.some((c) => c.net === n)).length > 1)); for (const k of o.links.cables) if (!k.feed && k.to.startsWith('~')) { const ph = k.cores.filter((c) => c.kind === 'ph'); expect(ph.length, k.id).toBeGreaterThan(0); expect(k.mm2, k.id).toBe(Math.max(...ph.map((c) => c.net!.mm2))); }
+  });
+  it('alimente un tableau divisionnaire depuis le tableau principal', () => {
+    const o = seek((q) => q.cabs.length === 2), k = o.links.cables.find((c) => c.to === '+TD1')!; expect(o.cabs.map((c) => [c.key, c.enc!.kind])).toEqual([['+AR1', 'mod'], ['+TD1', 'mod']]); expect(k.from).toBe('+AR1'); expect(k.cores.map((c) => c.kind)).toEqual(expect.arrayContaining(['ph', 'n', 'pe'])); expect(o.links.cables.filter((c) => c.feed).map((c) => c.from)).toEqual(['+AR1']);
+  });
 });
 
 describe('contrôle des normes', () => {

@@ -23,7 +23,6 @@ const SCALES = [1, 2, 2.5, 4, 5, 7.5, 10, 15, 20, 25, 40, 50, 75, 100];
 /** Hauteur des textes sur le papier et place des cotes autour d'un coffret, en unités de folio. */
 const TEXT = 9.5, SIDE = 34, CAP = 20, FOOT = 42;
 
-
 /** Tableau coupé en pages, sur `side` colonnes. `share` : largeur relative des colonnes. */
 function tables(titles: string[], share: number[], rows: string[][], x0: number, y0: number, W: number, H: number, side = 1): TableBlock[][] {
   const high = Math.max(1, Math.floor(H / TROW) - 1), gap = 24, w = (W - gap * (side - 1)) / side, sum = share.reduce((n, x) => n + x, 0), cols = share.map((x) => (x / sum) * w), pages: TableBlock[][] = [];
@@ -65,8 +64,17 @@ export function planSheets(p: Project, photo = true, o: Plan = planOf(p)): PlanS
     const holes = small ? [] : c.items.filter((i) => i.on === 'door').map((i) => ({ i, at: holeOf(i) })); if (!holes.length) continue; const x = outline(c, true).x, desk = kind === 'desk';
     leaf(c, true, desk ? 'Dessus du pupitre' : 'Façade', `Implantation ${c.tag} : perçages`, ['Repère', 'Étiquette', 'Perçage (mm)', 'X', 'Y'], [62, 196, 104, 49, 49], holes.sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x).map(({ i, at }) => [i.tag, i.id.endsWith('|poignée') ? 'Commande extérieure' : i.text, cutOf(i), fr(Math.round(at.x - x)), fr(Math.round(at.y))]), 'Suite des perçages', true);
   }
-  if (o.field) { const by = new Map(o.links.cables.flatMap((q) => [q.from, q.to].filter((t) => t.startsWith('~')).map((t) => [t, q.id] as const))); const rows = devicesOf(o.field).map((i) => [i.tag, i.name, [i.maker, i.ref].filter(Boolean).join(' '), i.text, by.get(`~${i.id}`) ?? '']); if (rows.length) many(tables(['Repère', 'Désignation', 'Référence', 'Fonction', 'Câble'], [70, 400, 260, 260, 60], rows, x0, y0, W, H), 'Appareils sur la machine', o.field.title, `${rows.length} appareil${rows.length > 1 ? 's' : ''} hors des coffrets`); }
+  if (o.field) { const by = new Map(o.links.cables.flatMap((q) => [q.from, q.to].filter((t) => t.startsWith('~')).map((t) => [t, q.id] as const))); const rows = devicesOf(o.field).map((i) => [i.tag, i.name, [i.maker, i.ref].filter(Boolean).join(' '), i.text, by.get(`~${i.id}`) ?? '']); if (rows.length) many(tables(['Repère', 'Désignation', 'Référence', 'Fonction', 'Câble'], [70, 400, 260, 260, 60], rows, x0, y0, W, H), o.homely ? 'Appareils dans les locaux' : 'Appareils sur la machine', o.field.title, `${rows.length} appareil${rows.length > 1 ? 's' : ''} hors des coffrets`); }
   const cables = cableRows(o); if (cables.length) many(tables(CABLE_HEAD.map((t) => t.replace(' (mm²)', '').replace('Diamètre (mm)', 'Ø mm')), [48, 105, 105, 92, 46, 92, 330, 220], cables, x0, y0, W, H), 'Carnet de câbles', 'Carnet de câbles', `${cables.length} câble${cables.length > 1 ? 's' : ''}, longueurs à relever sur place`);
-  for (const c of o.cabs) { const l = terms.filter((t) => t.c === c); if (l.length) many(tables(['Borne', 'Fil', 'mm²', 'Côté coffret', 'Câble', 'Côté extérieur'], [58, 62, 42, 156, 46, 158], l.map((t) => [`${t.strip}:${t.n}`, t.wire, t.mm2, t.inside.join(', '), t.cable, t.outside]), x0, y0, W, H, 2), `Borniers ${c.tag}`, `Borniers ${c.tag}`, `${l.length} bornes`); }
+  // Borniers : un tableau par coffret, deux colonnes par page ; les petits coffrets se partagent la page.
+  const high = Math.floor(H / TROW) - 1, CW = (W - 24) / 2, pages: { tags: string[]; n: number; blocks: TableBlock[] }[] = []; let col = 2, row = 0;
+  for (const c of o.cabs) {
+    const l = terms.filter((t) => t.c === c).map((t) => [`${t.strip}:${t.n}`, t.wire, t.mm2, t.inside.join(', '), t.cable, t.outside]);
+    for (let i = 0; i < l.length; i += high) {
+      const part = l.slice(i, i + high); if (row + part.length + 1 > high + 1) { col++; row = 0; } if (col > 1) { pages.push({ tags: [], n: 0, blocks: [] }); col = 0; row = 0; }
+      const g = pages[pages.length - 1]; g.blocks.push(...tables([c.tag, 'Fil', 'mm²', 'Côté coffret', 'Câble', 'Côté extérieur'], [58, 62, 42, 156, 46, 158], part, x0 + col * (CW + 24), y0 + row * TROW, CW, H)[0]); g.n += part.length; if (!g.tags.includes(c.tag)) g.tags.push(c.tag); row += part.length + 2;
+    }
+  }
+  for (const [i, g] of pages.entries()) { const name = `Borniers ${g.tags.join(', ')}`; out.push({ title: pages.length > 1 ? `${name}, ${i + 1}/${pages.length}` : name, head: name, sub: `${g.n} borne${g.n > 1 ? 's' : ''}${pages.length > 1 ? `, page ${i + 1} sur ${pages.length}` : ''}`, blocks: g.blocks }); }
   return out;
 }

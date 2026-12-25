@@ -5,8 +5,8 @@ import { BOXES, boxKey, frameOf } from './boxes';
 import type { Color, Look, Product } from './catalog';
 import { fits, houseOf, makerOf, propose, refOf, type Fit, type House } from './choose';
 import { BACK, encById, enclosures, RAIL, type Enclosure } from './enclosures';
-import { linksOf, wireOd, type Cable, type Links, type Term } from './links';
-import { ends as polesOf, fluidOf } from './need';
+import { linksOf, wireOd, type Cable, type LinkNet, type Links, type Term } from './links';
+import { ends as polesOf, fluidOf, Grid } from './need';
 import { route, type Strand } from './route';
 import { ports } from './shapes';
 
@@ -16,7 +16,7 @@ export interface Item {
   look: Look; col?: Color; n?: number; x: number; y: number; z: number; w: number; h: number; d: number;
   /** Sur rail, sur platine, en façade, à l'extérieur, sur le dessus, ou porté par un autre appareil. */
   on: 'rail' | 'plate' | 'door' | 'free' | 'top' | 'hold';
-  ids: string[]; f?: Fit; term?: Term; near?: boolean; stroke?: number;
+  ids: string[]; f?: Fit; term?: Term; /** rang dans le bornier dessiné */ pole?: number; near?: boolean; stroke?: number;
   /** Petit repère sur le côté, dans une boîte à boutons. */
   mini?: boolean;
   /** Appareil qui le porte. */
@@ -147,15 +147,18 @@ const loadLoss = (f: Fit) => { const { loss = 0, a } = f.product, i = f.need.loa
 export const coolArea = (w: number, h: number, d: number, wall: boolean) => (1.4 * w * d + 0.9 * w * h + (wall ? 0.5 : 0.9) * w * h + 2 * 0.9 * h * d) / 1e6;
 const warm = (c: Pick<Cabinet, 'w' | 'h' | 'd' | 'items' | 'enc'>) => { const loss = c.items.reduce((n, i) => n + (i.f && i.on !== 'free' ? loadLoss(i.f) : 0), 0) * 1.1; return { loss, dT: loss / (5.5 * coolArea(c.w, c.h, c.d, c.enc?.kind !== 'floor')) }; };
 
-interface Job { key: string; tag: string; kind: Cabinet['kind']; title: string; auto?: boolean; units: Unit[]; /** bornes, dessinées et ajoutées */ ends: Unit[]; doors: Fit[]; tops: Fit[]; terms: Term[]; cables: Cable[]; house: House; asked?: string }
+interface Job { key: string; tag: string; kind: Cabinet['kind']; title: string; auto?: boolean; units: Unit[]; /** bornes, dessinées et ajoutées */ ends: Unit[]; doors: Fit[]; tops: Fit[]; terms: Term[]; /** neutre commun d'un tableau modulaire */ bar?: LinkNet; cables: Cable[]; house: House; asked?: string }
+/** Numéro d'une borne dessinée : celui du schéma, à défaut son rang dans le bornier. */
+export const poleText = (f: Fit, sym: string, k: number) => { const i = f.g.all.findIndex((d) => d.s.id === sym), d = f.g.all[i]; return d.def.id === 'x-pe' ? 'PE' : d.s.terms?.[k] ?? String(d.def.id === 'x-3' ? k + 1 : f.g.all.length > 1 ? i + 1 : d.def.terms[0].n); };
 /** Bornes en unités de rangée : 0,2 pas entre borniers. */
 function termUnits(j: Omit<Job, 'ends'>): Unit[] {
-  const strips = new Map<string, { f: Fit | null; x: Product; t?: Term; label: string; ids: string[] }[]>(), put = (s: string, o: { f: Fit | null; x: Product; t?: Term; label: string; ids: string[] }) => strips.set(s, [...(strips.get(s) ?? []), o]);
-  for (const u of j.units.filter((x) => x.parts[0].f.product.look === 'term')) { const f = u.parts[0].f; f.g.all.forEach((d, i) => { for (let k = 0; k < (d.def.id === 'x-3' ? 3 : 1); k++) put(d.s.tag || 'X', { f, x: f.product, label: d.def.id === 'x-pe' ? 'PE' : d.s.terms?.[k] ?? String(d.def.id === 'x-3' ? k + 1 : f.g.all.length > 1 ? i + 1 : d.def.terms[0].n), ids: [d.s.id] }); }); }
+  interface Slot { f: Fit | null; x: Product; t?: Term; label: string; ids: string[]; pole?: number }
+  const strips = new Map<string, Slot[]>(), put = (s: string, o: Slot) => strips.set(s, [...(strips.get(s) ?? []), o]);
+  for (const u of j.units.filter((x) => x.parts[0].f.product.look === 'term')) { const f = u.parts[0].f; f.g.all.forEach((d) => { for (let k = 0; k < (d.def.id === 'x-3' ? 3 : 1); k++) put(d.s.tag || 'X', { f, x: f.product, label: poleText(f, d.s.id, k), ids: [d.s.id], pole: k }); }); }
   for (const t of j.terms) { const x = propose(t.pe ? 'x-pe' : 'x-1', { mm2: t.mm2, ...(t.pe ? {} : { col: t.kind === 'n' ? 'bleu' : 'gris' }) }, j.house)!; put(t.strip, { f: null, x, t, label: t.label, ids: [] }); }
   return [...strips].sort(([a], [b]) => a.localeCompare(b, 'fr', { numeric: true })).flatMap(([s, l]) => l.map((o, i): Unit => ({
     w: o.x.w, h: o.x.h, ry: o.x.h / 2, d: o.x.d + RAIL, up: 20, dn: 20, side: 0, rail: true, group: 9, rank: 0, last: i === l.length - 1,
-    parts: [{ f: o.f ?? pseudo(`${j.key}:${s}`, s, o.x), x: 0, y: 0, more: { id: `${j.key}|${s}|${i}`, tag: s, text: o.label, ids: o.ids, term: o.t, col: o.x.col ?? (o.t?.pe ? 'vert' : undefined) } }],
+    parts: [{ f: o.f ?? pseudo(`${j.key}:${s}`, s, o.x), x: 0, y: 0, more: { id: `${j.key}|${s}|${i}`, tag: s, text: o.label, ids: o.ids, pole: o.pole, term: o.t, col: o.x.col ?? (o.t?.pe ? 'vert' : undefined) } }],
   })));
 }
 
@@ -229,25 +232,33 @@ function choose(j: Job, list: Enclosure[], more = 0): Cabinet {
 
 // ————— Tableau modulaire —————
 const MOD = new Set<Look>(['mcb', 'rccb', 'spd', 'modul', 'meter', 'fuse']);
-const isModular = (j: Job) => j.kind === 'armoire' && j.units.length > 0 && !j.doors.length && j.units.every((u) => u.parts.length === 1 && u.rail && (MOD.has(u.parts[0].f.product.look) || u.parts[0].f.product.look === 'term') && u.parts[0].f.product.h <= 100 && u.d <= 90);
+/** Tableau modulaire : seulement des appareils modulaires sur rail, avec ou sans bornes dessinées, et rien en façade. */
+const isBoard = (l: Fit[]) => l.some((f) => MOD.has(f.product.look)) && l.every((f) => f.product.look === 'term' || (MOD.has(f.product.look) && f.product.mount === 'din' && !onDoor(f) && f.product.h <= 120 && f.product.d <= 82));
 function modular(j: Job): Cabinet {
-  const devs = j.units.filter((u) => u.parts[0].f.product.look !== 'term').sort((a, b) => reading(a.parts[0].f, b.parts[0].f)), mods = (u: Unit) => Math.max(1, Math.round((u.w / 17.7) * 2) / 2), total = devs.reduce((n, u) => n + mods(u), 0), list = enclosures('mod', j.house);
-  const split = (e: Enclosure): Unit[][] => { const rows: Unit[][] = []; let n = 0; for (const u of devs) { const head = u.parts[0].f.product.look === 'rccb'; if (!rows.length || n + mods(u) > e.mods! || (head && n > 0 && rows.length < e.rows! && rows[rows.length - 1].some((x) => x.parts[0].f.product.look === 'rccb'))) { rows.push([]); n = 0; } rows[rows.length - 1].push(u); n += mods(u); } return rows; };
+  interface Block { n: number; units: Unit[] }
+  const look = (b: Block) => b.units[0].parts[0].f.product.look, devs = j.units.filter((u) => u.parts[0].f.product.look !== 'term').sort((a, b) => reading(a.parts[0].f, b.parts[0].f)), blocks: Block[] = devs.map((u) => ({ n: Math.max(1, Math.round((u.w / 17.7) * 2) / 2), units: [u] })), list = enclosures('mod', j.house);
+  // Les bornes dessinées se clipsent après les appareils, bornier par bornier.
+  let long = 0; j.ends.forEach((u, i) => { if (!i || j.ends[i - 1].last || long + u.w > 140) { blocks.push({ n: 0, units: [] }); long = 12; } const b = blocks[blocks.length - 1]; b.units.push(u); long += u.w; b.n = Math.ceil((long / 17.7) * 2) / 2; });
+  const total = blocks.reduce((n, b) => n + b.n, 0), split = (e: Enclosure): Block[][] => { const rows: Block[][] = []; let n = 0; for (const b of blocks) { if (!rows.length || n + b.n > e.mods! || (look(b) === 'rccb' && n > 0 && rows.length < e.rows! && rows[rows.length - 1].some((x) => look(x) === 'rccb'))) { rows.push([]); n = 0; } rows[rows.length - 1].push(b); n += b.n; } return rows; };
   const asked = encById(j.asked), ok = (e: Enclosure) => split(e).length <= e.rows! && total <= e.rows! * e.mods! * 0.8, e = asked?.kind === 'mod' ? asked : [...list].sort((a, b) => a.w * a.h - b.w * b.h).find(ok) ?? [...list].sort((a, b) => b.rows! * b.mods! - a.rows! * a.mods!)[0];
-  const pitch = e.ph / e.rows!, ox = (e.w - e.pw) / 2, oy = (e.h - e.ph) / 2, rows = split(e), items: Item[] = [], rails: Rail[] = [];
+  const pitch = e.ph / e.rows!, ox = (e.w - e.pw) / 2, oy = (e.h - e.ph) / 2, rows = split(e), items: Item[] = [], rails: Rail[] = [], deep = Math.max(...devs.map((u) => u.parts[0].f.product.d));
   for (let i = 0; i < e.rows!; i++) rails.push({ x: ox - 4, y: oy + (i + 0.5) * pitch, w: e.pw + 8, ...(i >= rows.length ? { spare: true } : {}) });
-  rows.slice(0, e.rows).forEach((r, i) => { let x = ox; for (const u of r) { const f = u.parts[0].f; items.push(itemOf(f, x, oy + (i + 0.5) * pitch - f.product.h / 2, e.d - f.product.d - 4, 'rail')); x += u.w; } });
+  rows.slice(0, e.rows).forEach((r, i) => { let x = ox; for (const b of r) { const term = look(b) === 'term', x0 = x; if (term) x += 6; for (const u of b.units) { const { f, more } = u.parts[0]; items.push(itemOf(f, x, oy + (i + 0.5) * pitch - f.product.h / 2, e.d - (term ? deep : f.product.d) - 4, 'rail', more)); x += u.w; } if (term) x = x0 + b.n * 17.7; } });
   // Barrettes : la terre sous les rangées, le neutre au-dessus quand il ne passe par aucun appareil.
-  const cores = j.cables.flatMap((k) => k.cores), lost = cores.filter((k) => k.kind === 'n' && !k.net?.ends.some((q) => q.place === j.key)), bar = (id: string, name: string, n: number, y: number, col: Color) => { const w = Math.min(e.pw, Math.max(5, n) * 7 + 10); items.push({ id: `${j.key}|${id}`, tag: id, name, ref: '', maker: '', text: '', look: 'bar', col, x: (e.w - w) / 2, y: y - 7, z: 24, w, h: 14, d: 14, on: 'rail', ids: [] }); };
-  if (j.cables.length) bar('PE', 'Barrette de terre', cores.filter((k) => k.kind === 'pe').length, e.h - oy / 2, 'vert'); if (lost.length) bar('N', 'Barrette de neutre', lost.length, oy / 2, 'bleu');
-  const c: Cabinet = { key: j.key, tag: j.tag, kind: j.kind, title: 'Tableau électrique', enc: e, w: e.w, h: e.h, d: e.d, base: 0, items, ducts: [], rails, glands: [], strands: [], used: total / (e.rows! * e.mods!), loss: 0, dT: 0, sizes: list, ...(rows.length > e.rows! ? { over: true } : {}) };
+  const cores = j.cables.flatMap((k) => k.cores), lost = cores.filter((k) => j.bar && k.net === j.bar), bar = (id: string, name: string, n: number, y: number, col: Color) => { const w = Math.min(e.pw, Math.max(5, n) * 7 + 10); items.push({ id: `${j.key}|${id}`, tag: id, name, ref: '', maker: '', text: '', look: 'bar', col, x: (e.w - w) / 2, y: y - 7, z: 24, w, h: 14, d: 14, on: 'rail', ids: [] }); };
+  if (j.cables.length) bar('PE', 'Barrette de terre', cores.filter((k) => k.kind === 'pe').length + j.ends.filter((u) => u.parts[0].more?.text === 'PE').length + devs.filter((u) => u.parts[0].f.product.look === 'spd').length, e.h - oy / 2, 'vert'); if (lost.length) bar('N', 'Barrette de neutre', lost.length + 1, oy / 2, 'bleu');
+  const c: Cabinet = { key: j.key, tag: j.tag, kind: j.kind, title: j.kind === 'armoire' ? 'Tableau électrique' : j.title, enc: e, w: e.w, h: e.h, d: e.d, base: 0, items, ducts: [], rails, glands: [], strands: [], used: total / (e.rows! * e.mods!), loss: 0, dT: 0, sizes: list, ...(rows.length > e.rows! ? { over: true } : {}) };
   // Organes de manœuvre entre 0,9 et 1,8 m.
   return { ...c, ...warm(c), base: Math.round(Math.max(900, 1750 - oy - (rows.length - 0.5) * pitch - (e.h - e.ph) / 2) / 50) * 50 - (e.h > 700 ? 200 : 0), glands: glandsOf(c, j.cables) };
 }
 
 // ————— Boîte à boutons —————
-function buttons(j: Job): Cabinet | null {
-  const holes = j.doors.reduce((n, f) => n + (f.product.look === 'mush' && j.doors.length > 1 ? 2 : 1), 0); if (!j.doors.length || holes > 5 || j.units.length || j.doors.some((f) => f.product.w > 45)) return null;
+const onTop = (f: Fit) => /^(tower|beacon|horn)$/.test(f.product.look), onDoor = (f: Fit) => (f.g.m.s.place ? f.g.m.s.place === 'door' : f.product.mount === 'door');
+const holesOf = (l: Fit[]) => l.reduce((n, f) => n + (f.product.look === 'mush' && l.length > 1 ? 2 : 1), 0);
+/** Cinq organes de 22 mm au plus, tous en façade ; sinon le boîtier devient un coffret à bornes. */
+const isPad = (l: Fit[]) => l.length > 0 && holesOf(l) <= 5 && l.every((f) => onDoor(f) && !onTop(f) && f.product.w <= 45);
+function buttons(j: Job): Cabinet {
+  const holes = holesOf(j.doors);
   const list = enclosures('buttons', j.house), asked = encById(j.asked), e = asked?.kind === 'buttons' && asked.holes! >= holes ? asked : list.find((x) => x.holes! >= holes)!, step = j.house === 'legrand' ? 33 : 30, y0 = (e.h - (e.holes! - 1) * step) / 2;
   const items: Item[] = []; let k = 0; for (const f of [...j.doors].sort((a, b) => Number(a.product.look === 'mush') - Number(b.product.look === 'mush') || reading(a, b))) { const big = f.product.look === 'mush' && j.doors.length > 1; items.push(itemOf(f, (e.w - f.product.w) / 2, y0 + (k + (big ? 0.7 : 0)) * step - f.product.h / 2, e.d, 'door', { mini: true })); k += big ? 2 : 1; }
   const c: Cabinet = { key: j.key, tag: j.tag, kind: j.kind, title: j.title, enc: e, w: e.w, h: e.h, d: e.d, base: 1100 - e.h / 2, items, ducts: [], rails: [], glands: [], strands: [], used: 0, loss: 0, dT: 0, sizes: list.filter((x) => x.holes! >= holes) }; return { ...c, glands: glandsOf(c, j.cables) };
@@ -265,7 +276,7 @@ function hydraulic(j: Job, list: Fit[]): Cabinet {
   side.forEach((f, i) => items.push(itemOf(f, 245 + i * 45, top - 72 - 8, z + 30, 'hold'))); dial.forEach((f, i) => items.push(itemOf(f, 40 + i * 75, top - block - stack.length * 50 - 70, z + 10, 'hold')));
   other.forEach((f, i) => items.push(itemOf(f, Math.min(w - f.product.w, 30 + i * 115), top - f.product.h, 20, 'hold'))); acc.forEach((f, i) => items.push(itemOf(f, w + 20 + i * 150, high - f.product.h - 60, 60, 'hold')));
   // Électrovannes et capteurs aboutissent à une boîte à bornes fixée sur le bac.
-  if (j.terms.length) { const e = enclosures('junction', j.house).find((q) => q.pw - 20 >= j.terms.length * 5.2) ?? enclosures('junction', j.house).slice(-1)[0]; items.push({ id: `${j.key}|bornes`, tag: 'X', name: `Boîte à bornes ${e.name}`, ref: e.ref, maker: 'Legrand', text: '', look: 'case', x: Math.max(10, w * 0.46 - e.w - 20), y: top + Math.max(30, (tank - e.h) / 2), z: size.d, w: e.w, h: e.h, d: e.d, on: 'hold', ids: [] }); }
+  if (j.ends.length) { const e = enclosures('junction', j.house).find((q) => q.pw - 20 >= j.ends.length * 5.2) ?? enclosures('junction', j.house).slice(-1)[0]; items.push({ id: `${j.key}|bornes`, tag: 'X', name: `Boîte à bornes ${e.name}`, ref: e.ref, maker: 'Legrand', text: '', look: 'case', x: Math.max(10, w * 0.46 - e.w - 20), y: top + Math.max(30, (tank - e.h) / 2), z: size.d, w: e.w, h: e.h, d: e.d, on: 'hold', ids: j.ends.flatMap((u) => u.parts[0].more?.ids ?? []) }); }
   const c: Cabinet = { key: j.key, tag: j.tag, kind: 'hydrau', title: j.title, ...(j.auto ? { auto: true } : {}), w: W, h: high, d: size.d, base: 60, items, ducts: [], rails: [], glands: [], strands: [], used: 0, loss: 0, dT: 0, sizes: [] }; return c;
 }
 
@@ -302,22 +313,28 @@ export function planOf(p: Project): Plan { let o = plans.get(p); if (!o) { o = c
 const FLUID = /^(festo|rexroth)$/, ACTOR = new Set<Look>(['cyl', 'rodless', 'grip', 'rotary', 'cup', 'motor', 'comp', 'pedal', 'limit', 'm18']);
 /** Appareils de fluide logés avec les distributeurs, même s'ils se montent en ligne. */
 const INBOX = /^(pn-(sil|or|and|relief)|fl-(gauge|gauged|level|ls|temp|ps|psd|pt)|hy-(acc|accm|accp|filter|filterb|cool|coolf|heat|breath|hand|unit|pump|pumpv|pumpm|pumpvm))$/;
+/** Un même bornier X1 dessiné dans deux coffrets y fait deux borniers. */
+const perBox = (p: Project, l: Fit[]): Fit[] => l.flatMap((f) => {
+  if (f.product.look !== 'term') return [f]; const m = new Map<string, Fit['g']['all']>(); for (const d of f.g.all) { const r = frameOf(p, p.folios[d.folio], d.s.id), k = r ? boxKey(r) : ''; m.set(k, [...(m.get(k) ?? []), d]); }
+  return m.size < 2 ? [f] : [...m].map(([k, all], i) => ({ ...f, g: { ...f.g, key: i ? `${f.g.key}@${k}` : f.g.key, m: all[0], all } }));
+});
 function compute(p: Project): Plan {
-  const net = buildNetlist(p), list = fits(p, net), house = houseOf(p), boxes = new Map<string, { tag: string; kind: Cabinet['kind']; title: string; auto?: boolean }>(), where = new Map<string, string>(), home = new Map<string, string>(), hosts = new Map<string, Host>(), fluid = fluidOf(net), root = (n: number) => net.uf.find(n);
+  const net = buildNetlist(p), list = perBox(p, fits(p, net)), house = houseOf(p), boxes = new Map<string, { tag: string; kind: Cabinet['kind']; title: string; auto?: boolean }>(), where = new Map<string, string>(), home = new Map<string, string>(), hosts = new Map<string, Host>(), fluid = fluidOf(net), root = (n: number) => net.uf.find(n);
   const mark = (key: string, tag: string, kind: Cabinet['kind'], title: string, auto = false) => { if (!boxes.has(key)) boxes.set(key, { tag, kind, title, ...(auto ? { auto } : {}) }); return key; };
   const keyOf = new Map(list.flatMap((f) => f.g.all.map((d) => [d.s.id, f.g.key] as const)));
   // Un capteur porté par un vérin, ou le moteur d'une pompe, se place avec lui.
   for (const o of organs(p)) for (const m of o.mates) { const a = keyOf.get(o.d.s.id), b = keyOf.get(m.s.id); if (a && b && a !== b && (o.bond === 'B' || o.bond === 'S' || o.bond === 'M')) hosts.set(b, { to: a }); }
   // Un réducteur de débit ou un clapet se visse sur l'orifice du vérin auquel il est raccordé.
-  const nodes = new Map(net.syms.map((y) => [y.s.id, y.nodes.map(root)])), jacks = list.filter((f) => f.product.look === 'cyl');
+  const nodes = new Map(net.syms.map((y) => [y.s.id, y.nodes.map(root)] as const)), jacks = list.filter((f) => f.product.look === 'cyl');
   for (const f of list) if (f.product.look === 'throttle') for (const c of jacks) { const k = nodes.get(c.g.m.s.id)?.findIndex((n) => nodes.get(f.g.m.s.id)?.includes(n)) ?? -1; if (k >= 0) { hosts.set(f.g.key, { to: c.g.key, port: k }); break; } }
+  const loose: Fit[] = [];
   for (const f of list) {
-    const x = f.product, poles = f.g.all.find((d) => isPoles(d.def)), r = [f.g.m, ...(poles ? [poles] : [])].map((d) => frameOf(p, p.folios[d.folio], d.s.id)).find(Boolean), put = f.g.m.s.place;
+    const x = f.product, poles = f.g.all.find((d) => isPoles(d.def)), r = [f.g.m, ...(poles ? [poles] : [])].map((d) => frameOf(p, p.folios[d.folio], d.s.id)).find(Boolean), put = x.look === 'term' ? undefined : f.g.m.s.place;
     const fl = fluid.get(f.g.m.s.id), oil = fl ? fl === 'oil' : x.brand === 'rexroth', wet = !!fl || FLUID.test(x.brand ?? '') || x.look === 'hpu', held = hosts.get(f.g.key), actor = ACTOR.has(x.look) || /^hy-(mot|rot)/.test(f.def);
     // Actionneurs et capteurs restent sur la machine ; filtres, manomètres et pompes vont avec les distributeurs.
     const in_ = wet && !actor && held?.port === undefined && (INBOX.test(f.def) || (oil && /^(throttle|manual|hose)$/.test(x.look)) || r?.box === (oil ? 'hydrau' : 'pneu')), out = put ? put === 'out' : x.mount === 'field' && !in_;
     const own = r ? mark(boxKey(r), r.label || BOXES[r.box!].name, r.box!, BOXES[r.box!].name) : undefined;
-    if (out) { where.set(f.g.key, `~${f.g.key}`); home.set(f.g.key, own ?? MAIN); continue; }
+    if (out) { where.set(f.g.key, `~${f.g.key}`); home.set(f.g.key, own ?? MAIN); if (!own) loose.push(f); continue; }
     if (wet) where.set(f.g.key, own && r!.box === (oil ? 'hydrau' : 'pneu') ? own : own && r!.box !== 'hydrau' && r!.box !== 'pneu' ? own : oil ? mark('+HY1', '+HY1', 'hydrau', BOXES.hydrau.name, true) : mark('+PN1', '+PN1', 'pneu', BOXES.pneu.name, true));
     else where.set(f.g.key, own && (r!.box === 'hydrau' || r!.box === 'pneu') && !/^(term|gauge)$/.test(x.look) ? mark(`${own} E`, r!.label, 'coffret', `Partie électrique ${BOXES[r!.box!].of}`) : own ?? mark(MAIN, MAIN, 'armoire', 'Armoire principale'));
   }
@@ -325,12 +342,24 @@ function compute(p: Project): Plan {
   const inside = new Map<string, string>(); for (const [a, { to: b }] of hosts) { const f = list.find((o) => o.g.key === a), h = list.find((o) => o.g.key === b); if (f?.product.look === 'motor' && h && (h.product.look === 'hpu' || h.product.look === 'pump' && where.get(b)?.startsWith('+'))) inside.set(a, where.get(b)!); }
   const main = boxes.has(MAIN) ? MAIN : [...boxes].find(([, b]) => b.kind !== 'pneu' && b.kind !== 'hydrau')?.[0] ?? [...boxes.keys()][0] ?? MAIN;
   for (const [k, h] of home) if (h === MAIN && main !== MAIN) home.set(k, main);
-  const homely = list.filter((f) => /^(t-|a-)/.test(f.def)).length * 2 > list.length, links = linksOf(p, net, list, (f) => where.get(f.g.key)!, (f) => home.get(f.g.key) ?? where.get(f.g.key)!, main, (b) => boxes.get(b)?.kind === 'boutons' || (b === MAIN && modularBoard(list, where)), homely), cabs: Cabinet[] = [];
+  // Potentiel dessiné sans son alimentation : il vient de l'armoire principale.
+  const grid = new Grid(p, net), able = (b: string) => /^(armoire|coffret|jonction|pupitre)$/.test(boxes.get(b)?.kind ?? ''), roomy = (b: string) => able(b) && boxes.get(b)!.kind !== 'jonction', source = roomy(main) ? main : undefined;
+  // Appareil de la machine dessiné hors des cadres : il se raccorde au coffret dont les bornes reçoivent ses fils, sinon à celui qui partage le plus de fils avec lui, l'armoire d'abord.
+  const touch = list.flatMap((f) => { const b = where.get(f.g.key)!; return b.startsWith('~') ? [] : f.g.all.flatMap((d) => (nodes.get(d.s.id) ?? []).map((n) => ({ n, b, term: f.product.look === 'term' }))); });
+  if (source) for (const y of net.syms) if (y.def.family === 'potential' && y.def.sim?.src?.some((q) => q.dc) && !grid.supplied(y.nodes[0])) touch.push({ n: root(y.nodes[0]), b: source, term: false });
+  const earth = new Set(net.syms.flatMap((y) => y.def.terms.flatMap((t, i) => (/^PE$/i.test(t.n) || y.def.id === 'pe' ? [root(y.nodes[i])] : []))));
+  for (const f of loose) {
+    // La terre, commune à tous, ne dit rien du coffret d'où part le câble.
+    const every = f.g.all.flatMap((d) => nodes.get(d.s.id) ?? []), live = every.filter((n) => !earth.has(n)), mine = new Set(touch.some((q) => live.includes(q.n)) ? live : every), rank = (l: typeof touch) => { const n = new Map<string, Set<number>>(); for (const q of l) if (mine.has(q.n)) n.set(q.b, (n.get(q.b) ?? new Set()).add(q.n)); return [...n].sort((a, b) => b[1].size - a[1].size || Number(b[0] === main) - Number(a[0] === main)).map(([b]) => b); };
+    const best = rank(touch.filter((q) => q.term))[0], all = rank(touch), to = best ?? all.find((b) => /^(armoire|coffret)$/.test(boxes.get(b)!.kind)) ?? all.find(able); if (to) home.set(f.g.key, to);
+  }
+  // Bâtiment ou machine : les protections et les bornes sont communes aux deux, le reste du matériel décide.
+  const tert = (f: Fit) => /^(t-|a-)/.test(f.def), homely = list.filter(tert).length > list.filter((f) => !tert(f) && !/^(mcb|rccb|fuse|spd|switch|term|meter|modul)$/.test(f.product.look)).length, held = (b: string) => list.filter((f) => where.get(f.g.key) === b), board = (b: string) => /^(armoire|coffret)$/.test(boxes.get(b)?.kind ?? '') && isBoard(held(b)), pad = (b: string) => boxes.get(b)?.kind === 'boutons' && isPad(held(b)), links = linksOf(p, net, grid, list, (f) => where.get(f.g.key)!, (f) => home.get(f.g.key) ?? where.get(f.g.key)!, main, source, roomy, (b) => (board(b) ? 'board' : pad(b) ? 'pad' : undefined), homely), cabs: Cabinet[] = [];
   for (const [key, b] of [...boxes].sort(([a], [c]) => Number(c === main) - Number(a === main))) {
-    const mine = list.filter((f) => where.get(f.g.key) === key), door = (f: Fit) => (f.g.m.s.place ? f.g.m.s.place === 'door' : f.product.mount === 'door'), tops = mine.filter((f) => /^(tower|beacon|horn)$/.test(f.product.look)), doors = mine.filter((f) => door(f) && !tops.includes(f)), units = unitsOf(mine.filter((f) => !door(f) && !tops.includes(f)), net);
-    const cables = links.cables.filter((c) => c.from === key || c.to === key), j0 = { key, ...b, units, doors, tops, terms: links.terms.get(key) ?? [], cables, house, asked: p.plan?.size?.[key] }, j: Job = { ...j0, ends: termUnits(j0) };
+    const mine = held(key), tops = mine.filter(onTop), doors = mine.filter((f) => onDoor(f) && !tops.includes(f)), units = unitsOf(mine.filter((f) => !onDoor(f) && !tops.includes(f)), net);
+    const cables = links.cables.filter((c) => c.from === key || c.to === key), j0 = { key, ...b, units, doors, tops, terms: links.terms.get(key) ?? [], bar: links.bars.get(key), cables, house, asked: p.plan?.size?.[key] }, j: Job = { ...j0, ends: termUnits(j0) };
     if (b.kind === 'hydrau') { const wet = mine.filter((f) => !/^term$/.test(f.product.look)); cabs.push(hydraulic(j, wet)); continue; }
-    const box = isModular(j) ? modular(j) : b.kind === 'boutons' ? buttons(j) : null; if (box) { box.strands = route(box, links); cabs.push(box); continue; }
+    const box = board(key) ? modular(j) : pad(key) && !j.ends.length ? buttons(j) : null; if (box) { box.strands = route(box, links); cabs.push(box); continue; }
     const walls = [...enclosures('wall', house), ...enclosures('floor', house)], bench = units.length > 0 && units.every((u) => u.group === 5 || u.parts[0].f.product.look === 'case'), kinds = b.kind === 'pupitre' ? enclosures('desk', house) : b.kind === 'jonction' || (bench && !doors.length) ? [...enclosures('junction', house), ...walls] : walls;
     // Goulottes agrandies tant que les fils posés dépassent 70 % de la section.
     let c = choose(j, kinds); for (let k = 1; k < 4; k++) { c.strands = route(c, links); if (!c.ducts.some((d) => d.fill > 0.7)) break; const d = choose(j, kinds, k); d.strands = route(d, links); if (Math.max(...d.ducts.map((x) => x.fill)) < Math.max(...c.ducts.map((x) => x.fill))) c = d; }
@@ -339,4 +368,3 @@ function compute(p: Project): Plan {
   const field = terrain(list.filter((f) => where.get(f.g.key)!.startsWith('~') && !inside.has(f.g.key)), hosts);
   return { cabs, ...(field ? { field } : {}), links, fits: list, net, home, homely };
 }
-const modularBoard = (list: Fit[], where: Map<string, string>) => { const l = list.filter((f) => where.get(f.g.key) === MAIN); return l.length > 0 && l.every((f) => MOD.has(f.product.look) && f.product.h <= 100 && f.product.d <= 82); };

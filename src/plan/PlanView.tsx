@@ -13,7 +13,7 @@ import { Elevation, Front, outline, textOf } from './Front';
 import { framing, has3d, View3D, type Cam } from './gl';
 import { planOf, type Cabinet, type Item, type Plan } from './layout';
 import type { Cable } from './links';
-import { everyCab, metres, nameOf, ROLE, tipText } from './lists';
+import { everyCab, lands, metres, nameOf, ROLE, tipText } from './lists';
 import { Material } from './PartPicker';
 import type { Strand } from './route';
 import { checks, type Check } from './rules';
@@ -147,8 +147,10 @@ const movable = (i: Item) => (!i.f || i.host || i.on === 'hold' || /^(motor|pump
 /** Montre sur le folio les symboles d'un appareil, d'abord son organe principal. */
 const onSheet = (i: Item) => { const g = i.f!.g, m = g.all.find((d) => isPoles(d.def)) ?? g.m; focusOn(m.folio, g.all.filter((d) => d.folio === m.folio).map((d) => d.s.id)); };
 
+/** Fil qui aboutit à cette borne. */
+const endsAt = (i: Item, s: Strand) => lands(i, s.a, s.pts[0]) || lands(i, s.b, s.pts[s.pts.length - 1]);
 function DeviceCard({ i, c, wires, go }: { i: Item; c: Cabinet; wires: Wired[]; go: (id: string) => void }) {
-  const s: SymInst | undefined = i.f?.g.m.s, places = movable(i), size = `${fr(Math.round(i.w * 10) / 10)} × ${fr(Math.round(i.h * 10) / 10)} × ${fr(Math.round(i.d * 10) / 10)} mm`, mine = wires.filter((w) => i.ids.length ? [w.s.a, w.s.b].some((t) => t.ids.some((x) => i.ids.includes(x))) : i.look === 'term' && [w.s.a, w.s.b].some((t) => t.tag === i.tag && t.n === i.text));
+  const s: SymInst | undefined = i.f?.g.m.s, places = movable(i), size = `${fr(Math.round(i.w * 10) / 10)} × ${fr(Math.round(i.h * 10) / 10)} × ${fr(Math.round(i.d * 10) / 10)} mm`, mine = wires.filter((w) => i.look === 'term' ? endsAt(i, w.s) : [w.s.a, w.s.b].some((t) => t.ids.some((x) => i.ids.includes(x))));
   return (
     <>
       <p className="note where">{i.text && i.look !== 'term' ? <b>{i.text}</b> : null}{c.kind === 'terrain' ? c.title : `${c.tag} ${c.title}`}{c.enc && i.on !== 'free' ? `, ${i.on === 'door' ? (c.enc.kind === 'desk' ? 'dessus du pupitre' : 'façade') : i.on === 'rail' ? 'sur rail' : i.on === 'top' ? 'sur le dessus' : 'sur platine'}` : ''}</p>
@@ -161,7 +163,7 @@ function DeviceCard({ i, c, wires, go }: { i: Item; c: Cabinet; wires: Wired[]; 
   );
 }
 function WireCard({ w, o, go }: { w: Wired; o: Plan; go: (id: string) => void }) {
-  const { s } = w, of = (t: Strand['a']) => w.c.items.find((i) => (t.ids.length ? t.ids.some((x) => i.ids.includes(x)) : i.look === 'term' && i.tag === t.tag && i.text === t.n)), same = s.net ? [...strandsOf(o).values()].flat().filter((q) => q.s.net === s.net && q.n !== w.n) : [];
+  const { s } = w, of = (t: Strand['a']) => w.c.items.find((i) => (i.look === 'term' ? i.tag === t.tag && i.text === t.n && endsAt(i, s) : t.ids.some((x) => i.ids.includes(x)))), same = s.net ? [...strandsOf(o).values()].flat().filter((q) => q.s.net === s.net && q.n !== w.n) : [];
   return (
     <>
       <div className="part"><b><i className="dot" style={dot(s)} />{s.name ? `Fil ${s.name}` : s.kind === 'pe' ? 'Conducteur de protection' : 'Fil sans numéro'}</b><span>{mm2(s.mm2)}, {ROLE[s.kind]}{s.cable ? `, conducteur du câble ${s.cable.id}` : ''}</span>{!s.cable && <small>Longueur à couper : {long(s.len)}</small>}</div>
@@ -195,7 +197,7 @@ function WholeCard({ o, list, go, look }: { o: Plan; list: Check[]; go: (id: str
       <Checks list={list} go={look} />
       <Fold title="Câbles" n={o.links.cables.length} id="cables">{() => <div className="vlist">{o.links.cables.map((k) => <CableRow key={k.id} o={o} k={k} go={go} />)}</div>}</Fold>
       <h3>Pour séparer un pupitre ou un coffret</h3>
-      <p className="note">Sur le schéma, entourez les appareils avec l’outil Cadre, puis choisissez pupitre, boîte à boutons, coffret pneumatique ou centrale hydraulique.</p>
+      <p className="note">Panneau « Texte » : choisissez pupitre, boîte à boutons, boîte de jonction ou coffret, puis tracez son contour sur le folio. Ou sélectionnez les appareils, puis touchez « Coffret ».</p>
     </>
   );
 }
