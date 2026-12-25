@@ -56,7 +56,7 @@ export function toCode(prog: string) {
 
 /** Affiche une partie de programme, et y montre un élément. */
 export function openPart(prog: string, part: string, id?: string) {
-  set((s) => ({ view: { prog, part }, dialog: null, rename: null, inspector: false, sel: s.split ? s.sel : [], tool: 'select', cur: null, tune: null, panel: null, ...(id ? { aim: { id, n: (s.aim?.n ?? 0) + 1 } } : {}) }));
+  set((s) => ({ view: { prog, part }, plan: null, dialog: null, rename: null, inspector: false, sel: s.split ? s.sel : [], tool: 'select', cur: null, tune: null, panel: null, ...(id ? { aim: { id, n: (s.aim?.n ?? 0) + 1 } } : {}) }));
 }
 /** Partie affichée ; `vars` : la liste des variables. Rien si elle vient d'être supprimée. */
 export const shownPart = (p: Project, v: { prog: string; part: string } | null) => { const g = v ? progOf(p, v.prog) : undefined; return g && (v!.part === 'vars' || g.parts.some((x) => x.id === v!.part)) ? g : undefined; };

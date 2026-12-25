@@ -1,5 +1,5 @@
 import {
-  Cable, CircleHelp, CloudOff, Download, Files, Frame, Hand, House, ListChecks, LoaderCircle, Maximize, Minus, MousePointer2, PencilRuler, Play, Plus, Redo2, Settings2, Shapes, Square, SquareDashedMousePointer,
+  Box, Cable, CircleHelp, CloudOff, Download, Files, Frame, Hand, House, ListChecks, LoaderCircle, Maximize, Minus, MousePointer2, PencilRuler, Play, Plus, Redo2, Settings2, Shapes, Square, SquareDashedMousePointer,
   SquareTerminal, Table2, TriangleAlert, Type, Undo2, X, Zap, Check, RotateCcw,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -12,10 +12,12 @@ import { Canvas, swatch, type CanvasApi } from './Canvas';
 import { useSim, type Sim } from './useSim';
 import { BomPanel, FoliosPanel, MinePanel, ProjectPanel, SymbolsPanel, TextPanel, WiresPanel } from '../ui/panels';
 import { CheckDialog, ExportDialog, HelpDialog, Inspector, RenameCard } from '../ui/dialogs';
+import { closePlan, openPlan, setPlan } from '../store/plan';
 import { closeView, openPart, removeCur, shownPart } from '../store/prog';
 import { ProgPanel } from '../program/ProgPanel';
 import { KindIcon, ProgView } from '../program/ProgView';
 import { setZoom } from '../program/hooks';
+import { planApi, PlanView } from '../plan/PlanView';
 import { Creator } from '../ui/Creator';
 import { Logo, Toast } from '../ui/bits';
 
@@ -27,7 +29,9 @@ const TOOLS: { id: Tool; name: string; icon: typeof Shapes }[] = [
   { id: 'select', name: 'Sélection', icon: MousePointer2 }, { id: 'hand', name: 'Déplacer la vue', icon: Hand }, { id: 'zone', name: 'Sélection par zone', icon: SquareDashedMousePointer },
   { id: 'wire', name: 'Tracer un fil', icon: Cable }, { id: 'text', name: 'Ajouter un texte', icon: Type }, { id: 'frame', name: 'Tracer un cadre', icon: Frame },
 ];
-const toggleSim = () => { settle(); useApp.setState((s) => ({ sim: !s.sim, sel: [], cur: null, tune: null, rename: null, inspector: false, tool: 'select', fit: s.fit + 1, toast: null })); };
+/** Volets qui agissent sur le folio : ils y ramènent depuis l'implantation. */
+const ONFOLIO: Panel[] = ['symbols', 'wires', 'text', 'mine', 'prog'];
+const toggleSim = () => { settle(); useApp.setState((s) => ({ sim: !s.sim, sel: [], cur: null, tune: null, plan: null, rename: null, inspector: false, tool: 'select', fit: s.fit + 1, toast: null })); };
 
 function TopBar({ name }: { name: string }) {
   const past = useApp((s) => s.past.length), future = useApp((s) => s.future.length), saved = useApp((s) => s.saved), sim = useApp((s) => s.sim);
@@ -84,22 +88,23 @@ function SimBar({ sim, p, prog, card }: { sim: Sim; p: Project; /** programme af
 }
 
 function BottomBar({ p, api }: { p: Project; api: { current: CanvasApi | null } }) {
-  const folio = useApp((s) => s.folio), sim = useApp((s) => s.sim), view = useApp((s) => s.view), split = useApp((s) => s.split), kf = useApp((s) => s.zoom), kp = useApp((s) => s.progZoom);
-  const on = useRef<HTMLButtonElement>(null), alone = !!view && !split, zoom = alone ? kp : kf, by = (f: number) => (alone ? setZoom(kp * f) : api.current?.zoom(f)), progs = p.progs ?? [];
-  useEffect(() => { on.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [folio, view]);
+  const folio = useApp((s) => s.folio), sim = useApp((s) => s.sim), view = useApp((s) => s.view), split = useApp((s) => s.split), kf = useApp((s) => s.zoom), kp = useApp((s) => s.progZoom), plan = useApp((s) => !!s.plan);
+  const on = useRef<HTMLButtonElement>(null), alone = !!view && !split, zoom = alone ? kp : kf, by = (f: number) => (plan ? planApi.current?.zoom(f) : alone ? setZoom(kp * f) : api.current?.zoom(f)), progs = p.progs ?? [], whole = plan ? 'Voir en entier' : alone ? 'Taille normale' : 'Voir tout le folio';
+  useEffect(() => { on.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [folio, view, plan]);
   return (
     <footer className="bottom">
       <div className="tabs" role="tablist" aria-label="Folios">
-        {p.folios.map((f, i) => <button key={f.id} ref={i === folio && !view ? on : undefined} role="tab" aria-selected={i === folio && !alone} onClick={() => setFolio(i)}><b>{i + 1}</b>{f.title}</button>)}
+        {p.folios.map((f, i) => <button key={f.id} ref={i === folio && !view && !plan ? on : undefined} role="tab" aria-selected={i === folio && !alone && !plan} onClick={() => setFolio(i)}><b>{i + 1}</b>{f.title}</button>)}
         {!sim && <button className="add" onClick={addFolio} aria-label="Ajouter un folio" title="Ajouter un folio"><Plus size={19} /></button>}
         {progs.length > 0 && <i className="sep" />}
         {progs.flatMap((g) => g.parts.map((x) => { const here = view?.part === x.id; return <button key={x.id} ref={here ? on : undefined} role="tab" aria-selected={here} data-tab={x.name} onClick={() => openPart(g.id, x.id)}><b><KindIcon k={x.k} size={17} /></b>{progs.length > 1 || !x.name.includes(g.dev) ? `${g.dev} ` : ''}{x.name}</button>; }))}
+        {!sim && <><i className="sep" /><button ref={plan ? on : undefined} role="tab" aria-selected={plan} data-tab="plan" onClick={() => plan || openPlan()}><b><Box size={16} /></b>Vue 3D</button></>}
       </div>
       <div className="zoom">
         <button className="ico" onClick={() => by(1 / 1.25)} aria-label="Dézoomer"><Minus size={19} /></button>
-        <output>{Math.round(zoom * 100)} %</output>
+        {!plan && <output>{Math.round(zoom * 100)} %</output>}
         <button className="ico" onClick={() => by(1.25)} aria-label="Zoomer"><Plus size={19} /></button>
-        <button className="ico" onClick={() => (alone ? setZoom(1) : api.current?.fit())} aria-label={alone ? 'Taille normale' : 'Voir tout le folio'} title={alone ? 'Taille normale' : 'Voir tout le folio'}><Maximize size={18} /></button>
+        <button className="ico" onClick={() => (plan ? planApi.current?.fit() : alone ? setZoom(1) : api.current?.fit())} aria-label={whole} title={whole}><Maximize size={18} /></button>
       </div>
     </footer>
   );
@@ -117,6 +122,7 @@ function useShortcuts() {
       if (mod && c === 'z') return go(e.shiftKey ? redo : undo);
       if (mod && c === 'y') return go(redo);
       if (mod && c === 's') return go(() => void flush());
+      if (s.plan) { if (c === 'escape') go(() => (s.plan!.pick ? setPlan({ pick: undefined }) : closePlan())); return; }
       // Programme affiché seul, ou élément du programme choisi : le clavier s'adresse à lui.
       if (s.view && (!s.split || s.cur)) {
         if (c === 'delete' || c === 'backspace') go(removeCur);
@@ -147,7 +153,7 @@ function useShortcuts() {
 export function Editor() {
   const p = useApp((s) => s.project)!, panel = useApp((s) => s.panel), tool = useApp((s) => s.tool), simOn = useApp((s) => s.sim), dialog = useApp((s) => s.dialog), folio = useApp((s) => s.folio);
   const inspector = useApp((s) => s.inspector), rename = useApp((s) => s.rename), color = useApp((s) => s.wireColor), ghost = useApp((s) => !!s.ghost);
-  const view = useApp((s) => s.view), wantSplit = useApp((s) => s.split), prog = shownPart(p, view), split = !!prog && wantSplit, alone = !!prog && !split, card = prog?.parts.find((x) => x.id === view!.part)?.k === 'code' ? prog.dev : undefined;
+  const view = useApp((s) => s.view), wantSplit = useApp((s) => s.split), plan = useApp((s) => !!s.plan) && !simOn, prog = shownPart(p, view), split = !!prog && wantSplit, alone = plan || (!!prog && !split), card = prog?.parts.find((x) => x.id === view!.part)?.k === 'code' ? prog.dev : undefined;
   const sim = useSim(p, simOn), api = useRef<CanvasApi | null>(null);
   useShortcuts();
   // La partie affichée vient d'être supprimée ou annulée : retour au folio.
@@ -158,7 +164,8 @@ export function Editor() {
       <TopBar name={p.name} />
       {!simOn && (
         <nav className="rail" aria-label="Bibliothèques">
-          {RAIL.map((r) => <button key={r.id} data-panel={r.id} aria-pressed={panel === r.id} onClick={() => useApp.setState({ panel: panel === r.id ? null : r.id })}><r.icon size={23} />{r.name}</button>)}
+          {RAIL.map((r) => <button key={r.id} data-panel={r.id} aria-pressed={panel === r.id} onClick={() => useApp.setState({ panel: panel === r.id ? null : r.id, ...(plan && ONFOLIO.includes(r.id) ? { plan: null } : {}) })}><r.icon size={23} />{r.name}</button>)}
+          <button data-panel="plan" aria-pressed={plan} onClick={() => (plan ? closePlan() : openPlan())}><Box size={23} />Vue 3D</button>
         </nav>
       )}
       {!simOn && panel && (
@@ -181,7 +188,8 @@ export function Editor() {
             {!simOn && !ghost && !p.folios[folio].syms.length && !p.folios[folio].wires.length && tool === 'select' && <p className="start-hint">Choisissez un symbole ou un ensemble dans la bibliothèque pour commencer</p>}
           </div>
         )}
-        {prog && <ProgView p={p} sim={sim} onExport={() => { settle(); useApp.setState({ dialog: 'export' }); }} />}
+        {plan && <PlanView p={p} onExport={() => { settle(); useApp.setState({ dialog: 'export' }); }} />}
+        {prog && !plan && <ProgView p={p} sim={sim} onExport={() => { settle(); useApp.setState({ dialog: 'export' }); }} />}
         {simOn && alone && <SimBar sim={sim} p={p} prog card={card} />}
         <Toast />
       </main>

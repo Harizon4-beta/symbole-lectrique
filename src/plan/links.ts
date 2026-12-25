@@ -10,7 +10,7 @@ import { ends as polesOf, Grid, parseValue } from './need';
 export type WireKind = 'pe' | 'n' | 'ph' | 'ac' | 'dc';
 /** Borne d'un appareil réel : `side` −1 en haut, 1 en bas ; `at` place dans la rangée de bornes, de 0 à 1. */
 export interface LinkEnd { f: Fit; place: string; sym: string; n: string; side: -1 | 1; at: number }
-export interface LinkNet { root: number; name: string; kind: WireKind; mm2: number; /** section que demande la protection placée en amont */ min?: number; hex: string; /** couleur choisie sur le schéma */ color?: WireColor; ends: LinkEnd[]; feed: boolean; pipe?: boolean }
+export interface LinkNet { root: number; name: string; kind: WireKind; mm2: number; /** section que demande la protection placée en amont */ min?: number; hex: string; /** couleur choisie sur le schéma ; `colors` : toutes celles de ses fils */ color?: WireColor; colors?: WireColor[]; ends: LinkEnd[]; feed: boolean; pipe?: boolean }
 export interface Core { net?: LinkNet; kind: WireKind }
 export interface Cable { id: string; from: string; to: string; tag: string; name: string; cores: Core[]; mm2: number; text: string; /** diamètre extérieur */ od: number; gland: string; feed?: boolean }
 /** Borne à ajouter dans un coffret, par conducteur qui en sort. */
@@ -58,7 +58,7 @@ export function linksOf(p: Project, net: Netlist, list: Fit[], place: (f: Fit) =
   for (const o of nets.values()) if (o.kind === 'ac' && !grid.potential(o.root) && o.ends.some((e) => e.f.need.u?.dc)) o.kind = 'dc';
   for (const f of p.folios) for (const w of f.wires) {
     const n = net.wires.get(w.id); if (n === undefined) continue; const o = nets.get(find(n)); if (!o) continue;
-    if (!o.hex) { o.hex = wireColor(w.color).hex; o.color = w.color; } const s = parseValue(w.section ?? '').mm2 ?? (/^\d+([.,]\d+)?$/.test(w.section?.trim() ?? '') ? Number(w.section!.replace(',', '.')) : 0); if (s) o.mm2 = s;
+    if (!o.hex) { o.hex = wireColor(w.color).hex; o.color = w.color; } if (!o.colors?.includes(w.color)) (o.colors ??= []).push(w.color); const s = parseValue(w.section ?? '').mm2 ?? (/^\d+([.,]\d+)?$/.test(w.section?.trim() ?? '') ? Number(w.section!.replace(',', '.')) : 0); if (s) o.mm2 = s;
   }
   // Section : le plus petit calibre de protection rencontré en amont ; 1 mm² pour la commande.
   const rate = new Map<number, number>(), guard = (f: Fit, a: number) => { for (const n of grid.walk(f.g).seen) { const r = find(n); rate.set(r, Math.min(rate.get(r) ?? Infinity, a)); } };

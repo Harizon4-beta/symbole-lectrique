@@ -61,11 +61,13 @@ interface State {
   /** volet de réglage d'un élément du programme, ouvert sur un champ */
   tune: { id: string; field?: string } | null;
   progZoom: number;
+  /** implantation affichée à la place du folio. `at` : coffret montré, vide pour l'ensemble ; `flat` : plan coté au lieu de la 3D ; `pick` : appareil, `fil|n` ou `câble|W1` mis en valeur */
+  plan: { at: string; flat?: boolean; pick?: string } | null;
 }
 
 export const useApp = create<State>(() => ({
   ready: false, projects: [], library: [], project: null, folio: 0, sel: [], past: [], future: [], tool: 'select', frameKind: null, wireColor: 'noir', poles: 1, chain: true,
-  panel: 'symbols', inspector: false, rename: null, dialog: null, sim: false, saved: 'ok', toast: null, ghost: null, fit: 0, focus: null, viewCenter: { x: 594, y: 390 }, zoom: 1, view: null, split: false, aim: null, cur: null, tune: null, progZoom: 1,
+  panel: 'symbols', inspector: false, rename: null, dialog: null, sim: false, saved: 'ok', toast: null, ghost: null, fit: 0, focus: null, viewCenter: { x: 594, y: 390 }, zoom: 1, view: null, split: false, aim: null, cur: null, tune: null, progZoom: 1, plan: null,
 }));
 const get = useApp.getState, set = useApp.setState;
 /** Un projet ne contient que du JSON ; structuredClone manque aux vues web de 2021. */
@@ -125,13 +127,13 @@ export const toast = (msg: string, undo = false, actions?: ToastAction[]) => {
 
 /* ── Projets ── */
 export function openProject(p: Project, folio = 0) {
-  set({ project: p, folio, sel: [], past: [], future: [], sim: false, inspector: false, rename: null, dialog: null, tool: 'select', panel: 'symbols', fit: get().fit + 1, toast: null, view: null, split: false, aim: null, cur: null, tune: null });
+  set({ project: p, folio, sel: [], past: [], future: [], sim: false, inspector: false, rename: null, dialog: null, tool: 'select', panel: 'symbols', fit: get().fit + 1, toast: null, view: null, split: false, aim: null, cur: null, tune: null, plan: null });
   void db.setKv('last', p.id);
 }
 export function createProject(p: Project, folio = 0) { openProject(p, folio); scheduleSave(p); }
 export async function closeProject() {
   await flush();
-  set({ project: null, sim: false, sel: [], dialog: null, toast: null, view: null, cur: null, tune: null });
+  set({ project: null, sim: false, sel: [], dialog: null, toast: null, view: null, cur: null, tune: null, plan: null });
   void db.setKv('last', '');
 }
 export async function removeProject(id: string) {
@@ -496,7 +498,7 @@ export function addWires(list: Wire[]) {
 }
 
 /* ── Folios ── */
-export function setFolio(i: number) { set((s) => ({ folio: i, sel: [], rename: null, inspector: false, fit: s.fit + 1, ...(s.split ? {} : { view: null }) })); }
+export function setFolio(i: number) { set((s) => ({ folio: i, sel: [], rename: null, inspector: false, plan: null, fit: s.fit + 1, ...(s.split ? {} : { view: null }) })); }
 export function addFolio() { const p = get().project!; commit({ ...p, folios: [...p.folios, emptyFolio(`Folio ${p.folios.length + 1}`)] }); setFolio(p.folios.length); }
 export function patchFolio(i: number, patch: Partial<Folio>) { const p = get().project!; commit(withFolio(p, i, { ...p.folios[i], ...patch })); }
 export function moveFolio(i: number, d: -1 | 1) {
@@ -525,7 +527,7 @@ export const patchProject = (patch: Partial<Project>) => commit({ ...get().proje
 
 /** Va au bon folio et centre la vue sur des éléments. */
 export function focusOn(folio: number, ids: string[], around: string[] = []) {
-  set((s) => ({ folio, sel: ids, dialog: null, rename: null, ...(s.split ? {} : { view: null }), focus: { ids: [...ids, ...around], n: (s.focus?.n ?? 0) + 1 } }));
+  set((s) => ({ folio, sel: ids, dialog: null, rename: null, plan: null, ...(s.split ? {} : { view: null }), focus: { ids: [...ids, ...around], n: (s.focus?.n ?? 0) + 1 } }));
 }
 export function idsBox(p: Project, f: Folio, ids: string[]): Box | null {
   const k = new Set(ids), pts: Pt[] = [];

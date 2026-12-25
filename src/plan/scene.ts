@@ -15,7 +15,7 @@ export interface Pick { item: Item; cab: string; box: Box3; door: boolean }
 /** Battant : axe vertical des charnières. `lift` : panneau retiré quand on ouvre. */
 export interface Door { x: number; z: number; lift: boolean }
 export interface CabScene { key: string; c: Cabinet; m: Move; box: Box3; body: Group; cover: Mesh; wires: Mesh; door: Group; doorWires: Mesh; hinge: Door; /** nappes vers la porte, refaites selon son ouverture */ loops: { a: P3; b: P3; r: number; c: string; c2?: string; id: number }[] }
-export interface Scene { cabs: CabScene[]; outside: Group; cables: Mesh; picks: Pick[]; box: Box3; /** appareils et fils numérotés */ ids: Map<string, number>; strands: number }
+export interface Scene { cabs: CabScene[]; outside: Group; cables: Mesh; picks: Pick[]; box: Box3; /** numéro des appareils, des symboles qu'ils portent et des câbles (`câble|W1`) */ ids: Map<string, number>; strands: number }
 
 const WALL = '#dfe3e2', DOOR = '#e6e9e8', PLATE = '#f1f2ef', DUCT = '#cbd1d7', ZINC = '#b9c0c7', HOSE = '#2f7fd6';
 /** Première identité réservée aux fils ; les appareils sont numérotés à partir de 1. */
@@ -104,12 +104,13 @@ export function sceneOf(o: Plan): Scene {
     const box = boxOf(m, 0, 0, 0, c.w, c.h, c.d); if (!c.enc) for (const i of c.items) { const q = boxOf(m, i.x, i.y, i.z, i.w, i.h, i.d); grow(box, q.min); grow(box, q.max); } cabs.push({ key: c.key, c, m, box, body, cover, wires, door, doorWires, hinge, loops }); x += c.w;
   }
   // Dans un bâtiment, les conduits sont encastrés.
-  if (!home) link(o, cabs, outside, cables);
-  const box = none(); for (const c of cabs) { grow(box, c.box.min); grow(box, c.box.max); } if (!cabs.length) { grow(box, [0, 0, 0]); grow(box, [1000, 1500, 300]); } box.min[1] = 0; return { cabs, outside, cables, picks, box, ids, strands: wire };
+  if (!home) link(o, cabs, outside, cables, ids, WIRE0 + wire);
+  // La porte ouverte de la première armoire dépasse sur la gauche.
+  const box = none(); for (const c of cabs) { grow(box, c.box.min); grow(box, c.box.max); if (!c.hinge.lift && c.door.solid.m && c.c.enc?.kind !== 'buttons') grow(box, [c.box.min[0] - c.c.w * 0.4, c.box.max[1], c.box.max[2]]); } if (!cabs.length) { grow(box, [0, 0, 0]); grow(box, [1000, 1500, 300]); } box.min[1] = 0; return { cabs, outside, cables, picks, box, ids, strands: wire };
 }
 
 /** Câbles entre coffrets et vers la machine, puis tuyaux d'air et d'huile. */
-function link(o: Plan, cabs: CabScene[], g: Group, mesh: Mesh) {
+function link(o: Plan, cabs: CabScene[], g: Group, mesh: Mesh, ids: Map<string, number>, first: number) {
   const by = new Map(cabs.map((c) => [c.key, c])), field = by.get('~'), I = shift(0, 0, 0), bottoms = cabs.filter((c) => c.c.enc && c.c.base > 150).map((c) => c.c.base), ty = bottoms.length ? Math.max(90, Math.min(...bottoms) - 170) : 60, x0 = Math.min(0, ...cabs.map((c) => c.box.min[0])) - 260; let lane = 0, far = -Infinity;
   /** Derniers points avant un appareil de la machine : derrière le châssis, ou au sol puis derrière l'appareil. */
   const tail = (key: string, b: P3, y: number, z: number): P3[] => {
@@ -124,9 +125,10 @@ function link(o: Plan, cabs: CabScene[], g: Group, mesh: Mesh) {
   for (const k of o.links.cables) {
     let a = spot(k.from, k), b = spot(k.to, k); if (k.feed) b = a && [x0, ty, 60]; if (!a || !b) continue; if (k.feed) [a, b] = [b, a]; const z = 34 + (lane % 9) * 12, y = ty + 4 + Math.floor((lane % 27) / 9) * 9; lane++;
     // Un appareil posé au sol est pris par l'arrière : le câble remonte derrière lui.
-    const path = k.feed ? [[x0, y, z] as P3, [b[0], y, z] as P3, [b[0], y, b[2]] as P3, b]  : [a, [a[0], y, a[2]] as P3, [a[0], y, z] as P3, ...tail(k.to, b, y, z)]; far = Math.max(far, a[0], b[0]); mesh.tube(I, soften(path, 34), Math.max(2, k.od / 2), k.cores.some((c) => c.kind === 'ph' || c.kind === 'n') ? '#30353a' : '#7d858d'); const t = k.feed ? b : a; g.labels.push({ m: [1, 0, 0, t[0], 0, -1, 0, t[1] - 26, 0, 0, 1, t[2] + k.od / 2 + 1], x: 0, y: 0, z: 0, s: k.id, fs: 9, c: '#1b2a44', bg: '#fff7d1', bold: true, tag: true });
+    const path = k.feed ? [[x0, y, z] as P3, [b[0], y, z] as P3, [b[0], y, b[2]] as P3, b]  : [a, [a[0], y, a[2]] as P3, [a[0], y, z] as P3, ...tail(k.to, b, y, z)]; far = Math.max(far, a[0], b[0]); mesh.id = first + lane; ids.set(`câble|${k.id}`, mesh.id); mesh.tube(I, soften(path, 34), Math.max(2, k.od / 2), k.cores.some((c) => c.kind === 'ph' || c.kind === 'n') ? '#30353a' : '#7d858d'); const t = k.feed ? b : a; g.labels.push({ m: [1, 0, 0, t[0], 0, -1, 0, t[1] - 26, 0, 0, 1, t[2] + k.od / 2 + 1], x: 0, y: 0, z: 0, s: k.id, fs: 9, c: '#1b2a44', bg: '#fff7d1', bold: true, tag: true });
   }
   if (lane) { const L = far - x0 + 60; g.solid.box(I, x0, ty - 3, 14, L, 2, 124, ZINC); g.solid.box(I, x0, ty - 3, 14, L, 34, 1.5, ZINC); g.solid.box(I, x0, ty - 3, 136.5, L, 34, 1.5, ZINC); for (let q = x0 + 200; q < far; q += 900) { g.solid.box(I, q, ty - 13, 2, 26, 10, 136, '#9aa2aa'); } }
+  mesh.id = 0;
   // Tuyaux : de proche en proche entre les orifices d'une même conduite.
   interface Port { p: P3; c: CabScene; i: Item; up: boolean; /** orifice sur le côté */ side?: -1 | 1 }
   const place = (e: LinkEnd): Port | null => {

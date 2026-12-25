@@ -14,15 +14,15 @@ const axes = (yaw: number, pitch: number): [P3, P3, P3] => { const [ca, sa, cb, 
 const FOV = (30 * Math.PI) / 180, SUN = unit([-0.32, 0.5, 0.82]), OPEN = 1.98;
 /** Point de vue qui montre tout le volume donné. `ratio` : largeur sur hauteur. */
 export function framing(b: Box3, ratio: number, yaw: number, pitch: number, air = 1.1): Cam {
-  const t: P3 = [0, 1, 2].map((i) => (b.min[i] + b.max[i]) / 2) as P3, [r, u, k] = axes(yaw, pitch), ty = Math.tan(FOV / 2) / air, tx = ty * ratio; let d = 100;
+  const t: P3 = [0, 1, 2].map((i) => (b.min[i] + b.max[i]) / 2) as P3, [r, u, k] = axes(yaw, pitch), ty = Math.tan(FOV / 2) / air, tx = (Math.tan(FOV / 2) * ratio) / Math.min(air, 1.07); let d = 100;
   for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) { const q: P3 = [x - t[0], y - t[1], z - t[2]], zc = dot(q, k); d = Math.max(d, zc + Math.abs(dot(q, r)) / tx, zc + Math.abs(dot(q, u)) / ty); } return { t, d, yaw, pitch };
 }
 
 const HEAD = '#version 300 es\nprecision highp float;precision highp int;';
 const VS = `${HEAD}layout(location=0) in vec3 p;layout(location=1) in vec3 n;layout(location=2) in vec4 c;layout(location=3) in float i;uniform mat4 V,S,M;uniform float pick;uniform float dim;out vec3 wp;out vec3 wn;out vec4 col;out vec3 sp;flat out float hot;
-void main(){vec4 w=M*vec4(p,1.);wp=w.xyz;wn=mat3(M)*n;col=c;vec4 s=S*w;sp=s.xyz*.5+.5;hot=pick>0.&&abs(i-pick)<.5?1.:dim>0.&&i>=${WIRE0}.?-1.:0.;gl_Position=V*w;}`;
-const FS = `${HEAD}precision highp sampler2DShadow;in vec3 wp;in vec3 wn;in vec4 col;in vec3 sp;flat in float hot;uniform vec3 eye,sun,bg,mid;uniform float shade,fade;uniform sampler2DShadow sm;out vec4 o;
-void main(){vec3 E=normalize(eye-wp),N=normalize(wn);if(dot(N,E)<0.)N=-N;float l=max(dot(N,sun),0.),s=1.;
+void main(){hot=pick>0.&&abs(i-pick)<.5?1.:dim>0.&&i>=${WIRE0}.?-1.:0.;vec4 w=M*vec4(p,1.);wn=mat3(M)*n;if(hot>.5&&dim>0.)w.xyz+=wn*1.1;wp=w.xyz;col=c;vec4 s=S*w;sp=s.xyz*.5+.5;gl_Position=V*w;}`;
+const FS = `${HEAD}precision highp sampler2DShadow;in vec3 wp;in vec3 wn;in vec4 col;in vec3 sp;flat in float hot;uniform vec3 eye,sun,bg,mid;uniform float shade,fade,solo;uniform sampler2DShadow sm;out vec4 o;
+void main(){if(solo>0.){if(hot<.5)discard;o=vec4(.486,.176,.91,solo);return;}vec3 E=normalize(eye-wp),N=normalize(wn);if(dot(N,E)<0.)N=-N;float l=max(dot(N,sun),0.),s=1.;
 if(shade>0.&&all(greaterThan(sp,vec3(0.)))&&all(lessThan(sp,vec3(1.)))){float b=.0006+.0016*(1.-l),t=1./2048.;s=0.;for(int x=0;x<2;x++)for(int y=0;y<2;y++)s+=texture(sm,vec3(sp.xy+(vec2(x,y)*1.4-.7)*t,sp.z-b));s*=.25;}
 float k=.5+.08*N.y+.5*l*s+.1*max(dot(N,E),0.);vec3 c=col.rgb*col.rgb;if(hot>.5)c=mix(c,vec3(.27,.05,.82),.55);if(hot<-.5)c=mix(c,vec3(.6),.72);
 vec3 q=c*k+pow(max(dot(N,normalize(E+sun)),0.),36.)*.1*s;q=sqrt(clamp(q,0.,1.));if(fade>0.){float r=length(wp.xz-mid.xz)/fade;q=mix(q,bg,smoothstep(.35,1.,r));}o=vec4(q,col.a);}`;
@@ -48,8 +48,10 @@ export class View3D {
   /** Rendu logiciel : ni ombres ni animations. */
   slow = false;
   private gl: WebGL2RenderingContext; private scene?: Scene; private bufs: CabBuf[] = []; private out?: { body: Buf; glass: Buf; text: TextBuf; cables: Buf }; private floor?: Buf;
-  private solid!: Prog; private line!: Prog; private text!: Prog; private depth!: Prog; private atlas?: WebGLTexture; private sm?: { t: WebGLTexture; f: WebGLFramebuffer }; private light: M4 = ID;
+  private solid!: Prog; private line!: Prog; private text!: Prog; private depth!: Prog; private atlas?: WebGLTexture; private sm?: { t: WebGLTexture; f: WebGLFramebuffer }; private blank?: WebGLTexture; private light: M4 = ID;
   private raf = 0; private t = 1; private stale = true; private lost = false; private dead = false; private move?: { from: Cam; to: Cam; t0: number; ms: number }; private busy = 0; private beat = 0; private soft = 1;
+  /** Point de vue visé, une fois le mouvement fini. */
+  get goal() { return this.move?.to ?? this.cam; }
   /** Appelé après chaque image. */
   onDraw?: () => void;
   constructor(readonly canvas: HTMLCanvasElement, still = false) {
@@ -63,9 +65,13 @@ export class View3D {
     gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p) ?? 'programme'); const m = new Map<string, WebGLUniformLocation | null>(); return { p, u: (n) => { if (!m.has(n)) m.set(n, gl.getUniformLocation(p, n)); return m.get(n)!; } };
   }
   private init() {
-    const gl = this.gl; this.solid = this.prog(VS, FS); this.line = this.prog(LVS, LFS); this.text = this.prog(TVS, TFS); this.depth = this.prog(DVS, DFS); this.sm = undefined; this.atlas = undefined; this.floor = undefined; this.bufs = []; this.out = undefined; if (this.slow) return;
-    const t = gl.createTexture()!, f = gl.createFramebuffer()!; gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, 2048, 2048); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    const gl = this.gl; this.solid = this.prog(VS, FS); this.line = this.prog(LVS, LFS); this.text = this.prog(TVS, TFS); this.depth = this.prog(DVS, DFS); this.sm = undefined; this.atlas = undefined; this.floor = undefined; this.bufs = []; this.out = undefined;
+    // Une carte de profondeur doit toujours être branchée, même sans ombres : sinon rien ne se dessine.
+    this.blank = this.depthMap(1); if (this.slow) return; const t = this.depthMap(2048), f = gl.createFramebuffer()!;
     gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, t, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE; gl.bindFramebuffer(gl.FRAMEBUFFER, null); if (ok) this.sm = { t, f };
+  }
+  private depthMap(S: number): WebGLTexture {
+    const gl = this.gl, t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, S, S); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t;
   }
   private up(m: Mesh): Buf {
     const gl = this.gl, vao = gl.createVertexArray()!, vb = gl.createBuffer()!, ib = gl.createBuffer()!, all: WebGLBuffer[] = [vb, ib]; let lines: WebGLVertexArrayObject | undefined; if (!m.m) return { vao, n: 0, ln: 0, kill: () => { gl.deleteVertexArray(vao); all.forEach((b) => gl.deleteBuffer(b)); } };
@@ -127,7 +133,7 @@ export class View3D {
     const P = new Float32Array([(f * H) / W, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]), V = mul(P, look(eye, r, u, k)), list = this.visible(), whole = !v.only, bg: P3 = v.dark ? [0.1, 0.115, 0.15] : [0.925, 0.94, 0.965];
     if (this.stale) { this.stale = false; for (const b of list) if (b.s.loops.length) { b.loops?.kill(); b.loops = this.up(loopsOf(b.s, b.s.hinge.lift ? 0 : OPEN * ease(this.t))); } if (this.sm) this.shadows(list, whole); }
     gl.viewport(0, 0, W, H); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
-    const q = this.solid; gl.useProgram(q.p); gl.uniformMatrix4fv(q.u('V'), false, V); gl.uniformMatrix4fv(q.u('S'), false, this.light); gl.uniform3fv(q.u('eye'), eye); gl.uniform3fv(q.u('sun'), SUN); gl.uniform3fv(q.u('bg'), bg); gl.uniform1f(q.u('pick'), v.pick); gl.uniform1f(q.u('dim'), v.pick >= WIRE0 ? 1 : 0); gl.uniform1f(q.u('shade'), this.sm ? 1 : 0); gl.uniform1f(q.u('fade'), 0); gl.activeTexture(gl.TEXTURE0); if (this.sm) { gl.bindTexture(gl.TEXTURE_2D, this.sm.t); gl.uniform1i(q.u('sm'), 0); }
+    const q = this.solid; gl.useProgram(q.p); gl.uniformMatrix4fv(q.u('V'), false, V); gl.uniformMatrix4fv(q.u('S'), false, this.light); gl.uniform3fv(q.u('eye'), eye); gl.uniform3fv(q.u('sun'), SUN); gl.uniform3fv(q.u('bg'), bg); gl.uniform1f(q.u('pick'), v.pick); gl.uniform1f(q.u('dim'), v.pick >= WIRE0 ? 1 : 0); gl.uniform1f(q.u('shade'), this.sm ? 1 : 0); gl.uniform1f(q.u('fade'), 0); gl.uniform1f(q.u('solo'), 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.sm?.t ?? this.blank ?? null); gl.uniform1i(q.u('sm'), 1); gl.activeTexture(gl.TEXTURE0);
     const face = (b: Buf | undefined, m: M4) => { if (!b?.n) return; gl.uniformMatrix4fv(q.u('M'), false, m); gl.bindVertexArray(b.vao); gl.drawElements(gl.TRIANGLES, b.n, gl.UNSIGNED_INT, 0); }, up = this.t < 0.5, doors = (b: CabBuf) => !b.s.hinge.lift || up;
     // Sol et mur, fondus dans le lointain.
     const box = this.boxes(), mid: P3 = [(box.min[0] + box.max[0]) / 2, 0, (box.min[2] + box.max[2]) / 2], fade = Math.max(1800, (box.max[0] - box.min[0]) * 0.9 + 1400); if (!this.floor || this.dark !== v.dark) { this.dark = v.dark; this.floor?.kill(); this.floor = this.up(planes(v.dark)); }
@@ -138,7 +144,10 @@ export class View3D {
     for (const b of list) { const m = model(b.s.m); rim(b.body, m); if (v.cover) rim(b.cover, m); if (doors(b)) rim(b.door, this.doorM(b)); } if (whole) rim(this.out!.body, ID);
     const t = this.text; gl.useProgram(t.p); gl.uniformMatrix4fv(t.u('V'), false, V); gl.bindTexture(gl.TEXTURE_2D, this.atlas ?? null); gl.uniform1i(t.u('at'), 0); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2); const word = (b: TextBuf, m: M4) => { const n = v.tags ? b.n : b.tags; if (!n) return; gl.uniformMatrix4fv(t.u('M'), false, m); gl.bindVertexArray(b.vao); gl.drawArrays(gl.TRIANGLES, 0, n); };
     for (const b of list) { word(b.text, model(b.s.m)); if (doors(b)) word(b.doorText, this.doorM(b)); } gl.cullFace(gl.BACK); if (whole) { gl.cullFace(gl.FRONT); word(this.out!.text, ID); } gl.disable(gl.CULL_FACE); gl.disable(gl.POLYGON_OFFSET_FILL);
-    gl.useProgram(q.p); if (this.sm) gl.bindTexture(gl.TEXTURE_2D, this.sm.t); for (const b of list) { face(b.glass, model(b.s.m)); if (doors(b)) face(b.doorGlass, this.doorM(b)); } if (whole) face(this.out!.glass, ID); gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
+    gl.useProgram(q.p); for (const b of list) { face(b.glass, model(b.s.m)); if (doors(b)) face(b.doorGlass, this.doorM(b)); } if (whole) face(this.out!.glass, ID);
+    // Fil choisi : il se devine à travers les goulottes et les appareils.
+    if (v.pick >= WIRE0) { gl.uniform1f(q.u('solo'), 0.5); gl.disable(gl.DEPTH_TEST); for (const b of list) { const m = model(b.s.m); face(b.wires, m); face(b.loops, m); if (doors(b)) face(b.doorWires, this.doorM(b)); } if (whole) face(this.out!.cables, ID); gl.enable(gl.DEPTH_TEST); }
+    gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
   }
   private dark = false;
   /** Carte des ombres, vue du soleil. */
@@ -150,14 +159,23 @@ export class View3D {
     const face = (x: Buf | undefined, m: M4) => { if (!x?.n) return; gl.uniformMatrix4fv(d.u('M'), false, m); gl.bindVertexArray(x.vao); gl.drawElements(gl.TRIANGLES, x.n, gl.UNSIGNED_INT, 0); }, v = this.shown;
     for (const x of list) { const m = model(x.s.m); face(x.body, m); if (v.cover) face(x.cover, m); if (v.wires) face(x.wires, m); if (!x.s.hinge.lift || this.t < 0.5) face(x.door, this.doorM(x)); } if (whole) { face(this.out!.body, ID); if (v.wires) face(this.out!.cables, ID); } gl.disable(gl.POLYGON_OFFSET_FILL); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
-  /** Appareil touché : le plus proche dont le volume est traversé. Les portes fermées cachent l'intérieur. */
-  hit(x: number, y: number): { pick?: Pick; cab?: string } | null {
+  /** Ce qui est touché : l'appareil le plus proche dont le volume est traversé, sinon un fil sous le doigt, sinon le coffret. Les portes fermées cachent l'intérieur. */
+  hit(x: number, y: number): { pick?: Pick; wire?: number; cab?: string } | null {
     const s = this.scene; if (!s) return null; const cv = this.canvas, c = this.cam, [r, u, k] = axes(c.yaw, c.pitch), ty = Math.tan(FOV / 2), nx = ((x / cv.clientWidth) * 2 - 1) * ty * (cv.clientWidth / cv.clientHeight), ny = (1 - (y / cv.clientHeight) * 2) * ty, eye: P3 = [0, 1, 2].map((i) => c.t[i] + k[i] * c.d) as P3, dir = unit([0, 1, 2].map((i) => r[i] * nx + u[i] * ny - k[i]) as P3), open = this.t > 0.5, only = this.shown.only;
     const cast = (b: Box3, o: P3, d: P3, pad: number) => { let a = 0, z = Infinity; for (let i = 0; i < 3; i++) { const p = (b.min[i] - pad - o[i]) / (d[i] || 1e-9), q = (b.max[i] + pad - o[i]) / (d[i] || 1e-9); a = Math.max(a, Math.min(p, q)); z = Math.min(z, Math.max(p, q)); } return a <= z ? a : Infinity; }; let best: Pick | undefined, near = Infinity; const cabs = new Map(s.cabs.map((q) => [q.key, q])), pad = c.d * 0.004;
     for (const p of s.picks) { if (only && p.cab !== only) continue; const q = cabs.get(p.cab)!; if (!p.door && q.c.enc && !open && p.item.on !== 'free' && p.item.on !== 'top' && !(q.c.enc.kind === 'desk' && p.item.on === 'door')) continue; if (p.door && q.hinge.lift && open) continue; let o = eye, d = dir;
       if (p.door && !q.hinge.lift) { const t = OPEN * ease(this.t), ax = q.m[3] + q.hinge.x, az = q.m[11] + q.hinge.z, cs = Math.cos(t), sn = Math.sin(t), turn = (v: P3, a: number, b: number): P3 => { const X = v[0] - a, Z = v[2] - b; return [cs * X + sn * Z + a, v[1], -sn * X + cs * Z + b]; }; o = turn(eye, ax, az); d = turn(dir, 0, 0); }
       const n = cast(p.box, o, d, pad); if (n < near) { near = n; best = p; } }
-    if (best) return { pick: best, cab: best.cab }; let cab: string | undefined; for (const q of s.cabs) { if (only && q.key !== only) continue; const n = cast(q.box, eye, dir, 0); if (n < near) { near = n; cab = q.key; } } return cab ? { cab } : null;
+    if (best) return { pick: best, cab: best.cab }; if (this.shown.wires) { const w = this.wireAt(eye, dir, open, only); if (w) return w; } let cab: string | undefined; for (const q of s.cabs) { if (only && q.key !== only) continue; const n = cast(q.box, eye, dir, 0); if (n < near) { near = n; cab = q.key; } } return cab ? { cab } : null;
+  }
+  /** Fil dont le tracé passe au plus près du rayon, à un demi-doigt près. */
+  private wireAt(eye: P3, dir: P3, open: boolean, only: string | null): { wire: number; cab: string } | null {
+    const s = this.scene!, tol = (18 * Math.tan(FOV / 2)) / Math.max(1, this.canvas.clientHeight); let n = 0, best: { wire: number; cab: string } | null = null, score = 1;
+    for (const q of s.cabs) {
+      const l = q.c.strands; if ((only && q.key !== only) || (q.c.enc && !open)) { n += l.length; continue; }
+      const o: P3 = [eye[0] - q.m[3], q.m[7] - eye[1], eye[2] - q.m[11]], d: P3 = [dir[0], -dir[1], dir[2]];
+      l.forEach((w, i) => { for (let k = 1; k < w.pts.length; k++) { const a = w.pts[k - 1], b = w.pts[k], u: P3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e: P3 = [a[0] - o[0], a[1] - o[1], a[2] - o[2]], uu = dot(u, u), ud = dot(u, d), ue = dot(u, e), de = dot(d, e), den = uu - ud * ud, t = uu < 1e-6 ? 0 : Math.max(0, Math.min(1, den > 1e-6 ? (ud * de - ue) / den : 0)), z = de + t * ud; if (z < 1) continue; const g = Math.hypot(e[0] + u[0] * t - d[0] * z, e[1] + u[1] * t - d[1] * z, e[2] + u[2] * t - d[2] * z) / (w.od / 2 + z * tol); if (g < score) { score = g; best = { wire: n + i, cab: q.key }; } } }); n += l.length;
+    } return best;
   }
   /** Image au format voulu, indépendante de l'écran. */
   shot(w: number, h: number, type = 'image/png'): string { const cv = this.canvas, was = [cv.width, cv.height]; cv.width = w; cv.height = h; const wait = this.t; this.t = this.shown.open ? 1 : 0; if (wait !== this.t) this.stale = true; this.paint(w, h); const url = cv.toDataURL(type, 0.92); cv.width = was[0]; cv.height = was[1]; this.ask(); return url; }

@@ -1,5 +1,6 @@
 /** Application Android : ce que la tablette sait faire de plus que le navigateur. Voir android/…/Bridge.java. */
 import { closeProject, toast, useApp } from './store/app';
+import { closePlan, setPlan } from './store/plan';
 import { closeView } from './store/prog';
 
 type Action = 'save' | 'open' | 'share' | 'print';
@@ -51,6 +52,8 @@ export function goBack(): boolean {
   else if (s.sim) set({ sim: false, fit: s.fit + 1 });
   else if (s.tune) set({ tune: null });
   else if (s.cur) set({ cur: null });
+  else if (s.plan?.pick) setPlan({ pick: undefined });
+  else if (s.plan) closePlan();
   else if (s.view) closeView();
   else if (s.tool !== 'select') set({ tool: 'select' });
   else if (s.sel.length) set({ sel: [] });

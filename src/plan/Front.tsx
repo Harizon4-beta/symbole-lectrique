@@ -22,8 +22,8 @@ function Flat({ p }: { p: Prim }) {
   const band = (t: number) => (p.ax === 'x' ? `${n1(p.x)},${n1(p.y - p.r * t)} ${n1(p.x + p.l)},${n1(p.y - r2 * t)} ${n1(p.x + p.l)},${n1(p.y + r2 * t)} ${n1(p.x)},${n1(p.y + p.r * t)}` : `${n1(p.x - p.r * t)},${n1(p.y)} ${n1(p.x + p.r * t)},${n1(p.y)} ${n1(p.x + r2 * t)},${n1(p.y + p.l)} ${n1(p.x - r2 * t)},${n1(p.y + p.l)}`);
   return <><polygon points={band(1)} fill={mix(c, '#000000', 0.16)} {...line} /><polygon points={band(0.68)} fill={c} fillOpacity={p.a ?? 1} /><polygon points={band(0.24)} fill={mix(c, '#ffffff', 0.35)} fillOpacity={(p.a ?? 1) * 0.8} /></>;
 }
-/** Appareil vu de face, dans son repère. */
-export const ItemFace = memo(function ItemFace({ i }: { i: Item }) { return <>{shapeOf(i).map((p, k) => [top(p), k, p] as const).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, k, p]) => <Flat key={k} p={p} />)}</>; });
+/** Appareil vu de face, dans son repère. En façade, ce qui est derrière la porte reste caché. */
+export const ItemFace = memo(function ItemFace({ i }: { i: Item }) { return <>{shapeOf(i).map((p, k) => [top(p), k, p] as const).filter(([z]) => i.on !== 'door' || z > 0.01).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, k, p]) => <Flat key={k} p={p} />)}</>; });
 
 /** Goulotte ajourée. */
 function DuctFace({ d }: { d: Duct }) {
@@ -54,6 +54,18 @@ function Strips({ c }: { c: Cabinet }) {
   const m = new Map<string, Item>(); for (const i of c.items) if (i.look === 'term') { const k = `${i.tag}|${i.y}`, o = m.get(k); if (!o || i.x < o.x) m.set(k, i); }
   return <>{[...m.values()].map((i) => <g key={i.id}><rect x={i.x - 1} y={i.y - 13} width={i.tag.length * 6 + 6} height={11} rx={1.5} fill="#ffffff" stroke="#26324a" strokeWidth={0.4} /><text x={i.x + 2} y={i.y - 4.4} fontFamily={FONT} fontWeight={700} fontSize={9} fill="#1b2a44">{i.tag}</text></g>)}</>;
 }
+/** Centre d'un appareil de façade : son perçage rond, sinon le milieu de sa découpe. */
+export const holeOf = (i: Item): { x: number; y: number; round: boolean } => { const c = shapeOf(i).find((p) => p.k === 'c' && p.ax === 'z'), r = !!c && !/^(hmi|meter|display)$/.test(i.look); return r && c && c.k === 'c' ? { x: i.x + c.x, y: i.y + c.y, round: true } : { x: i.x + i.w / 2, y: i.y + i.h / 2, round: false }; };
+/** Axes des perçages, cotés depuis le coin haut gauche de la porte. */
+function Drill({ list, fs, x0 }: { list: Item[]; fs: number; x0: number }) {
+  const holes = list.map(holeOf), axis = (l: number[]) => { let at = -Infinity; return [...new Set(l.map(Math.round))].sort((a, b) => a - b).map((v) => { at = Math.max(v, at + fs * 1.12); return [v, at]; }); }, off = fs * 0.8;
+  return (
+    <g stroke="#3d4a63" fill="none" strokeWidth={fs * 0.05}>
+      {axis(holes.map((h) => h.x)).map(([v, at]) => { const low = Math.max(...holes.filter((h) => Math.round(h.x) === v).map((h) => h.y)); return <g key={`x${v}`}><path strokeDasharray={`${fs * 0.7} ${fs * 0.2} ${fs * 0.15} ${fs * 0.2}`} d={`M${v} ${low + 14}V${-off * 0.3}`} /><path d={`M${v} ${-off * 0.3}L${at} ${-off}V${-off * 1.5}`} /><text stroke="none" fill="#26324a" fontFamily={FONT} fontWeight={600} fontSize={fs * 0.85} transform={`translate(${at + fs * 0.3} ${-off * 1.7}) rotate(-90)`}>{fr(v - x0)}</text></g>; })}
+      {axis(holes.map((h) => h.y)).map(([v, at]) => { const far = Math.max(...holes.filter((h) => Math.round(h.y) === v).map((h) => h.x)); return <g key={`y${v}`}><path strokeDasharray={`${fs * 0.7} ${fs * 0.2} ${fs * 0.15} ${fs * 0.2}`} d={`M${far + 14} ${v}H${x0 - off * 0.3}`} /><path d={`M${x0 - off * 0.3} ${v}L${x0 - off} ${at}H${x0 - off * 1.5}`} /><text stroke="none" fill="#26324a" fontFamily={FONT} fontWeight={600} fontSize={fs * 0.85} textAnchor="end" x={x0 - off * 1.7} y={at + fs * 0.3}>{fr(v)}</text></g>; })}
+    </g>
+  );
+}
 export interface FrontProps { c: Cabinet; /** façade, porte fermée */ door?: boolean; dims?: boolean; tags?: boolean; pick?: string | null; onPick?: (i: Item | null) => void }
 /** Coffret vu de face, porte retirée ou fermée, coté en millimètres. L'origine est le coin haut gauche de l'enveloppe. */
 export const Front = memo(function Front({ c, door, dims = true, tags = true, pick, onPick }: FrontProps) {
@@ -73,6 +85,7 @@ export const Front = memo(function Front({ c, door, dims = true, tags = true, pi
       {dims && !soil && <Fragment>
         <Dim x1={0} y1={c.h} x2={c.w} y2={c.h} off={fs * 2.6} fs={fs} />
         <Dim x1={c.w} y1={0} x2={c.w} y2={c.h} off={fs * 1.6} fs={fs} />
+        {door && e && e.kind !== 'buttons' && list.length > 0 && <Drill list={list} fs={fs} x0={desk ? 30 : 0} />}
         {open && !unit && rows.map((y, k) => <Dim key={y} x1={0} y1={k ? rows[k - 1] : 0} x2={0} y2={y} off={left} fs={fs * 0.8} />)}
         {open && !unit && rows.length > 0 && <Dim x1={0} y1={rows[rows.length - 1]} x2={0} y2={c.h} off={left} fs={fs * 0.8} />}
       </Fragment>}
