@@ -43,6 +43,8 @@ export function machine(seed: number): Project {
       const mo = put('m-3', `M${i}`, jb && chance(0.3) ? jb : undefined, { value: pick(['0,37 kW', '1,5 kW', '4 kW']) }); u.forEach((a, j) => tie(mo, j, a)); tie(mo, 3, pe);
     }
   }
+  // Verrouillages mécaniques entre contacteurs dessinés sur la même ligne.
+  for (const f of b.p.folios) { const l = f.syms.filter((s) => s.def === 'km-3p').sort((a, z) => a.y - z.y || a.x - z.x); l.slice(1).forEach((z, i) => { const a = l[i]; if (a.y === z.y && chance(0.6)) f.syms.push({ id: uid(), def: `km-vm@${z.x - a.x - 80}`, x: a.x + 80, y: a.y, rot: 0, tag: '' }); }); }
   // Commande : des contacts en série jusqu'à une bobine, un voyant ou une électrovanne.
   if (chance(0.5)) { const g = put('g-24', 'G1'); [power ? 'L1' : net(), power ? 'L2' : net(), 'PE', '+24V', '0V'].forEach((a, i) => tie(g, i, a)); }
   put('pot-24', '+24V'); put('pot-0', '0V'); let plus = '+24V'; if (chance(0.4)) { const f = put('f-1', 'F5'); tie(f, 0, plus); plus = net(); tie(f, 1, plus); }
@@ -88,6 +90,8 @@ export function faults(o: Plan): string[] {
     const strip = f.product.look === 'term', want = strip ? f.g.all.reduce((n, d) => n + (d.def.id === 'x-3' ? 3 : 1), 0) : 1, n = all.reduce((m, c) => m + c.items.filter((i) => i.f === f && !i.id.endsWith('|poignée')).length, 0);
     if (n !== want && !(strip && all.some((c) => !c.enc && c.key !== '~' && f.g.all.every((d) => c.items.some((i) => i.ids.includes(d.s.id)))))) bad.push(`${f.g.m.s.tag} (${f.def}) placé ${n} fois au lieu de ${want}`);
   }
+  // Deux contacteurs verrouillés mécaniquement se touchent, ou presque, sur le même rail.
+  for (const a of o.fits) for (const l of a.locks ?? []) { const [p, q] = [a, o.fits.find((f) => f.g.key === l.key)!].map((f) => o.cabs.flatMap((c) => c.items.filter((i) => i.f === f).map((i) => ({ c, i })))[0]); if (p && q && p.c === q.c && (Math.abs(p.i.y + p.i.h / 2 - q.i.y - q.i.h / 2) > 0.5 || Math.abs(Math.max(p.i.x, q.i.x) - Math.min(p.i.x + p.i.w, q.i.x + q.i.w) - l.gap) > 0.5)) bad.push(`${p.c.key} : ${p.i.tag} et ${q.i.tag} verrouillés mais séparés`); }
   for (const c of all) for (const i of c.items) if (![i.x, i.y, i.z, i.w, i.h, i.d].every(Number.isFinite)) bad.push(`${i.tag} : cote illisible`);
   // Bout d'un conducteur : la pièce du bornier qu'il touche, sinon l'appareil et sa borne.
   const touched = (c: Cabinet, q: readonly number[] | undefined, tag: string, n: string) => (q ? terms(c).find((i) => i.tag === tag && i.text === n && Math.abs(q[0] - i.x - i.w / 2) < i.w * 0.6 && q[1] > i.y - 12 && q[1] < i.y + i.h + 12) : undefined);

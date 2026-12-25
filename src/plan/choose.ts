@@ -1,13 +1,15 @@
-import type { Project, SymbolDef } from '../model/types';
+import type { Project, SymbolDef, SymInst } from '../model/types';
 import { buildNetlist, type Netlist } from '../model/netlist';
-import { gears, isMaster, isPoles, type Gear } from '../model/devices';
+import { allSyms, gears, isMaster, isPoles, lockEnds, type Gear } from '../model/devices';
 import { getDef } from '../symbols/registry';
 import { BRANDS, FAMILIES, fr, type Brand, type Color, type Extra, type Family, type Product } from './catalog';
 import './field';
 import { fluidOf, Grid, parseValue, type Need } from './need';
 
 /** Matériel retenu pour un appareil du schéma. `auto` : proposé d'après le schéma, aucune référence du catalogue n'ayant été choisie. */
-export interface Fit { g: Gear; def: string; need: Need; product: Product; auto: boolean; /** référence écrite à la main, absente du catalogue */ own?: string; plus: Extra[] }
+export interface Fit { g: Gear; def: string; need: Need; product: Product; auto: boolean; /** référence écrite à la main, absente du catalogue */ own?: string; plus: Extra[]; /** contacteurs liés à celui-ci par un verrouillage mécanique */ locks?: Lock[] }
+/** Verrouillage mécanique : l'autre contacteur, l'écart entre les deux et l'accessoire. */
+export interface Lock { key: string; gap: number; e: Extra }
 
 export const plainRef = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 /** Les réglages du projet : seules les marques d'appareillage électrique se choisissent. */
@@ -113,6 +115,23 @@ function extras(g: Gear, p: Product): Extra[] {
   return out;
 }
 
+/** Verrouillage mécanique de deux contacteurs côte à côte. L'écart vient des inverseurs montés en usine (LC2D) ; celui de Legrand est approché. */
+function interlock(a: Fit, b: Fit): Pick<Lock, 'gap' | 'e'> {
+  const of = ({ own, product: p }: Fit): [ref: string, gap: number, more?: string] => {
+    const is = (r: RegExp) => p.look === 'contactor' && !own && r.test(p.ref);
+    if (is(/^LC1D(09|12|18|25|32|38|T20|T25|T32|T40)(?!A)/)) return ['LAD9V2', 0]; if (is(/^LC1DT?\d\dA/)) return ['LAD4CM', 9];
+    if (is(/^LC1D[89]\d/)) return [p.u?.[2] === 'dc' ? 'LA9D80978' : 'LA9D50978', 12]; if (is(/^LC1D1[15]\d/)) return ['LA9D11502', 26, ' et électrique'];
+    if (is(/^416\d/)) return ['416880', 12, ', avec 2 contacts NF']; if (is(/^417\d/)) return ['417160', 0, ' et câbles de liaison']; return ['', 0, is(/^LC1K/) ? ' : à commander monté, en inverseur LC2K' : ''];
+  }, x = of(a), y = of(b);
+  return { gap: Math.max(x[1], y[1]), e: { ref: x[0] === y[0] ? x[0] : '', name: `Verrouillage mécanique entre deux contacteurs${x[0] === y[0] ? x[2] ?? '' : ''}`, brand: a.product.brand } };
+}
+
+/** Accessoire que représente un symbole de verrouillage mécanique. */
+export function lockAt(p: Project, s: SymInst, list: Fit[]): Extra | undefined {
+  const all = allSyms(p), x = all.find((d) => d.s.id === s.id); if (!x?.def.sim?.lock) return undefined;
+  const ends = lockEnds(all, x).map((d) => list.find((f) => f.g.all.some((o) => o.s.id === d?.s.id))); return ends.flatMap((f) => (f?.locks ?? []).filter((l) => ends.some((o) => o?.g.key === l.key)))[0]?.e;
+}
+
 /** Matériel de chaque appareil du projet, dans l'ordre du schéma. */
 export function fits(p: Project, net: Netlist = buildNetlist(p)): Fit[] {
   const grid = new Grid(p, net), fluid = fluidOf(net), house = houseOf(p), out: Fit[] = [];
@@ -123,6 +142,13 @@ export function fits(p: Project, net: Netlist = buildNetlist(p)): Fit[] {
     const own = known ? undefined : wrote, native = getDef(p, def).ref;
     if (!known && native && product.brand) product = { ...product, ref: native, name: getDef(p, def).name };
     out.push({ g, def, need, product, auto: !known && !own && !native, ...(own ? { own } : {}), plus: extras(g, product) });
+  }
+  for (const y of net.syms) if (y.def.sim?.lock) {
+    const [a, b] = lockEnds(net.syms, y).map((d) => out.find((f) => f.g.all.some((o) => o.s.id === d?.s.id))).sort((q, r) => out.indexOf(q!) - out.indexOf(r!)); if (!a || !b || a === b || a.locks?.some((l) => l.key === b.g.key)) continue;
+    // Deux contacteurs identiques : le plus petit prend la taille de l'autre, sauf si son calibre est écrit sur le schéma.
+    const [lo, hi] = [a, b].sort((q, r) => (q.product.a ?? 0) - (r.product.a ?? 0) || Number(r.auto) - Number(q.auto)), x = hi.product;
+    if (lo.auto && lo.need.a === undefined && !hi.own && lo.def === hi.def && (lo.product.a !== x.a || lo.product.range !== x.range)) { const [p, bad] = best(familiesFor(lo.def, house).filter((f) => f.range === x.range).flatMap((f) => f.make(lo.def)).filter((q) => q.a === x.a), { ...lo.need, a: x.a }); if (p && bad < 60) { lo.product = p; lo.plus = extras(lo.g, p); } }
+    const l = interlock(a, b); l.e.tags = [a, b].map((f) => f.g.m.s.tag || '—'); (a.locks ??= []).push({ key: b.g.key, ...l });
   }
   return out;
 }

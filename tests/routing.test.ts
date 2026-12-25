@@ -4,6 +4,7 @@ import { dragSegment, healWires, insertInWires, moveSelection, onWire, route, si
 import { clashes, connect, obstaclesOf, orientSelection, settle } from '../src/model/autoroute';
 import { defBox, pathPoints, reorient, termPositions, uid } from '../src/model/geom';
 import { LIBRARY, LIB_BY_ID, CATEGORIES } from '../src/symbols/library';
+import { getDef } from '../src/symbols/registry';
 import { emptyFolio } from '../src/templates/builder';
 import { TEMPLATES } from '../src/templates';
 import { buildNetlist, folioDots, folioNets } from '../src/model/netlist';
@@ -12,7 +13,7 @@ import { check } from '../src/model/devices';
 
 const P = (x: number, y: number): Pt => ({ x, y });
 const ortho = (pts: Pt[]) => pts.every((p, i) => !i || ((p.x === pts[i - 1].x) !== (p.y === pts[i - 1].y)));
-const def = (id: string) => LIB_BY_ID[id];
+const def = (id: string) => getDef({ custom: {} }, id);
 
 describe('route', () => {
   it('reste orthogonal dans tous les cas et relie les extrémités', () => {

@@ -45,7 +45,7 @@ Application tablette de schématisation électrique, électronique, pneumatique 
 
 1. Ouvrez **Vue 3D**. Sans autre réglage, tout le matériel de l'armoire va dans un coffret principal `+AR1`, les boutons et voyants sur sa façade, les moteurs et capteurs sur la machine. L'air comprimé et l'huile ont leur propre coffret.
 2. Pour déporter une partie : panneau **Texte**, choisissez le type de coffret, puis tracez son contour sur le folio. Deux cadres de même nom, même sur deux folios, forment un seul coffret.
-3. Touchez un appareil pour changer sa marque, sa gamme ou son calibre, ou pour le déplacer entre la façade, le coffret et la machine.
+3. Touchez un appareil pour changer sa marque, sa gamme ou son calibre, ou pour le déplacer entre la façade, le coffret et la machine. Les accessoires suivent : deux contacteurs reliés par un verrouillage mécanique sont pris de même taille et accolés, et la référence du verrouillage s'ajoute au matériel.
 4. Vos borniers sont respectés : une borne dessinée garde son repère, son rang et le numéro de fil de chaque côté. Ailleurs, l'application ajoute une borne par conducteur qui sort du coffret. Dans un bâtiment, phase, neutre et terre d'un circuit restent dans le même câble.
 5. Touchez **Normes** : chaque remarque montre les appareils concernés, et les couleurs de fils se corrigent d'un geste. Une alimentation ou une bobine oubliée sur le schéma y est signalée.
 6. **Exporter** joint l'implantation au dossier PDF : vue d'ensemble, élévation, une page cotée par coffret, perçages des façades, carnet de câbles et borniers.

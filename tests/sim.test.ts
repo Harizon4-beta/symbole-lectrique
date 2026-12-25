@@ -68,14 +68,22 @@ describe('inversion de sens', () => {
     expect(e.frame.short).toBeNull();
   });
   it('sans verrouillage, détecte le court-circuit entre phases', () => {
-    const p = tpl('reverse');
-    for (const f of p.folios) for (const s of f.syms) if (s.def === 'k-nc') s.def = 'x-sec';
-    const e = new Engine(p);
-    tap(e, find(p, 'S1'));
-    tap(e, find(p, 'S2'));
+    const run = (mechanical: boolean) => {
+      const p = tpl('reverse');
+      for (const f of p.folios) { for (const s of f.syms) if (s.def === 'k-nc') s.def = 'x-sec'; if (!mechanical) f.syms = f.syms.filter((s) => !s.def.startsWith('km-vm')); }
+      const e = new Engine(p);
+      tap(e, find(p, 'S1'));
+      e.press(find(p, 'S2'));
+      return e;
+    };
+    const e = run(false);
     expect(e.frame.short?.msg).toMatch(/Court-circuit entre L\d et L\d/);
     e.reset();
     expect(e.frame.short).toBeNull();
+    // Le verrouillage mécanique suffit à l'empêcher.
+    const m = run(true);
+    expect(m.frame.short).toBeNull();
+    expect(m.frame.warnings).toEqual(['KM2 reste ouvert : verrouillage mécanique avec KM1.']);
   });
 });
 

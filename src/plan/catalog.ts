@@ -19,7 +19,7 @@ export type Look =
 
 /** Tension d'alimentation ou de commande admise : de, à, continue, alternative ou les deux. */
 export type Volts = [from: number, to: number, kind: 'ac' | 'dc' | 'uc'];
-export interface Extra { ref: string; name: string; qty?: number; brand?: Brand }
+export interface Extra { ref: string; name: string; qty?: number; brand?: Brand; /** repères des appareils qu'il relie, quand il y en a plusieurs */ tags?: string[] }
 export interface Product {
   ref: string; brand?: Brand; range: string; name: string;
   w: number; h: number; d: number; mount: Mount; look: Look;

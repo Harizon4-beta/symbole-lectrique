@@ -16,7 +16,7 @@ export function partList(p: Project, list: Fit[] = fits(p)): PartLine[] {
     const { m, name, value, label } = f.g, x = f.product, ref = refOf(f), maker = makerOf(f), ids = [m.s.id];
     const coils = (m.def.marks ?? []).flatMap((k, i) => (k.pre === 'YV' ? m.s.params?.marks?.[i] || [] : [])), tag = `${m.s.tag || '—'}${coils.length ? ` (${coils.join(', ')})` : ''}`;
     add({ key: [m.def.id, value, f.own ?? `${maker} ${ref} ${x.name}`, f.auto].join('|'), tags: [tag], name, value, maker, ref, auto: f.auto && !!ref, guess: !f.own && !!x.guess, size: f.own ? '' : sizeText(x), label, qty: 1, ids });
-    if (!f.own) for (const e of f.plus) add({ key: `+|${e.brand ?? x.brand}|${e.ref}|${e.name}`, tags: [m.s.tag || '—'], name: e.name, value: '', maker: e.ref ? BRANDS[(e.brand ?? x.brand)!] ?? '' : '', ref: e.ref, auto: !!e.ref, guess: false, size: '', label: '', qty: e.qty ?? 1, ids, extra: true });
+    for (const e of [...(f.own ? [] : f.plus), ...(f.locks ?? []).map((l) => l.e)]) add({ key: `+|${e.brand ?? x.brand}|${e.ref}|${e.name}`, tags: e.tags ?? [m.s.tag || '—'], name: e.name, value: '', maker: e.ref ? BRANDS[(e.brand ?? x.brand)!] ?? '' : '', ref: e.ref, auto: !!e.ref, guess: false, size: '', label: '', qty: e.qty ?? 1, ids, extra: true });
   }
   for (const l of lines.values()) l.tags.sort(order.compare);
   return [...lines.values()].sort((a, b) => Number(!!a.extra) - Number(!!b.extra) || order.compare(a.tags[0], b.tags[0]));

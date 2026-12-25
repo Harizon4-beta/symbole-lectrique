@@ -51,6 +51,15 @@ describe.each(ALL)('scène 3D : %s', (_, make) => {
   it('garde les coffrets côte à côte, sans se toucher', () => { for (let i = 1; i < s.cabs.length; i++) expect(s.cabs[i].box.min[0]).toBeGreaterThan(s.cabs[i - 1].box.max[0]); });
 });
 
+describe('chemin de câbles', () => {
+  it('passe derrière le bâti de la machine et sous les coffrets muraux', () => {
+    const s = sceneOf(planOf(BIG.machine())), f = s.cabs.find((c) => c.key === '~')!, axis = (m: Mesh, k: number, keep = (_y: number) => true) => Array.from({ length: m.n }, (_, i) => i * 6).filter((i) => keep(m.verts[i + 1])).map((i) => m.verts[i + k]);
+    // Le pied du bâti, posé au sol, est le seul à dépasser vers l'arrière.
+    expect(f.m[11] + Math.min(...axis(f.body.solid, 2, (y) => y < f.c.h - 20))).toBeGreaterThan(Math.max(...axis(s.outside.solid, 2)));
+    expect(Math.max(...axis(s.outside.solid, 1))).toBeLessThan(Math.min(...s.cabs.filter((c) => c.c.enc?.kind === 'wall').map((c) => c.c.base)));
+  });
+});
+
 describe('porte et nappes', () => {
   const c = sceneOf(planOf(tpl('direct'))).cabs[0];
   it('ouvre la porte vers l’extérieur, autour des charnières', () => {

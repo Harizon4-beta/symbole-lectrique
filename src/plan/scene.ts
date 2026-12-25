@@ -88,7 +88,7 @@ export function sceneOf(o: Plan): Scene {
   for (const c of all) {
     const field = c.kind === 'terrain', stand = !field && c.base <= 100, swing = c.enc && (c.enc.kind === 'wall' || c.enc.kind === 'floor'), low = field || c.kind === 'hydrau' && !c.enc; if (cabs.length) x += (swing ? c.w * 0.45 : 0) + (low ? 350 : 260);
     // Repère du monde : x vers la droite, y vers le haut depuis le sol, z vers l'observateur depuis le mur.
-    const m: Move = [1, 0, 0, x, 0, -1, 0, c.base + c.h, 0, 0, 1, field ? (home ? 14 : 130) : stand ? 170 : 0], body = group(), door = group(), cover = new Mesh(), wires = new Mesh(), doorWires = new Mesh(), I = shift(0, 0, 0), hinge = shell(c, body, door), loops: CabScene['loops'] = [], desk = c.enc?.kind === 'desk'; fittings(c, body, cover); if (field) ground(c, body);
+    const m: Move = [1, 0, 0, x, 0, -1, 0, c.base + c.h, 0, 0, 1, field ? (home ? 14 : 200) : stand ? 170 : 0], body = group(), door = group(), cover = new Mesh(), wires = new Mesh(), doorWires = new Mesh(), I = shift(0, 0, 0), hinge = shell(c, body, door), loops: CabScene['loops'] = [], desk = c.enc?.kind === 'desk'; fittings(c, body, cover); if (field) ground(c, body);
     const tilt = desk ? SLOPE(c.d) : shift(0, 0, 0);
     for (const i of c.items) {
       const front = isDoor(i), id = next++, here = compose(front ? tilt : shift(0, 0, 0), shift(i.x, i.y, i.z)); if (!ids.has(i.id)) ids.set(i.id, id); for (const s of i.ids) if (!ids.has(s)) ids.set(s, id);
@@ -122,7 +122,8 @@ function link(o: Plan, cabs: CabScene[], g: Group, mesh: Mesh, ids: Map<string, 
       const X = field!.m[3], back = field!.m[11] + i.z - 40, wall = field!.c.items.filter((q) => low(q) && q.z < i.z).map((q) => [X + q.x - 14, X + q.x + q.w + 14]), free = (x: number) => wall.every(([p, q]) => x <= p || x >= q), x = [b[0], ...wall.flat()].filter(free).sort((p, q) => Math.abs(p - b[0]) - Math.abs(q - b[0]))[0] ?? b[0];
       return [[x, y, z], [x, 14, z], [x, 14, back], ...(x === b[0] ? [] : [[b[0], 14, back] as P3]), [b[0], b[1] - 8, back], [b[0], b[1] - 8, b[2]]];
     }
-    const zb = Math.min(z, 90); return [[b[0], y, z], ...(zb < z ? [[b[0], y, zb] as P3] : []), [b[0], b[1] - 34, zb], [b[0], b[1] - 34, b[2]], b];
+    // Le bâti d'une machine est devant le chemin de câbles ; dans des locaux, le câble se rapproche du mur.
+    const zb = field!.m[11] > 100 ? z : Math.min(z, 90); return [[b[0], y, z], ...(zb < z ? [[b[0], y, zb] as P3] : []), [b[0], b[1] - 34, zb], [b[0], b[1] - 34, b[2]], b];
   };
   const spot = (key: string, k: Cable): P3 | null => {
     if (key === '~réseau') return null; const c = by.get(key);

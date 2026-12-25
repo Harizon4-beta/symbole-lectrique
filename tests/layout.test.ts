@@ -8,6 +8,7 @@ import { faults, logement } from './hasard';
 import { FAMILIES } from '../src/plan/catalog';
 import { encById, enclosures } from '../src/plan/enclosures';
 import { planOf, type Cabinet, type Item, type Plan } from '../src/plan/layout';
+import { partList } from '../src/plan/parts';
 import { cableRows, coreName, termRows } from '../src/plan/lists';
 import { route } from '../src/plan/route';
 import { checks, recolor, wellColored } from '../src/plan/rules';
@@ -65,6 +66,36 @@ describe('coffrets auxiliaires', () => {
     const small = enclosures('wall', 'schneider').reduce((a, b) => (a.w * a.h < b.w * b.h ? a : b)), r = planOf({ ...p, plan: { size: { '+AR1': small.id } } }); expect(r.cabs[0].enc!.id).toBe(small.id); expect(r.cabs[0].over).toBe(true); expect(checks(r).some((c) => c.level === 'warn' && /tient pas/.test(c.text))).toBe(true);
   });
   it('change d’enveloppe avec la marque', () => { const p = tpl('direct'); expect(planOf(p).cabs[0].enc!.brand).toBe('schneider'); expect(planOf({ ...p, plan: { brand: 'legrand' } }).cabs[0].enc!.brand).toBe('legrand'); });
+});
+
+describe('verrouillage mécanique', () => {
+  /** Contacteurs KM1, KM2… côte à côte sur le folio, un verrouillage entre deux voisins, et leurs moteurs. */
+  const row = (n: number, kw = '4 kW', o: Record<string, object> = {}) => {
+    const b = new Builder('Verrous', 'A3'); b.folio('Puissance');
+    for (let i = 0; i < n; i++) { const k = b.s('km-3p', 100 + i * 200, 200, `KM${i + 1}`, o[`KM${i + 1}`] ?? {}), m = b.s('m-3', 100 + i * 200, 360, `M${i + 1}`, { value: kw }); b.poles('noir', k, 3, m, 0); if (i) b.s('km-vm', -20 + i * 200, 200, ''); }
+    return b.p;
+  };
+  const pair = (p: Project, brand?: 'legrand') => { const q = brand ? { ...p, plan: { brand } } : p, o = planOf(q), l = o.fits.flatMap((f) => f.locks ?? []), km = (t: string) => at(o, '+AR1').items.find((i) => i.tag === t)!; return { o, l, km, list: partList(q, o.fits).filter((x) => /verrouillage/i.test(x.name)), said: checks(o).filter((c) => /9\.3\.4/.test(c.norm ?? '')) }; };
+  it('accole les deux contacteurs et ajoute l’accessoire à la liste du matériel', () => {
+    const seen = ALL.flatMap(([id, make]) => { const { o, l, list, said } = pair(make()), n = o.net.syms.filter((y) => y.def.sim?.lock).length; expect([id, l.length, said.filter((c) => c.level === 'ok').length, list.reduce((s, x) => s + x.qty, 0)]).toEqual([id, n, n, n]); return n; });
+    expect(seen.reduce((a, b) => a + b, 0)).toBeGreaterThan(11);
+    const { km, list } = pair(tpl('star')); expect(km('KM2').x).toBeCloseTo(km('KM3').x + 45); expect(list).toMatchObject([{ ref: 'LAD9V2', maker: 'Schneider Electric', tags: ['KM2', 'KM3'], qty: 1 }]);
+  });
+  it.each([['4 kW', undefined, 'LAD9V2', 0], ['18,5 kW', undefined, 'LAD9V2', 0], ['22 kW', undefined, 'LAD4CM', 9], ['45 kW', undefined, 'LA9D80978', 12], ['55 kW', undefined, 'LA9D11502', 26], ['4 kW', 'legrand', '416880', 12], ['45 kW', 'legrand', '416880', 12]] as const)('%s, %s : accessoire %s, écart de %d mm', (kw, brand, ref, gap) => {
+    const { l, km, said } = pair(row(2, kw), brand); expect(l.map((x) => [x.e.ref, x.gap])).toEqual([[ref, gap]]);
+    expect(km('KM2').x - km('KM1').x - km('KM1').w).toBeCloseTo(gap); expect(km('KM2').lock).toBe(gap); expect(said.map((c) => c.level)).toEqual(['ok']);
+  });
+  it('donne la même taille aux deux contacteurs, sauf si leur calibre est imposé', () => {
+    const a = pair(row(2, '4 kW', { KM1: { ref: 'LC1D25B7' } })); expect(a.o.fits.filter((f) => /^KM/.test(f.g.key)).map((f) => f.product.ref)).toEqual(['LC1D25B7', 'LC1D25BD']); expect(a.said[0].level).toBe('ok');
+    const b = pair(row(2, '4 kW', { KM1: { ref: 'LC1D25B7' }, KM2: { value: '9 A' } })); expect(b.said).toMatchObject([{ level: 'warn', text: 'KM1 (25 A) et KM2 (9 A) : un verrouillage mécanique se monte entre deux contacteurs identiques.' }]);
+    const c = pair(row(2, '4 kW', { KM1: { ref: 'XYZ' } })); expect(c.l[0].e.ref).toBe(''); expect(c.said).toMatchObject([{ level: 'info' }]);
+    expect(pair(row(2, '45 kW', { KM1: { ref: 'LC1D95P7' }, KM2: { ref: 'LC1D95P7' } })).l[0].e.ref).toBe('LA9D50978');
+    const d = pair(row(2, '4 kW', { KM1: { ref: 'LC1K0910B7' } })); expect(d.o.fits.find((f) => f.g.key === 'KM2')!.product.range).toBe('TeSys K'); expect(d.said[0].text).toMatch(/inverseur LC2K\.$/);
+  });
+  it('garde trois contacteurs à la suite, et prévient quand le montage est impossible', () => {
+    const { km, l, said } = pair(row(3)); expect(l).toHaveLength(2); expect(km('KM3').x - km('KM1').x).toBeCloseTo(90); expect(said.every((c) => c.level === 'ok')).toBe(true);
+    const o = pair(frame(row(2), 'coffret', (t) => t === 'KM2')); expect(o.said).toMatchObject([{ level: 'warn', text: 'KM1 et KM2 : verrouillage mécanique impossible, les deux contacteurs ne sont pas dans le même coffret.' }]);
+  });
 });
 
 describe('passage des fils', () => {

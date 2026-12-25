@@ -59,6 +59,16 @@ export function checks(plan: Plan): Check[] {
     if (dev.some((i) => i.look === 'drive') && dev.some((i) => i.look === 'plc')) say(c.key, 'ok', 'Variateur et automate sur des rangées différentes ; 50 mm libres au-dessus et au-dessous du variateur.');
     else if (dev.some((i) => i.look === 'drive')) say(c.key, 'ok', '50 mm libres au-dessus et au-dessous du variateur.');
   }
+  // Verrouillages mécaniques : deux contacteurs identiques, côte à côte sur le même rail.
+  for (const a of fits) for (const { key, gap, e } of a.locks ?? []) {
+    const b = fits.find((f) => f.g.key === key)!, at = (f: Fit) => cabs.flatMap((c) => c.items.filter((i) => i.f === f).map((i) => ({ c, i })))[0], p = at(a), q = at(b), size = (f: Fit) => (f.product.a ? ` (${fr(f.product.a)} A)` : ''), who = `${a.g.m.s.tag || a.g.name} et ${b.g.m.s.tag || b.g.name}`, tell = (level: Check['level'], text: string) => say(p?.c.key ?? main?.key ?? '', level, text, 'NF EN 60204-1, § 9.3.4', [a, b].flatMap((f) => f.g.all.map((d) => d.s.id)));
+    if (!p || !q || p.c !== q.c) tell('warn', `${who} : verrouillage mécanique impossible, les deux contacteurs ne sont pas dans le même coffret.`);
+    else if ([a, b].some((f) => f.product.look !== 'contactor')) tell('warn', `${who} : aucun verrouillage mécanique connu pour ce type de contacteur.`);
+    else if (Math.abs(p.i.y + p.i.h / 2 - q.i.y - q.i.h / 2) > 1 || Math.abs(Math.abs(p.i.x + p.i.w / 2 - q.i.x - q.i.w / 2) - (p.i.w + q.i.w) / 2 - gap) > 1) tell('warn', `${who} ne peuvent pas être côte à côte : un contacteur n’a que deux côtés, donc deux verrouillages mécaniques au plus.`);
+    else if (a.product.a !== b.product.a && !a.own && !b.own) tell('warn', `${a.g.m.s.tag}${size(a)} et ${b.g.m.s.tag}${size(b)} : un verrouillage mécanique se monte entre deux contacteurs identiques.`);
+    else if (e.ref) tell('ok', `${who} côte à côte, liés par leur verrouillage mécanique ${e.ref}.`);
+    else tell('info', `${who} côte à côte. ${e.name}${/ : /.test(e.name) ? '' : ' : accessoire à choisir chez le fabricant'}.`);
+  }
   // Tête d'installation : appareils que la tension du réseau atteint sans passer par un autre.
   const feed = links.cables.find((k) => k.feed), inlet = cabs.find((c) => c.key === feed?.from) ?? main;
   if (feed && inlet) {

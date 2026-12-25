@@ -58,8 +58,8 @@ function reverse(): Project {
   const b = new Builder('Inversion du sens de marche');
   b.folio('Puissance');
   const { src, q1 } = supplyPart(b, 50);
-  const k1 = b.s('km-3p', 200, 310, 'KM1', { label: 'Avant' }), k2 = b.s('km-3p', 440, 310, 'KM2', { label: 'Arrière' });
-  b.poles(N3, q1, 3, k1, 0);
+  const k1 = b.s('km-3p', 200, 310, 'KM1', { label: 'Avant' }), k2 = b.s('km-3p', 440, 310, 'KM2', { label: 'Arrière', ly: -30 });
+  b.s('km-vm@160', 280, 310, ''); b.poles(N3, q1, 3, k1, 0);
   [280, 260, 240].forEach((y, i) => b.w(N3, pt(200 + 40 * i, y), [k2, i], [440 + 40 * i, y]));
   const f1 = b.s('f-th3', 200, 460, 'F1', { value: '4 à 6 A' }), m = b.s('m-3', 200, 590, 'M1', { label: 'Portail', value: '1,5 kW' });
   b.poles(N3, k1, 3, f1, 0).poles(N3, f1, 3, m, 0).w('vertjaune', [src, 3], [m, 3]);
@@ -90,14 +90,16 @@ function starDelta(): Project {
   const b = new Builder('Démarrage étoile-triangle');
   b.folio('Puissance');
   const { src, q1 } = supplyPart(b, 50);
-  const k1 = b.s('km-3p', 200, 290, 'KM1', { label: 'Ligne' }), k3 = b.s('km-3p', 440, 290, 'KM3', { label: 'Triangle' }), k2 = b.s('km-3p', 640, 460, 'KM2', { label: 'Étoile' });
+  const k1 = b.s('km-3p', 200, 290, 'KM1', { label: 'Ligne' }), k3 = b.s('km-3p', 440, 290, 'KM3', { label: 'Triangle' }), k2 = b.s('km-3p', 640, 290, 'KM2', { label: 'Étoile', ly: -30 });
+  b.s('km-vm', 520, 290, '');
   const f1 = b.s('f-th3', 200, 380, 'F1', { value: '9 à 13 A' }), m = b.s('m-6', 200, 480, 'M1', { label: 'Ventilateur', value: '11 kW' });
   b.poles(N3, q1, 3, k1, 0).poles(N3, k1, 3, f1, 0).poles(N3, f1, 3, m, 0).w('vertjaune', [src, 3], [m, 3]);
   [270, 260, 250].forEach((y, i) => b.w(N3, pt(200 + 40 * i, y), [k3, i], [440 + 40 * i, y]));
   // Triangle : L1→W2, L2→U2, L3→V2
   [700, 680, 660].forEach((y, i) => b.w(N3, [k3, 3 + i], [m, 4 + i], [440 + 40 * i, y], [200 + 40 * i, y]));
-  [430, 410, 390].forEach((y, i) => b.w(N3, pt(440 + 40 * i, y), [k2, i], [640 + 40 * i, y]));
-  b.w(N3, [k2, 3], [k2, 5], [640, 540], [720, 540]).w(N3, [k2, 4], pt(680, 540));
+  // Point étoile en amont de KM2.
+  [410, 390, 370].forEach((y, i) => b.w(N3, [k2, 3 + i], pt(440 + 40 * i, y), [640 + 40 * i, y]));
+  b.w(N3, [k2, 0], [k2, 2], [640, 270], [720, 270]).w(N3, [k2, 1], pt(680, 270));
   control(b, 220, 200, 240);
 
   b.folio('Commande');

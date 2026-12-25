@@ -4,7 +4,7 @@ import type { SymInst } from '../model/types';
 import { patchSyms, setValue, useApp } from '../store/app';
 import { openPlan } from '../store/plan';
 import { BRANDS, type Brand, type Family, type Product } from './catalog';
-import { familiesFor, fits, houseOf, makerOf, misfit, propose, refOf, sizeText } from './choose';
+import { familiesFor, fits, houseOf, lockAt, makerOf, misfit, propose, refOf, sizeText } from './choose';
 import { sibling } from './parts';
 import { planOf } from './layout';
 import { placeOf } from './lists';
@@ -52,8 +52,10 @@ export function See3d({ s }: { s: SymInst }) {
 }
 /** Rubrique « Matériel » de la fiche d'un appareil. */
 export function Material({ s }: { s: SymInst }) {
-  const p = useApp((st) => st.project)!, f = useMemo(() => fits(p).find((o) => o.g.all.some((d) => d.s.id === s.id)), [p, s.id]);
+  const p = useApp((st) => st.project)!, list = useMemo(() => fits(p), [p]), f = list.find((o) => o.g.all.some((d) => d.s.id === s.id)), lock = f ? undefined : lockAt(p, s, list);
+  if (lock) return <section className="material"><h3>Matériel</h3><div className="part">{lock.ref && <b>{BRANDS[lock.brand!]} {lock.ref}</b>}<small>{lock.name} ({lock.tags!.join(' et ')}).{lock.ref || / : /.test(lock.name) ? '' : ' Accessoire à choisir chez le fabricant.'}</small></div></section>;
   if (!f || (!f.product.range && !f.own)) return null;
+  const plus = [...(f.own ? [] : f.plus), ...list.flatMap((o) => (o.locks ?? []).filter((l) => o === f || l.key === f.g.key).map(({ e }) => ({ ...e, name: `${e.name} (${e.tags!.join(', ')})` })))];
   const { m } = f.g, mine = m.s.id === s.id || f.g.all.length === 1;
   const families = familiesFor(f.def, houseOf(p), /rexroth|festo/.test(f.product.brand ?? '') && m.def.sim?.fluid ? (f.product.brand === 'rexroth' ? 'oil' : 'air') : undefined);
   // Un article sans référence se retrouve par sa valeur : « Ø 32, course 100 », « 1,5 kW ».
@@ -65,7 +67,7 @@ export function Material({ s }: { s: SymInst }) {
       {!mine && <p className="note">Ce symbole fait partie de {m.s.tag || 'l’appareil'} : {m.def.name.toLowerCase()}.</p>}
       {f.own ? <div className="part"><b>{f.own}</b><small>Référence saisie à la main, absente du catalogue de l’application.</small></div>
         : <PartCard maker={makerOf(f)} refs={refOf(f)} x={f.product} note={f.auto ? 'proposé d’après le schéma' : undefined} />}
-      {!f.own && f.plus.length > 0 && <ul className="plus">{f.plus.map((e) => <li key={e.ref + e.name}>+ {e.ref && <b>{e.ref} </b>}{e.name}</li>)}</ul>}
+      {plus.length > 0 && <ul className="plus">{plus.map((e) => <li key={e.ref + e.name}>+ {e.ref && <b>{e.ref} </b>}{e.name}</li>)}</ul>}
       {f.auto && refOf(f) && <button className="secondary" onClick={() => pick(f.product)}><Check size={18} />Retenir cette référence</button>}
       {holder.length > 0 && <button className="secondary" onClick={() => patchSyms(holder, { ref: undefined })}><RotateCcw size={17} />Revenir à la proposition</button>}
       <PartChoice def={f.def} families={families} now={f.own ? propose(f.def, f.need, houseOf(p)) ?? f.product : f.product} need={f.need} onPick={pick} />

@@ -4,6 +4,7 @@ import type { Fluid, SymInst } from '../src/model/types';
 import { termPositions } from '../src/model/geom';
 import { Engine } from '../src/sim/engine';
 import { LIBRARY, LIB_BY_ID } from '../src/symbols/library';
+import { getDef } from '../src/symbols/registry';
 import { TEMPLATES } from '../src/templates';
 
 type Bench = ReturnType<typeof bench>;
@@ -423,6 +424,6 @@ describe('modèles', () => {
   });
 
   it('toutes les bornes des modèles sont sur la grille', () => {
-    for (const t of TEMPLATES) for (const f of t.make().folios) for (const s of f.syms) for (const q of termPositions(LIB_BY_ID[s.def], s)) expect([q.x % 10, q.y % 10], `${t.id} ${s.tag}`).toEqual([0, 0]);
+    for (const t of TEMPLATES) for (const f of t.make().folios) for (const s of f.syms) for (const q of termPositions(getDef({ custom: {} }, s.def), s)) expect([q.x % 10, q.y % 10], `${t.id} ${s.tag}`).toEqual([0, 0]);
   });
 });

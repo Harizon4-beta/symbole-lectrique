@@ -21,6 +21,8 @@ export interface Item {
   mini?: boolean;
   /** Appareil qui le porte. */
   host?: string;
+  /** Verrouillage mécanique avec le contacteur de gauche : écart entre les deux. */
+  lock?: number;
 }
 export interface Duct { x: number; y: number; w: number; h: number; d: number; v?: boolean; /** remplissage, de 0 à 1 */ fill: number }
 export interface Rail { x: number; y: number; w: number; spare?: boolean }
@@ -83,6 +85,16 @@ function unitsOf(list: Fit[], net: Netlist): Unit[] {
     } else if (f.product.look !== 'overload' && !plc.includes(f)) out.push(single(f));
   }
   for (const h of heat) if (!taken.has(h)) out.push(single(h));
+  // Contacteurs liés par un verrouillage mécanique : accolés, axes alignés, dans l'ordre du schéma.
+  const seen = new Set<Fit>(), bound = (a: Fit, b: Fit) => a.locks?.find((l) => l.key === b.g.key) ?? b.locks?.find((l) => l.key === a.g.key), kms = sorted.filter((f) => f.product.look === 'contactor');
+  for (const f of kms) {
+    if (seen.has(f)) continue; const l = [f]; seen.add(f);
+    for (const first of [false, true]) for (;;) { const e = l[first ? 0 : l.length - 1], n = kms.find((o) => !seen.has(o) && bound(e, o)); if (!n) break; seen.add(n); if (first) l.unshift(n); else l.push(n); }
+    if (l.length < 2) continue; if (reading(l[0], l[l.length - 1]) > 0) l.reverse();
+    const us = l.map((o) => out.find((u) => u.parts[0].f === o)!), ry = Math.max(...us.map((u) => u.ry)), top = (k: 'd' | 'up' | 'dn' | 'side') => Math.max(...us.map((u) => u[k])), m: Unit = { ...us[0], w: 0, h: 0, ry, d: top('d'), up: top('up'), dn: top('dn'), side: top('side'), parts: [] };
+    us.forEach((u, i) => { const gap = i ? bound(l[i - 1], l[i])!.gap : 0; for (const q of u.parts) m.parts.push({ ...q, x: m.w + gap + q.x, y: ry - u.ry + q.y, ...(i && q.f === l[i] ? { more: { lock: gap } } : {}) }); m.w += gap + u.w; m.h = Math.max(m.h, ry - u.ry + u.h); });
+    out.splice(out.indexOf(us[0]), 1, m); for (const u of us.slice(1)) out.splice(out.indexOf(u), 1);
+  }
   // Résistances, DEL et boutons de carte : soudés sur une même plaque pastillée.
   const bits = out.filter((u) => u.parts[0].f.product.look === 'part');
   if (bits.length) {
@@ -122,6 +134,8 @@ function pack(groups: Unit[][], width: number, fill: number): Row[] | null {
   }
   return rows;
 }
+/** Nombre d'appareils, deux contacteurs verrouillés comptant chacun pour un. */
+const many = (l: Unit[]) => l.reduce((n, u) => n + Math.max(1, u.parts.filter((q) => q.f.product.look === 'contactor').length), 0);
 /** Regroupements essayés : du plus aéré, une rangée par fonction, au plus serré. */
 const MERGE = [[[0], [1], [2], [3], [4], [5]], [[0], [1, 2, 3], [4], [5]], [[0, 1], [2, 3], [4], [5]], [[0, 1], [2, 3, 4], [5]], [[0, 1, 2, 3, 4], [5]], [[0, 1, 2, 3, 4, 5]]];
 
@@ -164,7 +178,7 @@ function termUnits(j: Omit<Job, 'ends'>): Unit[] {
 
 /** Implante un coffret à rails et goulottes dans une enveloppe donnée ; `null` si elle ne suffit pas. `force` : place quand même. */
 function build(j: Job, e: Enclosure, duct: [number, number], merge: number[][], force = false): Cabinet | null {
-  const devs = j.units.filter((u) => u.parts[0].f.product.look !== 'term'), { ends } = j, ducted = j.kind !== 'pneu' && devs.some((u) => u.rail) && (devs.filter((u) => u.group < 5).length > 2 || ends.length > 24 || devs.some((u) => u.group === 4 && u.w > 80));
+  const devs = j.units.filter((u) => u.parts[0].f.product.look !== 'term'), { ends } = j, ducted = j.kind !== 'pneu' && devs.some((u) => u.rail) && (many(devs.filter((u) => u.group < 5)) > 2 || ends.length > 24 || devs.some((u) => u.group === 4 && u.w > 80));
   const desk = e.kind === 'desk', floor = e.kind === 'floor', [dw, dh] = ducted ? duct : [0, 0], side = dw + (ducted ? 8 : 10), width = e.pw - 2 * side, handle = devs.find((u) => u.end);
   // Un variateur ne partage pas sa rangée avec l'automate.
   if (merge.some((g) => g.includes(3) && g.includes(4)) && devs.some((u) => u.group === 3) && devs.some((u) => u.group === 4 && u.rank === 0)) return null;
@@ -240,7 +254,7 @@ const DUCTS: [number, number][] = [[25, 40], [40, 40], [40, 60], [60, 60], [60, 
 /** Plus petite enveloppe où tout tient, avec la réserve ; goulottes choisies d'après le nombre de conducteurs. */
 function choose(j: Job, list: Enclosure[], more = 0): Cabinet {
   // Section de goulotte utile : conducteurs du coffret répartis dans les goulottes, remplis à 70 % au plus.
-  const wires = j.units.reduce((n, u) => n + u.parts.reduce((m, q) => m + q.f.g.all.reduce((k, d) => k + d.def.terms.length, 0), 0), 0) + j.terms.length * 2, area = (wires * Math.PI * (wireOd(1.5) / 2) ** 2) / 3, i0 = Math.max(0, DUCTS.findIndex(([, h]) => h * 60 * 0.6 >= area)), start = Math.min(DUCTS.length - 1, more + (area > 80 * 60 * 0.6 ? 5 : Math.max(j.units.length > 6 ? 1 : 0, i0)));
+  const wires = j.units.reduce((n, u) => n + u.parts.reduce((m, q) => m + q.f.g.all.reduce((k, d) => k + d.def.terms.length, 0), 0), 0) + j.terms.length * 2, area = (wires * Math.PI * (wireOd(1.5) / 2) ** 2) / 3, i0 = Math.max(0, DUCTS.findIndex(([, h]) => h * 60 * 0.6 >= area)), start = Math.min(DUCTS.length - 1, more + (area > 80 * 60 * 0.6 ? 5 : Math.max(many(j.units) > 6 ? 1 : 0, i0)));
   const run = (l: Enclosure[], force = false) => { let b: Cabinet | null = null, c = Infinity; for (const e of l) if (force || cost(e) < c) MERGE.forEach((m, i) => { const k = build(j, e, DUCTS[start], m, force), v = cost(e) * (1 + i * 0.05) * (k?.over ? 9 : k && k.used > 0.8 ? 2 : 1); if (k && v < c) { b = k; c = v; } }); return b as Cabinet | null; };
   const asked = encById(j.asked), all = asked ? run([asked]) ?? run([asked], true) : null, best = all ?? run(list) ?? run([...list].sort((a, b) => cost(b) - cost(a)).slice(0, 1), true)!;
   best.sizes = list.filter((e) => cost(e) >= cost(best.enc!) * 0.55).sort((a, b) => cost(a) - cost(b)).slice(0, 9); return best;
