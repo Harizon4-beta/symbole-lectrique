@@ -67,19 +67,23 @@ export class Grid {
     }
     return undefined;
   }
+  /** Potentiel d'un nœud, tous les contacts de commande étant fermés. */
+  potential(node: number): V | undefined { return (this.at.get(this.uf.find(node)) ?? []).reduce<V | undefined>((b, v) => (!b || Math.abs(v.v) > Math.abs(b.v) ? v : b), undefined); }
   /** Récepteurs alimentés à travers un appareil, et nombre de leurs bornes atteintes. */
-  below(g: Gear, side: 'up' | 'down' = 'down') {
-    const root = (n: number) => this.net.uf.find(n), mine = new Set(g.all.map((d) => d.s.id)), out = new Map<string, { y: NetSym; n: number }>(), seen = new Set<number>(), queue: number[] = [];
+  below(g: Gear, side: 'up' | 'down' = 'down') { return [...this.walk(g, side).loads.values()]; }
+  /** Parcours des circuits de puissance depuis un appareil : récepteurs et nœuds rencontrés. */
+  walk(g: Gear, side: 'up' | 'down' = 'down') {
+    const root = (n: number) => this.net.uf.find(n), mine = new Set(g.all.map((d) => d.s.id)), loads = new Map<string, { y: NetSym; n: number }>(), seen = new Set<number>(), queue: number[] = [];
     const push = (n: number) => { const r = root(n); if (!seen.has(r) && !this.earth.has(r)) { seen.add(r); queue.push(r); } };
     for (const d of g.all) { const y = this.by.get(d.s.id); if (y) ends(y, side).forEach(push); }
     const done = new Set<string>();
     for (let i = 0; i < queue.length; i++) for (const y of this.feeds.get(queue[i]) ?? []) {
       if (mine.has(y.s.id)) continue;
-      if (isLoad(y.def)) { const o = out.get(y.s.id) ?? { y, n: 0 }; o.n++; out.set(y.s.id, o); continue; }
+      if (isLoad(y.def)) { const o = loads.get(y.s.id) ?? { y, n: 0 }; o.n++; loads.set(y.s.id, o); continue; }
       if (done.has(y.s.id)) continue;
       done.add(y.s.id); ends(y, 'down').forEach(push);
     }
-    return [...out.values()];
+    return { loads, seen };
   }
   /** Courant absorbé en aval, sous la tension du réseau. */
   load(g: Gear): number | undefined {
@@ -93,12 +97,12 @@ export class Grid {
 const ROLE: Record<string, boolean> = { motor3: true, motor6: true, motor2v: true, motor1: true, motordc: true, load: true };
 const isLoad = (d: SymbolDef) => !!(d.sim?.role && ROLE[d.sim.role]) || d.id === 't-mono' || d.id === 'g-24';
 /** Bornes d'arrivée (`up`) ou de départ (`down`) d'un appareil de puissance. */
-function ends(y: NetSym, side: 'up' | 'down'): number[] {
+export function ends(y: NetSym, side: 'up' | 'down'): number[] {
   const { def } = y, all = def.terms.map((_, i) => i);
   const pick = (f: (i: number) => boolean) => all.filter(f).map((i) => y.nodes[i]);
   if (isLoad(def)) return side === 'up' ? (def.sim?.sec ? def.sim.sec.prim.filter((i) => i >= 0).map((i) => y.nodes[i]) : pick((i) => !/^PE$/i.test(def.terms[i].n))) : [];
   if (def.id === 'u-var' || def.id === 'u-soft') return pick((i) => (side === 'up' ? /^(L\d|R|S|T|\d\/L\d)$/ : /^([UVW]|\d\/T\d)$/).test(def.terms[i].n));
-  if (!isPoles(def) && !/^[QF]/.test(def.prefix)) return [];
+  if (!isPoles(def) && !/^[QF]/.test(def.prefix) && !/^x-/.test(def.id)) return [];
   // Les pôles d'un relais thermique s'ouvrent au déclenchement : seuls ses contacts 95-96 et 97-98 sont écartés.
   return (def.sim?.contacts ?? []).filter((c) => !/^\d\d/.test(def.terms[c.a].n) && !(c.rel || c.delay)).map((c) => y.nodes[side === 'up' ? c.a : c.b]);
 }

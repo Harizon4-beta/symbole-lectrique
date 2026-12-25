@@ -1,9 +1,10 @@
-import { ArrowDown, ArrowUp, ChevronLeft, Copy, Download, Frame, Pencil, Plus, Search, Trash2, Type, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, Copy, Download, Frame, Package, Pencil, Plus, Search, Trash2, Type, X } from 'lucide-react';
 import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPE, type ReactNode, type RefObject } from 'react';
 import type { SymbolDef, SymInst, WireColor } from '../model/types';
 import { MORE_WIRE_COLORS, WIRE_COLORS, type WireColorDef } from '../model/colors';
 import { snap, symBox } from '../model/geom';
 import { crossRefs, jumpList, locate } from '../model/devices';
+import { BOXES, KINDS } from '../plan/boxes';
 import { BRANDS, type Brand } from '../plan/catalog';
 import { houseOf, type House } from '../plan/choose';
 import { partList } from '../plan/parts';
@@ -191,7 +192,10 @@ export function TextPanel() {
   return (
     <PanelShell title="Texte et cadres">
       <button className="big" onClick={() => useApp.setState({ tool: 'text' })}><Type size={22} /><span><b>Ajouter un texte</b><small>Touchez ensuite l'endroit voulu sur le folio.</small></span></button>
-      <button className="big" onClick={() => useApp.setState({ tool: 'frame' })}><Frame size={22} /><span><b>Tracer un cadre</b><small>Pour délimiter un coffret, une armoire ou une machine.</small></span></button>
+      <button className="big" onClick={() => useApp.setState({ tool: 'frame', frameKind: null })}><Frame size={22} /><span><b>Tracer un cadre</b><small>Simple repérage d’une partie du schéma.</small></span></button>
+      <h3>Coffrets et boîtiers auxiliaires</h3>
+      <p className="note">Tracez le contour autour des symboles concernés&nbsp;: ils quittent l’armoire principale et forment un coffret à part dans la vue 3D.</p>
+      {KINDS.map((k) => <button key={k} className="big" data-box={k} onClick={() => useApp.setState({ tool: 'frame', frameKind: k })}><Package size={22} /><span><b>{BOXES[k].name}</b><small>{BOXES[k].hint}</small></span></button>)}
     </PanelShell>
   );
 }

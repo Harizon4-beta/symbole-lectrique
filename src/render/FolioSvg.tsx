@@ -1,10 +1,11 @@
 import { Fragment, memo } from 'react';
-import type { Folio, Project, Pt, Wire } from '../model/types';
+import type { Folio, Frame, Project, Pt, Wire } from '../model/types';
 import { wireColor } from '../model/colors';
 import { rowName, sheetOf } from '../model/sheet';
 import { FONT, INK, SymbolShape, SymbolView } from './SymbolG';
 import type { Refs } from '../model/devices';
 import { folioDots } from '../model/netlist';
+import { frameTitle } from '../plan/boxes';
 import { drawn } from '../symbols/blocks';
 import { getDef } from '../symbols/registry';
 
@@ -93,16 +94,22 @@ export const Dots = memo(function Dots({ dots, ink = INK }: { dots: Pt[]; ink?: 
   return <>{dots.map((d) => <circle key={`${d.x},${d.y}`} cx={d.x} cy={d.y} r={3.4} fill={ink} />)}</>;
 });
 
+/** Cadre de repérage, ou coffret auxiliaire : trait mixte, repère et genre. */
+export const FrameView = memo(function FrameView({ r }: { r: Frame }) {
+  const [a, b] = frameTitle(r);
+  return (
+    <g>
+      <rect x={r.x} y={r.y} width={r.w} height={r.h} rx={r.box ? 5 : 0} fill="none" stroke={r.box ? '#33507a' : '#5b6472'} strokeWidth={r.box ? 1.8 : 1.4} strokeDasharray={r.box ? '16 5 3 5' : '9 5'} />
+      {a && <text x={r.x + 6} y={r.y + 14} {...txt} fontSize={11} fontWeight={700} fill={r.box ? '#26406a' : '#474e5a'}>{a}{b && <tspan fontWeight={500}> {b}</tspan>}</text>}
+    </g>
+  );
+});
+
 /** Contenu complet d'un folio, pour l'export et les vignettes. */
 export const FolioContent = memo(function FolioContent({ p, f, dots, refs, numbers }: { p: Project; f: Folio; dots: Pt[]; refs?: Refs; numbers?: Map<string, string> }) {
   return (
     <>
-      {f.frames.map((r) => (
-        <g key={r.id}>
-          <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="none" stroke="#5b6472" strokeWidth={1.4} strokeDasharray="9 5" />
-          {r.label && <text x={r.x + 6} y={r.y + 14} {...txt} fontSize={11} fontWeight={700} fill="#474e5a">{r.label}</text>}
-        </g>
-      ))}
+      {f.frames.map((r) => <FrameView key={r.id} r={r} />)}
       {f.wires.map((w) => <WireView key={w.id} w={w} />)}
       <Dots dots={dots} />
       {f.syms.map((s) => <SymbolView key={s.id} def={getDef(p, s.def)} s={s} showTerms={p.opts.terms} refs={p.opts.refs ? refs?.contacts.get(s.id) : undefined} coilRef={p.opts.refs ? refs?.coil.get(s.id) : undefined} />)}

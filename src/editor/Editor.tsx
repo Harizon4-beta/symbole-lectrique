@@ -172,7 +172,7 @@ export function Editor() {
             <Canvas sim={sim} api={api} />
             {!simOn && (
               <div className="tools" role="toolbar" aria-label="Outils">
-                {TOOLS.map((t) => <button key={t.id} data-tool={t.id} aria-pressed={tool === t.id} title={t.name} aria-label={t.name} onClick={() => useApp.setState({ tool: tool === t.id ? 'select' : t.id })}><t.icon size={22} />{t.id === 'wire' && <i className="dot" style={swatch(color)} />}</button>)}
+                {TOOLS.map((t) => <button key={t.id} data-tool={t.id} aria-pressed={tool === t.id} title={t.name} aria-label={t.name} onClick={() => useApp.setState({ tool: tool === t.id ? 'select' : t.id, frameKind: null })}><t.icon size={22} />{t.id === 'wire' && <i className="dot" style={swatch(color)} />}</button>)}
               </div>
             )}
             {rename && !simOn && <RenameCard />}

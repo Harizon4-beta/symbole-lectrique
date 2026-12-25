@@ -11,8 +11,9 @@ import { sheetOf } from '../model/sheet';
 import { WIRE_COLORS, wireColor } from '../model/colors';
 import { getDef } from '../symbols/registry';
 import { labelBox, labelOf, SymbolShape, SymbolView, FONT, INK } from '../render/SymbolG';
-import { BlockShape, Dots, pathOf, SheetFrame, WireNumber, WireView } from '../render/FolioSvg';
+import { BlockShape, Dots, FrameView, pathOf, SheetFrame, WireNumber, WireView } from '../render/FolioSvg';
 import { contentBoxes, drawn } from '../symbols/blocks';
+import { BOXES } from '../plan/boxes';
 import { addFrame, addText, addWires, commitFolio, idsBox, insertAfterMove, patchSyms, placeBlock, placeSymbol, select, useApp } from '../store/app';
 import { buildWires, findAnchor, type Anchor } from './anchors';
 import type { Sim } from './useSim';
@@ -52,7 +53,7 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
   const simOn = useApp((s) => s.sim);
   const color = useApp((s) => s.wireColor);
   const poles = useApp((s) => s.poles);
-  const ghost = useApp((s) => s.ghost);
+  const ghost = useApp((s) => s.ghost), frameKind = useApp((s) => s.frameKind);
   const fitKey = useApp((s) => s.fit);
   const focus = useApp((s) => s.focus);
   const inspector = useApp((s) => s.inspector);
@@ -545,12 +546,7 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
           <rect x={6} y={8} width={sheet.w} height={sheet.h} rx={2} fill="#1b1f3b" opacity={0.1} />
           <SheetFrame p={project} index={index} />
           {!simOn && <rect x={sheet.area.x} y={sheet.area.y} width={sheet.area.w} height={sheet.area.h} fill="url(#grid)" />}
-          {folio.frames.map((r) => (
-            <g key={r.id}>
-              <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="none" stroke="#5b6472" strokeWidth={1.4} strokeDasharray="9 5" />
-              <text x={r.x + 6} y={r.y + 14} fontSize={11} fontFamily={FONT} fontWeight={700} fill="#474e5a">{r.label}</text>
-            </g>
-          ))}
+          {folio.frames.map((r) => <FrameView key={r.id} r={r} />)}
           {simOn && folio.wires.map((w) => {
             const st = f.short?.wires.has(w.id) ? 'short' : f.wires.get(w.id);
             return st === 'live' || st === 'short' ? <path key={w.id} d={pathOf(w.pts)} className={`glow ${st}`} stroke={st === 'short' ? '#ff2d2d' : wireColor(w.color).hex} /> : null;
@@ -612,7 +608,7 @@ export function Canvas({ sim, api }: { sim: Sim; api: { current: CanvasApi | nul
       )}
       {(tool === 'frame' || tool === 'text' || tool === 'zone') && !simOn && (
         <div className="hint" onPointerDown={(e) => e.stopPropagation()}>
-          <span>{tool === 'frame' ? 'Tracez le cadre sur le folio' : tool === 'text' ? 'Touchez l’endroit où écrire' : 'Entourez les éléments à sélectionner'}</span>
+          <span>{tool === 'frame' ? (frameKind ? `Tracez le contour ${BOXES[frameKind].of}` : 'Tracez le cadre sur le folio') : tool === 'text' ? 'Touchez l’endroit où écrire' : 'Entourez les éléments à sélectionner'}</span>
           <button className="mini strong" onClick={() => useApp.setState({ tool: 'select' })}>Annuler</button>
         </div>
       )}

@@ -1,12 +1,13 @@
-import { ArrowRightToLine, Bold, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Pencil, Plus, RotateCw, SlidersHorizontal, SquareTerminal, Trash2 } from 'lucide-react';
+import { ArrowRightToLine, Bold, CopyPlus, FlipHorizontal2, Group, Link2, Minus, Package, Pencil, Plus, RotateCw, SlidersHorizontal, SquareTerminal, Trash2 } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ALL_WIRE_COLORS, MORE_WIRE_COLORS, WIRE_COLORS } from '../model/colors';
-import type { SymInst, WireColor } from '../model/types';
+import type { Frame, SymInst, WireColor } from '../model/types';
+import { BOXES, boxTag, boxTags, KINDS } from '../plan/boxes';
 import { farEnds, isJump, linkTargets, locate } from '../model/devices';
 import { pipesOf } from '../model/netlist';
 import { blockIds, wholeBlock } from '../model/insert';
 import { getDef } from '../symbols/registry';
-import { duplicateSel, flipSel, focusOn, patchText, patchWires, removeSel, renameSym, reportTo, rotateSel, select, toast, useApp } from '../store/app';
+import { boxAround, duplicateSel, flipSel, focusOn, patchFrame, patchText, patchWires, removeSel, renameSym, reportTo, rotateSel, select, setBox, toast, useApp } from '../store/app';
 import { isProgrammable } from '../plc/io';
 import { programOf } from '../store/prog';
 import { swatch } from './Canvas';
@@ -26,6 +27,27 @@ function Jump({ s }: { s: SymInst }) {
             <p>{is === 'out' ? "Poser l'arrivée sur :" : is ? 'Poser le départ sur :' : 'Reporter ce potentiel sur :'}</p>
             <div className="chips">{p.folios.map((f, i) => i !== folio && <button key={f.id} className="chip" onClick={() => reportTo(s.id, i)}>Folio {i + 1}</button>)}<button className="chip" data-testid="jump-new" onClick={() => reportTo(s.id, -1)}>Nouveau folio</button></div>
           </> : null}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** Genre d'un cadre : simple repérage, coffret, pupitre… `ids` : symboles à entourer d'un nouveau coffret. */
+function BoxMenu({ r, ids }: { r?: Frame; ids?: string[] }) {
+  const p = useApp((x) => x.project)!, [open, setOpen] = useState(false);
+  const twins = r?.box ? boxTags(p).filter((b) => b.kind === r.box && b.tag !== boxTag(r.label)) : [];
+  return (
+    <span className="pop-host">
+      <button className="tag" data-testid="box" title={r ? 'Genre de coffret' : 'Mettre dans un coffret'} aria-expanded={open} onClick={() => setOpen(!open)}><Package size={18} /><b>{r?.box ? BOXES[r.box].name : 'Coffret'}</b></button>
+      {open && (
+        <div className="pop" role="menu">
+          <p>{r ? 'Ce cadre représente :' : 'Entourer la sélection :'}</p>
+          <div className="chips">
+            {r && <button className={r.box ? 'chip' : 'chip on'} onClick={() => { setBox(r); setOpen(false); }}>Simple cadre</button>}
+            {KINDS.map((k) => <button key={k} data-box={k} className={r?.box === k ? 'chip on' : 'chip'} onClick={() => { if (r) setBox(r, k); else boxAround(ids!, k); setOpen(false); }}>{BOXES[k].name}</button>)}
+          </div>
+          {twins.length > 0 && <><p>Même coffret que :</p><div className="chips">{twins.map((b) => <button key={b.tag} className="chip" onClick={() => { patchFrame(r!.id, { label: b.label }); setOpen(false); }}>{b.tag}</button>)}</div></>}
         </div>
       )}
     </span>
@@ -97,6 +119,8 @@ export function SelectionBar({ multi, onDone }: { multi: boolean; onDone: () => 
         </>
       )}
       {frame && <button className="tag" onClick={() => useApp.setState({ rename: frame.id })}><Pencil size={16} /><b>{frame.label || 'Nommer'}</b></button>}
+      {frame && <BoxMenu key={frame.id} r={frame} />}
+      {syms.length > 1 && !folio.frames.some((r) => sel.includes(r.id)) && <BoxMenu ids={sel} />}
       {onlyWires && (
         <span className="pop-host">
           <span className="swatches">

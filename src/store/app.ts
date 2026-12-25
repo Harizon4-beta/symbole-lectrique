@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Folio, Frame, Project, Pt, Rot, SymbolDef, SymInst, SymParams, TextItem, Wire, WireColor } from '../model/types';
+import type { BoxKind, Folio, Frame, Project, Pt, Rot, SymbolDef, SymInst, SymParams, TextItem, Wire, WireColor } from '../model/types';
 import { boxOf, hitBoxes, snap, symBox, termPositions, textBox, tfDir, uid, unionBox, type Box, type TermPos } from '../model/geom';
 import { healWires, insertInWires, simplify, wireValid } from '../model/routing';
 import { orientSelection } from '../model/autoroute';
@@ -9,6 +9,7 @@ import { blockTitle, freeSpot, land, lockSpot, planBlock, spare } from '../model
 import { sheetOf } from '../model/sheet';
 import { emptyFolio } from '../templates/builder';
 import { addressed, devices, followTags, isProgrammable } from '../plc/io';
+import { BOXES, freeTag, KINDS, readFrames, readPlan } from '../plan/boxes';
 import type { Caret } from '../plc/ladder';
 import { readPrograms } from '../plc/read';
 import { blockOf, contentBoxes, partnerOf } from '../symbols/blocks';
@@ -31,6 +32,8 @@ interface State {
   past: Project[];
   future: Project[];
   tool: Tool;
+  /** Genre du prochain cadre tracé : coffret, pupitre… */
+  frameKind: BoxKind | null;
   wireColor: WireColor;
   poles: 1 | 3 | 4;
   chain: boolean;
@@ -61,7 +64,7 @@ interface State {
 }
 
 export const useApp = create<State>(() => ({
-  ready: false, projects: [], library: [], project: null, folio: 0, sel: [], past: [], future: [], tool: 'select', wireColor: 'noir', poles: 1, chain: true,
+  ready: false, projects: [], library: [], project: null, folio: 0, sel: [], past: [], future: [], tool: 'select', frameKind: null, wireColor: 'noir', poles: 1, chain: true,
   panel: 'symbols', inspector: false, rename: null, dialog: null, sim: false, saved: 'ok', toast: null, ghost: null, fit: 0, focus: null, viewCenter: { x: 594, y: 390 }, zoom: 1, view: null, split: false, aim: null, cur: null, tune: null, progZoom: 1,
 }));
 const get = useApp.getState, set = useApp.setState;
@@ -149,11 +152,11 @@ export async function importProject(text: string): Promise<Project> {
   const o = JSON.parse(text) as Project;
   if (o?.v !== 1 || !Array.isArray(o.folios) || !o.folios.length || !o.folios.every((f) => Array.isArray(f.syms) && Array.isArray(f.wires))) throw new Error('format');
   const now = Date.now();
-  const meta: Partial<Project['meta']> = o.meta ?? {}, opts: Partial<Project['opts']> = o.opts ?? {}, { progs: raw, ...rest } = o, progs = readPrograms(raw);
+  const meta: Partial<Project['meta']> = o.meta ?? {}, opts: Partial<Project['opts']> = o.opts ?? {}, { progs: raw, plan: set3d, ...rest } = o, progs = readPrograms(raw), plan = readPlan(set3d);
   const p: Project = {
-    ...rest, ...(progs.length ? { progs } : {}), id: uid(), name: String(o.name || 'Projet importé'), format: o.format === 'A3' ? 'A3' : 'A4', custom: o.custom ?? {}, created: now, updated: now,
+    ...rest, ...(progs.length ? { progs } : {}), ...(plan ? { plan } : {}), id: uid(), name: String(o.name || 'Projet importé'), format: o.format === 'A3' ? 'A3' : 'A4', custom: o.custom ?? {}, created: now, updated: now,
     meta: { client: '', author: '', company: '', number: '', date: '', rev: 'A', ...meta }, opts: { nums: false, refs: true, terms: true, ...opts },
-    folios: o.folios.map((f) => ({ id: f.id || uid(), title: String(f.title ?? ''), syms: f.syms, wires: f.wires.filter((w) => Array.isArray(w.pts) && wireValid(w)), texts: f.texts ?? [], frames: f.frames ?? [] })),
+    folios: o.folios.map((f) => ({ id: f.id || uid(), title: String(f.title ?? ''), syms: f.syms, wires: f.wires.filter((w) => Array.isArray(w.pts) && wireValid(w)), texts: f.texts ?? [], frames: readFrames(f.frames) })),
   };
   await db.saveProject(p);
   set((s) => ({ projects: [p, ...s.projects] }));
@@ -470,9 +473,22 @@ export function addText(at: Pt) {
   set({ tool: 'select', rename: t.id });
 }
 export function addFrame(b: Box) {
-  const f = curFolio(), r: Frame = { id: uid(), ...b, label: 'Coffret' };
+  const f = curFolio(), box = get().frameKind, r: Frame = { id: uid(), ...b, label: box ? freeTag(get().project!, box) : 'Coffret', ...(box ? { box } : {}) };
   commitFolio({ ...f, frames: [...f.frames, r] }, [r.id]);
-  set({ tool: 'select', rename: r.id });
+  // Un coffret reçoit son repère tout seul ; un simple cadre se nomme.
+  set({ tool: 'select', frameKind: null, rename: box ? null : r.id });
+}
+/** Fait d'un cadre un coffret, ou l'inverse ; un repère donné par l'application suit le genre. */
+export function setBox(r: Frame, box?: BoxKind) {
+  const own = r.label.trim() && r.label !== 'Coffret' && !KINDS.some((k) => new RegExp(`^\\${BOXES[k].tag}\\d+$`).test(r.label));
+  patchFrame(r.id, { box, ...(own ? {} : { label: box ? freeTag(get().project!, box) : 'Coffret' }) });
+}
+/** Entoure les symboles choisis d'un coffret. */
+export function boxAround(ids: string[], kind: BoxKind) {
+  const p = get().project!, b = idsBox(p, curFolio(), ids), a = sheetOf(p.format).area; if (!b) return;
+  const x = Math.max(a.x, Math.floor(b.x / 10) * 10 - 20), y = Math.max(a.y, Math.floor(b.y / 10) * 10 - 30);
+  set({ frameKind: kind });
+  addFrame({ x, y, w: Math.min(a.x + a.w, Math.ceil((b.x + b.w) / 10) * 10 + 20) - x, h: Math.min(a.y + a.h, Math.ceil((b.y + b.h) / 10) * 10 + 20) - y });
 }
 export function addWires(list: Wire[]) {
   const f = curFolio(), ok = list.filter(wireValid);

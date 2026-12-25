@@ -287,6 +287,8 @@ export interface SymInst {
   value?: string;
   /** Référence fabricant. */
   ref?: string;
+  /** Emplacement imposé dans l'implantation : sur la platine, en façade, ou hors du coffret. */
+  place?: 'in' | 'door' | 'out';
   /** Repères de bornes modifiés. */
   terms?: Record<number, string>;
   params?: SymParams;

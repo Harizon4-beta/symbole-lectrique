@@ -11,6 +11,7 @@ import { programIssues } from '../plc/context';
 import { adrOf, devices, isProgrammable, rangesOf } from '../plc/io';
 import { openPart, programOf } from '../store/prog';
 import { bomCsv, projectFile, saveFile, slug } from '../export/files';
+import { BOXES } from '../plan/boxes';
 import { Material } from '../plan/PartPicker';
 import { programFiles } from '../export/program';
 import { focusOn, patchFrame, patchParams, patchSyms, patchText, patchWires, renameSym, setValue, toast, useApp } from '../store/app';
@@ -110,7 +111,7 @@ export function RenameCard() {
   const s = folio.syms.find((x) => x.id === id), t = folio.texts.find((x) => x.id === id), r = folio.frames.find((x) => x.id === id);
   if (!id || (!s && !t && !r)) return null;
   const def = s && getDef(p, s.def), targets = def ? linkTargets(p, def) : [];
-  return <RenameForm key={id} id={id} tag={s?.tag ?? t?.s ?? r!.label} label={s?.label ?? ''} value={s?.value ?? ''} kind={s ? 'sym' : t ? 'text' : 'frame'} name={def?.name ?? (t ? 'Texte' : 'Cadre')} targets={targets} eg={example(def)} organs={def?.marks ?? []} marks={(def?.marks ?? []).map((_, i) => s?.params?.marks?.[i] ?? '')} />;
+  return <RenameForm key={id} id={id} tag={s?.tag ?? t?.s ?? r!.label} label={s?.label ?? ''} value={s?.value ?? ''} kind={s ? 'sym' : t ? 'text' : 'frame'} name={def?.name ?? (t ? 'Texte' : r!.box ? BOXES[r!.box].name : 'Cadre')} targets={targets} eg={example(def)} organs={def?.marks ?? []} marks={(def?.marks ?? []).map((_, i) => s?.params?.marks?.[i] ?? '')} />;
 }
 function RenameForm({ id, tag, label, value, kind, name, targets, eg, organs, marks }: { id: string; tag: string; label: string; value: string; kind: 'sym' | 'text' | 'frame'; name: string; targets: string[]; eg: string; organs: Mark[]; marks: string[] }) {
   const [v, setV] = useState({ tag, label, value, marks });
