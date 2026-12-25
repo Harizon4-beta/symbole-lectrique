@@ -1,24 +1,11 @@
-import fs from 'node:fs';
-import init from 'replicad-opencascadejs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { newFeature } from '../src/core/defaults';
-import type { Ent, Feature, Sketch } from '../src/core/types';
-import { Engine } from '../src/kernel/engine';
+import type { Feature } from '../src/core/types';
+import type { Engine } from '../src/kernel/engine';
+import { B, makeEngine, sk } from './helpers/build';
 
 let E: Engine;
-beforeAll(async () => {
-  const wasmBinary = fs.readFileSync(new URL('../node_modules/replicad-opencascadejs/dist/replicad_single.wasm', import.meta.url));
-  E = new Engine(await init({ wasmBinary, print: () => {}, printErr: () => {} } as any));
-});
-export class B {
-  s: Sketch = { pts: { O: { x: 0, y: 0 } }, ents: [], cons: [], n: 0 };
-  p(x: number, y: number) { const id = 'p' + ++this.s.n; this.s.pts[id] = { x, y }; return id; }
-  e(e: any) { const id = 'e' + ++this.s.n; this.s.ents.push({ id, ...e } as Ent); return id; }
-  rect(x: number, y: number, w: number, h: number) { const q = [this.p(x, y), this.p(x + w, y), this.p(x + w, y + h), this.p(x, y + h)]; q.forEach((a, i) => this.e({ t: 'line', a, b: q[(i + 1) % 4] })); return this; }
-  circ(x: number, y: number, r: number) { this.e({ t: 'circle', o: this.p(x, y), r }); return this; }
-  pt(x: number, y: number) { this.e({ t: 'point', p: this.p(x, y) }); return this; }
-}
-const sk = (id: string, s: Sketch, plane: any = { k: 'std', p: 'top' }) => newFeature('sketch', id, id, { sk: s, plane });
+beforeAll(async () => { E = await makeEngine(); });
 const run = (f: Feature[]) => { const r = E.rebuild(f); return r; };
 const ok = (f: Feature[]) => { const r = run(f); expect(r.feats.filter(x => x.error || x.warning).map(x => `${x.id}: ${x.error ?? x.warning}`)).toEqual([]); return r; };
 const faceRef = (r: any, t: (f: any) => boolean) => { const f = r.mesh.faces.find(t); return { n: f.n, p: f.p, t: f.t }; };
