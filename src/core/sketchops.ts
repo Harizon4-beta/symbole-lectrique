@@ -1,4 +1,5 @@
 // Opérations d'édition d'esquisse (fonctions pures sur le modèle, testables sans interface).
+import type { DimIn } from './dims';
 import { TAU, d2, norm2pi } from './math';
 import { at, curveOf, paramOf, splits } from './regions';
 import { entOf, isPt, pointClusters, skScale, solve } from './solver';
@@ -148,3 +149,13 @@ const mir = (sk: Sketch, l: LineE, p: V2): V2 => { const a = P(sk, l.a), b = P(s
 
 /** Relations et cotes attachées à une sélection. */
 export function relationsOf(sk: Sketch, sel: string[]): Con[] { const ids = new Set(sel); for (const s of sel) { const e = entOf(sk, s); if (e) ptsOf(e).forEach(p => ids.add(p)); } return sk.cons.filter(c => c.e.some(x => ids.has(x))); }
+
+/** Géométrie d'une cote d'esquisse et position par défaut de son texte, à `off` mm de l'élément. */
+export function dimShapeOf(sk: Sketch, c: Omit<Con, 'id'>, off: number): { d: DimIn; def: V2 } | null {
+  const es = c.e.map(i => entOf(sk, i) ?? null); const foot = (p: V2, l: LineE): V2 => { const a = P(sk, l.a), b = P(sk, l.b), dx = b[0] - a[0], dy = b[1] - a[1], t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1); return [a[0] + dx * t, a[1] + dy * t]; };
+  if (c.k === 'dia' || c.k === 'rad') { const e = es[0] as CircleE | ArcE; if (!e) return null; const o = P(sk, e.o), r = radiusOf(sk, e); return { d: { k: c.k, c: o, r }, def: [o[0] + r * 0.7 + off, o[1] + r * 0.7 + off] }; }
+  if (c.k === 'ang') { const [a, b] = es as LineE[]; if (!a || !b) return null; const A = P(sk, a.a), B = P(sk, a.b), C = P(sk, b.a), D = P(sk, b.b), [q1, q2] = c.q ?? [1, 1], ux = (B[0] - A[0]) * q1, uy = (B[1] - A[1]) * q1, wx = (D[0] - C[0]) * q2, wy = (D[1] - C[1]) * q2, cr = ux * wy - uy * wx; const t = Math.abs(cr) < 1e-9 ? 0 : ((C[0] - A[0]) * wy - (C[1] - A[1]) * wx) / cr, o: V2 = [A[0] + ux * t, A[1] + uy * t]; const x = Math.atan2(uy, ux), y = Math.atan2(wy, wx), a0 = cr > 0 ? x : y, a1 = a0 + norm2pi((cr > 0 ? y : x) - a0), m = (a0 + a1) / 2, R = off * 2; return { d: { k: 'ang', o, a0, a1 }, def: [o[0] + R * Math.cos(m), o[1] + R * Math.sin(m)] }; }
+  let a: V2, b: V2; const cen = (i: number): V2 => es[i] ? P(sk, (es[i] as CircleE).o) : P(sk, c.e[i]); const L = (i: number) => es[i]?.t === 'line' ? es[i] as LineE : null;
+  if (c.e.length === 1) { const l = L(0); if (!l) return null; a = P(sk, l.a); b = P(sk, l.b); } else if (L(0) && L(1)) { const l = L(1)!, p = P(sk, l.a), q = P(sk, l.b); a = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; b = foot(a, L(0)!); } else if (L(0) || L(1)) { const l = (L(0) ?? L(1))!; a = cen(L(0) ? 1 : 0); b = foot(a, l); } else { a = cen(0); b = cen(1); }
+  const l = d2(...a, ...b) || 1; return { d: { k: c.ax ?? 'lin', a, b }, def: [(a[0] + b[0]) / 2 - (b[1] - a[1]) / l * off, (a[1] + b[1]) / 2 + (b[0] - a[0]) / l * off] };
+}

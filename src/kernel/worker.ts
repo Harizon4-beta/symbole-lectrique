@@ -15,6 +15,7 @@ self.onmessage = async (ev: MessageEvent) => {
     if (m === 'init') { engine = new Engine(await init({ wasmBinary: a[0], print: () => {}, printErr: () => {} } as any)); post({ id, r: true }); return; }
     if (!engine) throw new CadError('Le moteur 3D n’est pas prêt.');
     if (m === 'rebuild') {
+      await engine.prepare(a[0]);
       const r = engine.rebuild(a[0], a[1]); const mesh = copy(r.mesh), prevMesh = copy(r.prevMesh), tool = r.tool ? { op: r.tool.op, mesh: copy(r.tool.mesh)! } : r.tool;
       post({ id, r: { ...r, mesh, prevMesh, tool, heap: engine.heap() } }, [...new Set([...bufs(mesh), ...bufs(prevMesh), ...bufs(tool?.mesh)])]); return;
     }

@@ -1,11 +1,11 @@
 // Édition interactive d'une esquisse : outils, accrochage, cotation, affichage.
-import { dimAxis, dimGeometry, type DimIn } from '../core/dims';
+import { dimAxis, dimGeometry } from '../core/dims';
 import { fmt } from '../core/expr';
 import { TAU, d2, norm2pi, sweep, toLocal, toWorld } from '../core/math';
 import { at as curveAt, curveOf, findRegions, intersect, loopPoints, paramOf, type Region } from '../core/regions';
 import * as S from '../core/sketchops';
 import { entOf, isDim, isPt, measure, pointClusters, rankGain, setDim, solve, type SolveResult } from '../core/solver';
-import type { ArcE, CircleE, Con, EdgeMeta, Ent, Frame, LineE, Sketch, V2, V3 } from '../core/types';
+import type { CircleE, Con, EdgeMeta, Ent, Frame, LineE, Sketch, V2, V3 } from '../core/types';
 import { projectEdge } from '../core/project';
 import type { PInfo } from './gestures';
 import type { Viewer } from './viewer';
@@ -123,9 +123,10 @@ export class Sketcher {
   }
   cancel() { if (this.drag?.done) { Object.assign(this.sk, JSON.parse(this.drag.save)); } this.drag = null; if (this.fresh) this.start = null; this.cur = null; this.fresh = false; this.v.draw(); }
   up(p: PInfo, moved: boolean) {
-    const d = this.drag; if (d) { this.drag = null; if (moved && d.done) { this.host.commit(); this.refresh(); this.swallow = true; } return; }
-    if (!this.two() || !this.start) return; const q = this.to(p); if (!q) return; this.cur = this.snapCur(q, p.tol); this.swallow = true; if (this.fresh && !moved) { this.v.draw(); this.host.changed(); return; } this.place(this.cur, this.fresh);
+    const d = this.drag; if (d) { this.drag = null; if (moved && d.done) { this.host.commit(); this.refresh(); } return; }
+    if (!this.two() || !this.start) return; const q = this.to(p); if (!q) return; this.cur = this.snapCur(q, p.tol); this.swallow = !moved; if (this.fresh && !moved) { this.v.draw(); this.host.changed(); return; } this.place(this.cur, this.fresh);
   }
+  /** l'appui qui vient de poser un point ne doit pas aussi compter comme un toucher (un glisser n'en produit pas) */
   private swallow = false;
   /** Deuxième (ou troisième) point d'une forme. */
   private place(s: Snap, dragged: boolean) {
@@ -187,14 +188,7 @@ export class Sketcher {
     if (isL(a) && isL(b)) { const A = S.P(sk, a.a), B = S.P(sk, a.b), C = S.P(sk, b.a), D = S.P(sk, b.b), ux = B[0] - A[0], uy = B[1] - A[1], wx = D[0] - C[0], wy = D[1] - C[1], cr = ux * wy - uy * wx; if (Math.abs(cr) < 1e-4 * Math.hypot(ux, uy) * Math.hypot(wx, wy)) return { k: 'dis', e: ids }; const t = ((C[0] - A[0]) * wy - (C[1] - A[1]) * wx) / cr, o: V2 = [A[0] + ux * t, A[1] + uy * t], px = at[0] - o[0], py = at[1] - o[1]; return { k: 'ang', e: ids, q: [Math.sign((px * wy - py * wx) / cr) || 1, Math.sign((ux * py - uy * px) / cr) || 1] }; }
     if (isL(a) || isL(b)) return { k: 'dis', e: ids }; const c = (i: number): V2 => es[i] ? S.P(sk, (es[i] as CircleE).o) : S.P(sk, ids[i]); if (d2(...c(0), ...c(1)) < 1e-9) return null; const k = dimAxis(c(0), c(1), at); return { k: 'dis', e: ids, ...(k === 'lin' ? {} : { ax: k }) };
   }
-  dimShape(c: Omit<Con, 'id'>): { d: DimIn; def: V2 } | null {
-    const sk = this.sk, es = c.e.map(i => entOf(sk, i) ?? null), off = 26 / this.v.zoom; const foot = (p: V2, l: LineE): V2 => { const a = S.P(sk, l.a), b = S.P(sk, l.b), dx = b[0] - a[0], dy = b[1] - a[1], t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1); return [a[0] + dx * t, a[1] + dy * t]; };
-    if (c.k === 'dia' || c.k === 'rad') { const e = es[0] as CircleE | ArcE; if (!e) return null; const o = S.P(sk, e.o), r = S.radiusOf(sk, e); return { d: { k: c.k, c: o, r }, def: [o[0] + r * 0.7 + off, o[1] + r * 0.7 + off] }; }
-    if (c.k === 'ang') { const [a, b] = es as LineE[]; if (!a || !b) return null; const A = S.P(sk, a.a), B = S.P(sk, a.b), C = S.P(sk, b.a), D = S.P(sk, b.b), [q1, q2] = c.q ?? [1, 1], ux = (B[0] - A[0]) * q1, uy = (B[1] - A[1]) * q1, wx = (D[0] - C[0]) * q2, wy = (D[1] - C[1]) * q2, cr = ux * wy - uy * wx; const t = Math.abs(cr) < 1e-9 ? 0 : ((C[0] - A[0]) * wy - (C[1] - A[1]) * wx) / cr, o: V2 = [A[0] + ux * t, A[1] + uy * t]; const x = Math.atan2(uy, ux), y = Math.atan2(wy, wx), a0 = cr > 0 ? x : y, a1 = a0 + norm2pi((cr > 0 ? y : x) - a0), m = (a0 + a1) / 2, R = off * 2; return { d: { k: 'ang', o, a0, a1 }, def: [o[0] + R * Math.cos(m), o[1] + R * Math.sin(m)] }; }
-    let a: V2, b: V2; const cen = (i: number): V2 => es[i] ? S.P(sk, (es[i] as CircleE).o) : S.P(sk, c.e[i]); const L = (i: number) => es[i]?.t === 'line' ? es[i] as LineE : null;
-    if (c.e.length === 1) { const l = L(0); if (!l) return null; a = S.P(sk, l.a); b = S.P(sk, l.b); } else if (L(0) && L(1)) { const l = L(1)!, p = S.P(sk, l.a), q = S.P(sk, l.b); a = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; b = foot(a, L(0)!); } else if (L(0) || L(1)) { const l = (L(0) ?? L(1))!; a = cen(L(0) ? 1 : 0); b = foot(a, l); } else { a = cen(0); b = cen(1); }
-    const l = d2(...a, ...b) || 1; return { d: { k: c.ax ?? 'lin', a, b }, def: [(a[0] + b[0]) / 2 - (b[1] - a[1]) / l * off, (a[1] + b[1]) / 2 + (b[0] - a[0]) / l * off] };
-  }
+  dimShape(c: Omit<Con, 'id'>) { return S.dimShapeOf(this.sk, c, 26 / this.v.zoom); }
   private labelAt(p: PInfo): string | null { const m = p.type === 'touch' ? 9 : 3; return this.labels.find(l => Math.abs(p.x - l.x) < l.w / 2 + m && Math.abs(p.y - l.y) < l.h / 2 + m)?.id ?? null; }
 
   // ---------------------------------------------------------------- affichage

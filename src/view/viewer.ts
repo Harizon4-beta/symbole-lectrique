@@ -130,11 +130,15 @@ export class Viewer {
     this.capG.add(mk(THREE.BackSide, THREE.IncrementWrapStencilOp), mk(THREE.FrontSide, THREE.DecrementWrapStencilOp), cap);
   }
   /** Volume d'aperçu (jaune : ajout, rouge clair : enlèvement) ou faces nouvelles d'un maillage résultat. */
-  setTool(t: { mesh: MeshData; cut?: boolean; faces?: number[] } | null) {
-    this.free(this.tool); if (t) { const c = t.cut ? C.cut : C.tool; const x = new THREE.Mesh(this.geo(t.mesh, t.faces), new THREE.MeshPhongMaterial({ color: c, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })); x.renderOrder = 3; this.tool.add(x);
+  /** Décale l'aperçu sans recalcul, pendant un glisser. */
+  shiftTool(v: V3) { this.tool.position.set(...v); this.draw(); }
+  get hasTool() { return this.tool.children.length > 0; }
+  /** `top` : aperçu toujours visible, même sous la surface (texte gravé). */
+  setTool(t: { mesh: MeshData; cut?: boolean; faces?: number[]; top?: boolean } | null) {
+    this.free(this.tool); this.tool.position.set(0, 0, 0); if (t) { const c = t.cut ? C.cut : C.tool; const x = new THREE.Mesh(this.geo(t.mesh, t.faces), new THREE.MeshPhongMaterial({ color: c, transparent: true, opacity: 0.55, side: t.top ? THREE.FrontSide : THREE.DoubleSide, depthTest: !t.top, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })); x.renderOrder = 3; this.tool.add(x);
       if (!t.faces) { const l = this.lines(t.mesh, t.mesh.edges.map((_, i) => i), t.cut ? 0xb5452a : 0x9a7a00, 1.2, t.cut ? { depthTest: false, opacity: 0.6 } : {}); l.renderOrder = 4; this.tool.add(l); } } this.draw();
   }
-  setMarks(s: { faces: number[]; edges: number[]; verts: number[]; color?: number }[], hover?: { faces: number[]; edges: number[]; verts: number[] } | null) {
+  setMarks(s: { faces: number[]; edges: number[]; verts: number[]; color?: number; opacity?: number }[], hover?: { faces: number[]; edges: number[]; verts: number[] } | null) {
     this.free(this.marks); const m = this.mesh; if (!m) { this.draw(); return; }
     const put = (g: { faces: number[]; edges: number[]; verts: number[] }, c: number, o: number) => {
       const F = g.faces.filter(i => i >= 0), E = g.edges.filter(i => i >= 0), V = g.verts.filter(i => i >= 0);
@@ -142,7 +146,7 @@ export class Viewer {
       if (E.length) { const l = this.lines(m, E, c, 4); l.renderOrder = 6; this.marks.add(l); }
       if (V.length) { const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(V.flatMap(i => m.verts[i].m), 3)); const x = new THREE.Points(g2, new THREE.PointsMaterial({ color: c, size: 11 * this.dpr, sizeAttenuation: false, depthTest: false })); x.renderOrder = 7; this.marks.add(x); }
     };
-    if (hover) put(hover, C.hover, 0.45); for (const g of s) put(g, g.color ?? C.sel, 0.75); this.draw();
+    if (hover) put(hover, C.hover, 0.45); for (const g of s) put(g, g.color ?? C.sel, g.opacity ?? 0.75); this.draw();
   }
   setPlanes(p: PlaneItem[], sel: string[] = [], hover = '') {
     this.planes = p; this.planeSel = new Set(sel); this.planeHover = hover; this.free(this.planesG);

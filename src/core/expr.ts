@@ -1,6 +1,6 @@
-/** Évalue une saisie numérique : nombres (virgule ou point), + - * / ( ). Renvoie null si invalide. */
+/** Évalue une saisie numérique : nombres (virgule ou point, suivis au besoin de m, cm ou mm), + - * / ( ). Renvoie null si invalide. */
 export function evalExpr(src: string): number | null {
-  const s = src.replace(/,/g, '.').replace(/[×x]/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/\s|mm|°/g, '');
+  const s = src.replace(/,/g, '.').replace(/[×x]/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/\s|°/g, '');
   let i = 0;
   const num = (): number => {
     if (s[i] === '(') { i++; const v = sum(); if (s[i] !== ')') throw 0; i++; return v; }
@@ -8,8 +8,8 @@ export function evalExpr(src: string): number | null {
     if (s[i] === '+') { i++; return num(); }
     const m = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i));
     if (!m) throw 0;
-    i += m[0].length;
-    return parseFloat(m[0]);
+    i += m[0].length; const u = /^(mm|cm|m)/.exec(s.slice(i))?.[0] ?? ''; i += u.length;
+    return parseFloat(m[0]) * (u === 'm' ? 1000 : u === 'cm' ? 10 : 1);
   };
   const prod = (): number => {
     let v = num();

@@ -1,24 +1,28 @@
 // Reconstruction de l'arbre de création : chaque fonction part du corps précédent.
-import { STD, add, cross, dist, dot, mul, sub as vsub, toLocal, toWorld, unit } from '../core/math';
+import { fmt } from '../core/expr';
+import { type Contour, layoutText, loadFont, fontOf } from '../core/text';
+import { STD, add, cross, dist, dot, frameFromNormal, mul, sub as vsub, toLocal, toWorld, unit } from '../core/math';
 import { projectEdge } from '../core/project';
 import { profiles, type Loop } from '../core/regions';
 import { solve } from '../core/solver';
 import type {
-  AxisRef, EdgeRef, Ext, FChamfer, FCircular, FExtrude, FFillet, FHole, FImport, FLinear, FLoft, FMirror, FRevolve, FShell, FSweep,
+  AxisRef, EdgeRef, Ext, FChamfer, FCircular, FExtrude, FFillet, FHole, FImport, FLinear, FLoft, FMirror, FRevolve, FShell, FSweep, FText, FThread,
   FaceRef, FeatResult, Feature, Frame, MassProps, MeshData, Op, PlaneRef, Prim, ProjView, RebuildResult, Sketch, V2, V3, VertexRef, ViewName,
 } from '../core/types';
 import {
   type Body, CadError, type OC, type Shape, ShapeMap, type Topo, ax1, ax2, bbox, carryNames, compound, cut, describe, dir, edgeGeom, emptyBody, errText,
-  faceFrame, fillNames, freeArena, fuse, getOC, heapMB, k, list, meshOf, mirroring, plnOf, pnt, range, readP, rotation, setOC, sub, transform, translation, unlist, vec, volume,
+  faceFrame, fillNames, freeArena, fuse, fuseAll, getOC, heapMB, k, list, meshOf, mirroring, plnOf, pnt, range, readP, rotation, setOC, sub, transform, translation, unlist, vec, volume,
 } from './occ';
+import { threadProfile, threadTool, type ThreadGeom, type ThreadMark } from './thread';
 
-interface Tool { op: Op; body: Body }
+interface Tool { op: Op; body: Body; marks?: ThreadMark[] }
 interface Res { key: string; body: Body; bodyKey: string; out: FeatResult; tools?: Tool[] }
 
 const RAD = Math.PI / 180;
 
 export class Engine {
   private cache: Res[] = [];
+  private feats: Feature[] = [];
   private topos = new Map<string, Topo>();
   private meshes = new Map<string, MeshData>();
   private blobs = new Map<string, Uint8Array>();
@@ -27,6 +31,8 @@ export class Engine {
 
   constructor(oc: OC) { setOC(oc); this.bodies.set('0', emptyBody()); }
 
+  /** Charge les polices des textes avant la reconstruction. */
+  async prepare(features: Feature[]) { for (const f of features) if (f.type === 'text') await loadFont(f.font); }
   setBlob(id: string, data: Uint8Array) { this.blobs.set(id, data); }
   hasBlob(id: string) { return this.blobs.has(id); }
   heap() { return heapMB(); }
@@ -247,6 +253,65 @@ export class Engine {
     }));
   }
 
+  /** Étendue et extrémités libres de chaque cylindre à fileter. */
+  private threadSites(F: FThread, prev: Res): { o: V3; ax: V3; r: number; inner: boolean; ends: { t: number; free: boolean; re?: number; dz?: number }[] }[] {
+    const T = this.topo(prev), seen = new Set<number>(); const out: ReturnType<Engine['threadSites']> = [];
+    for (const ref of F.faces) {
+      const i = this.findFace(prev, ref); if (i < 0) throw new CadError('Une face à fileter n’existe plus.'); if (seen.has(i)) continue; const m = T.faces[i].m; if (m.t !== 'cyl') throw new CadError('Le filetage se pose sur une face cylindrique : tige ou trou.');
+      const at = (p: V3) => dot(vsub(p, m.o!), m.ax!); const off = (p: V3) => { const d = vsub(p, m.o!), t = dot(d, m.ax!); return Math.hypot(...vsub(d, mul(m.ax!, t))); };
+      const span = (fi: number): [number, number] => { let a = Infinity, b = -Infinity; for (const e of T.edges) if (e.faces.includes(fi)) for (const p of [e.m.p0, e.m.p1, e.m.m]) { a = Math.min(a, at(p)); b = Math.max(b, at(p)); } return [a, b]; };
+      // un cylindre importé est souvent coupé en deux moitiés
+      const same = T.faces.map((_, j) => j).filter(j => { const q = T.faces[j].m; return q.t === 'cyl' && q.solid === m.solid && q.inner === m.inner && Math.abs(q.r! - m.r!) < 1e-5 && Math.abs(Math.abs(dot(q.ax!, m.ax!)) - 1) < 1e-9 && off(q.o!) < 1e-5; }); const [a0, b0] = span(i); const group = same.filter(j => { const [a, b] = span(j); return a < b0 - 1e-6 && b > a0 + 1e-6; }); group.forEach(j => seen.add(j));
+      const sp = group.map(span), lo = Math.min(...sp.map(x => x[0])), hi = Math.max(...sp.map(x => x[1])); if (!(hi - lo > 1e-6) || group.reduce((t, j) => t + T.faces[j].m.area, 0) < 0.6 * 2 * Math.PI * m.r! * (hi - lo)) throw new CadError('Le filetage demande un cylindre complet, pas un arrondi.');
+      const sg = m.inner ? -1 : 1; const end = (t: number, dir: 1 | -1) => {
+        const near = (faces: number[], t: number, r: number) => { for (const e of T.edges) { const j = e.faces.findIndex(x => faces.includes(x)); if (j < 0 || e.m.t !== 'circle' || Math.abs(at(e.m.c!) - t) > 1e-5 || Math.abs(e.m.r! - r) > 1e-4 || off(e.m.c!) > 1e-4) continue; const n = e.faces[1 - j]; if (n >= 0 && !faces.includes(n)) return n; } return -1; };
+        const flat = (fi: number) => T.faces[fi].m.t === 'plane' && dot(T.faces[fi].m.nrm!, m.ax!) * dir > 0.99; const n = near(group, t, m.r!); if (n < 0) return { t, free: false }; if (T.faces[n].m.t === 'plane') return { t, free: flat(n) };
+        // chanfrein ou congé déjà présent : le filetage le traverse
+        const [a, b] = span(n), far = dir > 0 ? b : a, dz = (far - t) * dir; let re = -1; for (const e of T.edges) if (e.faces.includes(n) && e.m.t === 'circle' && Math.abs(at(e.m.c!) - far) < 1e-5) re = e.m.r!; if (re < 0.2 || dz < 1e-6 || (re - m.r!) * sg > -1e-6) return { t, free: false }; const q = near([n], far, re); return q >= 0 && flat(q) ? { t: far, free: true, re, dz } : { t, free: false };
+      };
+      out.push({ o: m.o!, ax: m.ax!, r: m.r!, inner: !!m.inner, ends: [end(lo, -1), end(hi, 1)] });
+    }
+    return out;
+  }
+  /** `marks` fourni : représentation simplifiée pour la mise en plan (tige ou trou lisse, chanfreins). */
+  private threadBody(F: FThread, prev: Res, out: FeatResult, marks?: ThreadMark[]): Body {
+    if (!F.faces.length) throw new CadError('Sélectionnez la ou les faces cylindriques à fileter.'); if (!(F.dia > 0) || !(F.pitch > 0) || F.pitch > F.dia / 2) throw new CadError('Le pas doit être positif et plus petit que la moitié du diamètre.');
+    const nom = fmt(F.dia); return this.join(this.threadSites(F, prev).map((s, i) => {
+      const [a, b] = s.ends; let rev = !a.free && b.free; if (F.flip) rev = !rev; const e = rev ? b : a, x = rev ? a : b; const z = mul(s.ax, rev ? -1 : 1), full = Math.abs(b.t - a.t); const len = F.end === 'full' ? full : Math.min(F.length, full); if (!(len > 0)) throw new CadError('La longueur filetée doit être supérieure à zéro.'); const whole = len > full - 1e-6;
+      const g: ThreadGeom = { f: { ...frameFromNormal(s.o, z), o: add(s.o, mul(s.ax, e.t)) }, inner: s.inner, left: F.left, r: F.dia / 2, p: F.pitch, gap: Math.max(F.gap, 0.02) / 2, len: whole ? full : len, body: s.r }; const q = threadProfile(g), big = fmt(s.r * 2);
+      if (s.inner && s.r >= q.root - 0.02) throw new CadError(`Le trou Ø${big} est trop grand pour un taraudage M${nom}.`); if (!s.inner && s.r <= q.root + 0.02) throw new CadError(`Le cylindre Ø${big} est trop petit pour un filetage M${nom}.`);
+      if (!s.inner && s.r > F.dia / 2 + F.pitch) throw new CadError(`Le cylindre Ø${big} est trop gros pour un filetage M${nom} : il serait réduit à Ø${nom}.`); if (s.inner && s.r < F.dia / 2 - 2.5 * F.pitch) throw new CadError(`Le trou Ø${big} est trop petit pour un taraudage M${nom}.`);
+      if (q.root <= 0.1 || (!s.inner && q.root < q.crest * 0.35)) throw new CadError('Le pas est trop grand pour ce diamètre.'); if (q.cut > 0.3) out.warning = s.inner ? `Le trou Ø${big} est un peu grand pour M${nom} : filets peu profonds.` : `Le cylindre Ø${big} est un peu petit pour M${nom} : filets peu profonds.`;
+      const cone = (n: typeof e) => { if (!n.free || (!F.chamfer && n.re === undefined)) return undefined; let c = s.inner ? q.root + 0.12 * F.pitch : q.root - 0.12 * F.pitch; if (n.re !== undefined) c = s.inner ? Math.max(c, n.re + 0.02, s.r + n.dz! + 0.02) : Math.min(c, n.re - 0.02, s.r - n.dz! - 0.02); return s.inner ? c : Math.max(c, 0.05); };
+      g.rc = cone(e); if (whole) g.rc2 = cone(x); const depth = Math.abs((g.rc ?? q.crest) - q.crest) + Math.abs((g.rc2 ?? q.crest) - q.crest); if (depth > g.len - F.pitch / 4 && g.rc2 !== undefined && x.re === undefined) g.rc2 = undefined;
+      if (!marks) return threadTool(g, `${F.id}:${i}`);
+      const maj = F.dia / 2, r = s.inner ? Math.max(s.r, maj - 0.54127 * F.pitch) : Math.min(s.r, maj), thin = s.inner ? maj : maj - 0.61343 * F.pitch; const L = g.len, R = s.inner ? 0 : s.r + 0.05, ch: ThreadMark['ch'] = [e.re === undefined ? g.rc : undefined, whole && x.re === undefined ? g.rc2 : undefined];
+      marks.push({ o: g.f.o, z, len: L, whole, r, thin, inner: s.inner, free: [e.free, whole && x.free], ch: [g.rc, g.rc2], label: `M${nom}×${fmt(F.pitch)}${F.left ? ' à gauche' : ''}` });
+      const poly = (pts: V2[]): Body => { const oc = getOC(); const W = ([a, b]: V2) => pnt(add(add(g.f.o, mul(g.f.x, a)), mul(z, b))); const w = k(new oc.BRepBuilderAPI_MakeWire()); pts.forEach((p, j) => w.Add(k(k(new oc.BRepBuilderAPI_MakeEdge(W(p), W(pts[(j + 1) % pts.length]))).Edge()))); const mk = k(new oc.BRepPrimAPI_MakeRevol(k(k(new oc.BRepBuilderAPI_MakeFace(k(w.Wire()), true)).Face()), ax1(g.f.o, z), false)); mk.Build(range()); const solids = sub(k(mk.Shape()), 'SOLID'); for (const y of solids) if (volume(y) < 0) y.Reverse(); return fillNames({ solids, names: new ShapeMap() }, `${F.id}:${i}`); };
+      const parts: Body[] = []; if (Math.abs(r - s.r) > 1e-4) parts.push(poly([[r, e.free ? -0.05 : 0], [r, whole && x.free ? L + 0.05 : L], [R, whole && x.free ? L + 0.05 : L], [R, e.free ? -0.05 : 0]]));
+      const c45 = s.inner ? 1 : -1; for (const j of [0, 1] as const) { const c = ch[j]; if (c === undefined || (c - r) * c45 < 1e-4) continue; const t = (v: number) => j ? L - v : v, h = (c - r) * c45; parts.push(poly(s.inner ? [[c + 0.05, t(-0.05)], [0, t(-0.05)], [0, t(h)], [r, t(h)]] : [[c - 0.05, t(-0.05)], [R, t(-0.05)], [R, t(h + R - r)]])); }
+      return this.join(parts);
+    }));
+  }
+
+  /** Fil fermé d'un contour de lettre (droites et courbes de Bézier exactes). */
+  private glyphWire(c: Contour, f: Frame): { w: Shape; e: Shape[] } {
+    const oc = getOC(); const W = (p: V2) => pnt(toWorld(f, p[0], p[1])); const V = [c.p, ...c.s.slice(0, -1).map(s => s.p)].map(p => k(k(new oc.BRepBuilderAPI_MakeVertex(W(p))).Vertex())); let q = c.p; const mw = k(new oc.BRepBuilderAPI_MakeWire()); const e: Shape[] = [];
+    c.s.forEach((s, i) => { const a = V[i], b = V[(i + 1) % V.length]; let me: any; if (s.t === 'L') me = new oc.BRepBuilderAPI_MakeEdge(a, b); else { const ps = s.t === 'Q' ? [q, s.a, s.p] : [q, s.a, s.b, s.p]; const A = k(new oc.NCollection_Array1_gp_Pnt(1, ps.length)); ps.forEach((p, j) => A.SetValue(j + 1, W(p))); me = new oc.BRepBuilderAPI_MakeEdge(k(new oc.Geom_BezierCurve(A)), a, b); } k(me); if (!me.IsDone()) throw new CadError('Une lettre est trop petite pour être créée.'); mw.Add(k(me.Edge())); e.push(k(mw.Edge())); q = s.p; });
+    if (!mw.IsDone()) throw new CadError('Une lettre n’a pas pu être créée.'); return { w: k(mw.Wire()), e };
+  }
+  private textTool(F: FText, prev: Res, done: Map<string, Res>, out: FeatResult): Body {
+    const oc = getOC(); const b = this.plane(prev, done, F.plane); const ca = Math.cos(F.angle * RAD), sa = Math.sin(F.angle * RAD); const f: Frame = { o: toWorld(b, F.x, F.y), x: add(mul(b.x, ca), mul(b.y, sa)), y: add(mul(b.y, ca), mul(b.x, -sa)), z: b.z }; out.frame = b;
+    const font = fontOf(F.font); if (!font) throw new CadError('La police n’est pas chargée.'); if (!(F.size > 0) || !(F.depth > 0)) throw new CadError('La hauteur et la profondeur doivent être positives.'); if (!F.text.trim()) throw new CadError('Tapez le texte à créer.');
+    const L = layoutText(font, F); if (!L.shapes.length) throw new CadError('Tapez le texte à créer.'); if (L.missing.length) out.warning = `Absent de cette police : ${L.missing.join(' ')}`; out.box = [L.min, L.max]; const v = vec(mul(f.z, F.op === 'cut' ? -F.depth : F.depth));
+    return this.join(L.shapes.map(s => {
+      const o = this.glyphWire(s.outer, f), hs = s.holes.map(h => this.glyphWire(h, f)); const area = (x: Shape) => { const g = k(new oc.GProp_GProps()); oc.BRepGProp.SurfaceProperties(x, g, false, false); return Math.abs(g.Mass()); };
+      const pl = plnOf(f); const face = (w: Shape) => k(k(new oc.BRepBuilderAPI_MakeFace(pl, w, true)).Face()); let fc = face(o.w); const want = area(fc) - hs.reduce((t, h) => t + area(face(h.w)), 0); // les trous doivent tourner à l'inverse du contour
+      if (hs.length) for (const rev of [true, false]) { const mf = k(new oc.BRepBuilderAPI_MakeFace(face(o.w))); for (const h of hs) mf.Add(k(oc.TopoDS.Wire(rev ? k(h.w.Reversed()) : h.w))); const x = k(mf.Face()); if (Math.abs(area(x) - want) < 1e-6 * Math.max(1, want)) { fc = x; break; } }
+      const mk = k(new oc.BRepPrimAPI_MakePrism(fc, v, false, true)); mk.Build(range()); const r = this.sweepNames(F.id, mk, [o, ...hs].flatMap(w => w.e.map(e => ({ e, ent: `${s.glyph}` }))), k(mk.Shape())); for (const x of r.solids) if (volume(x) < 0) x.Reverse(); return r;
+    }));
+  }
+
   private apply(prev: Res, t: Tool, merge: boolean, out: FeatResult): Body {
     if (t.op === 'boss') return fuse(prev.body, t.body, merge);
     if (!prev.body.solids.length) throw new CadError('Il n’y a pas de matière à enlever.');
@@ -308,7 +373,7 @@ export class Engine {
   }
   private replicate(F: FLinear | FCircular | FMirror, prev: Res, done: Map<string, Res>, trs: any[], out: FeatResult): { body: Body; tools: Tool[] } {
     const seeds = this.seeds(F, prev, done); const tools: Tool[] = []; let cur = prev.body;
-    trs.forEach((t, i) => { for (const s of seeds) tools.push({ op: s.op, body: transform(s.body, t, `${F.id}.${i + 1}/`) }); });
+    trs.forEach((t, i) => { for (const s of seeds) tools.push({ op: s.op, body: transform(s.body, t, `${F.id}.${i + 1}/`), marks: s.marks?.map(m => { const T = (p: V3) => readP(k(pnt(p).Transformed(t))), o = T(m.o); return { ...m, o, z: vsub(T(add(m.o, m.z)), o) }; }) }); });
     for (const op of ['boss', 'cut'] as const) { const ts = tools.filter(t => t.op === op); if (ts.length) cur = this.apply({ ...prev, body: cur }, { op, body: this.join(ts.map(t => t.body)) }, true, out); }
     return { body: cur, tools };
   }
@@ -324,7 +389,7 @@ export class Engine {
     return fillNames({ solids, names: new ShapeMap() }, F.id);
   }
 
-  private run(F: Feature, prev: Res, done: Map<string, Res>, key: string): Res {
+  private run(F: Feature, prev: Res, done: Map<string, Res>, key: string, draft = false, plain = false): Res {
     const out: FeatResult = { id: F.id }; const same = (o: Partial<Res> = {}): Res => ({ key, body: prev.body, bodyKey: prev.bodyKey, out, ...o }); const next = (body: Body, tools?: Tool[]): Res => ({ key, body, bodyKey: key, out, tools });
     if (F.suppressed) return same();
     try {
@@ -341,6 +406,8 @@ export class Engine {
           const body = F.type === 'extrude' ? this.extrudeTool(F, prev, done) : F.type === 'revolve' ? this.revolveTool(F, prev, done) : F.type === 'sweep' ? this.sweepTool(F, done) : this.loftTool(F, done);
           const t: Tool = { op: F.op, body }; const r = same({ tools: [t] }); const b = this.apply(prev, t, F.merge, out); return { ...r, body: b, bodyKey: key }; }
         case 'hole': { const t: Tool = { op: 'cut', body: this.holeTool(F, prev, done) }; return next(this.apply(prev, t, true, out), [t]); }
+        case 'text': { const t: Tool = { op: F.op, body: this.textTool(F, prev, done, out) }; if (F.op === 'cut' && !prev.body.solids.length) throw new CadError('Il n’y a pas de matière à graver.'); if (draft) return same({ tools: [t] }); const w = out.warning; const b = F.op === 'boss' && F.merge ? fuseAll(prev.body, t.body) : this.apply(prev, t, F.merge, out); if (F.op === 'cut' && !out.warning) out.warning = w; return next(b, [t]); }
+        case 'thread': { const marks: ThreadMark[] | undefined = plain ? [] : undefined; const t: Tool = { op: 'cut', body: this.threadBody(F, prev, out, marks), marks }; if (plain && !t.body.solids.length) return same({ tools: [t] }); if (draft) return same({ tools: [t] }); return next(this.apply(prev, t, true, out), [t]); }
         case 'fillet': case 'chamfer': { const b = this.blend(F, prev); if ((b as any).lost) out.warning = `${(b as any).lost} arête(s) sélectionnée(s) n’existe(nt) plus.`; return next(b); }
         case 'shell': return next(this.shellBody(F, prev));
         case 'linear': {
@@ -358,14 +425,14 @@ export class Engine {
     } catch (e) { out.error = errText(e); return same(); }
   }
 
-  rebuild(features: Feature[], opt: { preview?: string; known?: string[] } = {}): RebuildResult {
+  rebuild(features: Feature[], opt: { preview?: string; known?: string[]; draft?: boolean } = {}): RebuildResult {
     const t0 = performance.now(); const known = new Set(opt.known ?? []); const done = new Map<string, Res>(); const list: Res[] = [];
     let prev: Res = { key: '0', body: this.bodies.get('0')!, bodyKey: '0', out: { id: '' } }; let before: Res | null = null, chain = '0';
     for (const F of features) {
-      const { name: _n, hidden: _h, ...rest } = F as any; chain = hashStr(chain + JSON.stringify(rest)); const c = this.cache[list.length]; if (F.id === opt.preview) before = prev;
-      const r = c && c.key === chain ? c : this.cache.find(x => x.key === chain) ?? this.run(F, prev, done, chain); list.push(r); if (!F.suppressed) done.set(F.id, r); prev = r;
+      const { name: _n, hidden: _h, ...rest } = F as any; const draft = !!opt.draft && F.id === opt.preview && (F.type === 'thread' || F.type === 'text'); chain = hashStr(chain + JSON.stringify(rest) + (draft ? '~' : '')); const c = this.cache[list.length]; if (F.id === opt.preview) before = prev;
+      const r = c && c.key === chain ? c : this.cache.find(x => x.key === chain) ?? this.run(F, prev, done, chain, draft); list.push(r); if (!F.suppressed) done.set(F.id, r); prev = r;
     }
-    this.cache = list; this.lastBody = { key: prev.bodyKey, body: prev.body };
+    this.cache = list; this.feats = features; this.lastBody = { key: prev.bodyKey, body: prev.body };
     const mesh = (r: { bodyKey: string; body: Body }): MeshData => { let m = this.meshes.get(r.bodyKey); if (!m) { m = meshOf(r.body, this.topo(r), r.bodyKey); this.meshes.set(r.bodyKey, m); } return m; };
     const res: RebuildResult = { feats: list.map(r => r.out), key: prev.bodyKey, ms: 0 };
     if (!known.has(prev.bodyKey)) res.mesh = mesh(prev);
@@ -410,21 +477,42 @@ export class Engine {
       const x = k(new oc.BRepExtrema_DistShapeShape(get(a), get(b))); if (!x.IsDone()) throw new CadError('Mesure impossible.'); return { d: x.Value(), p: readP(x.PointOnShape1(1)), q: readP(x.PointOnShape2(1)) }; });
   }
 
+  /** Pièce avec filetages simplifiés (ISO 6410), pour la mise en plan. */
+  private simplified(): { solids: Shape[]; marks: ThreadMark[] } {
+    const F = this.feats; if (!F.some((f, i) => f.type === 'thread' && !f.suppressed && this.cache[i] && !this.cache[i].out.error)) return { solids: this.lastBody.body.solids, marks: [] };
+    const done = new Map<string, Res>(), marks: ThreadMark[] = []; let prev: Res = { key: '0', body: this.bodies.get('0')!, bodyKey: '0', out: { id: '' } }, own = false;
+    F.forEach((f, i) => { own ||= f.type === 'thread'; const r = own ? this.run(f, prev, done, `plan:${i}:${this.cache[i].key}`, false, true) : this.cache[i]; if (!f.suppressed) { done.set(f.id, r); if (!r.out.error) for (const t of r.tools ?? []) if (t.marks) marks.push(...t.marks); } prev = r; });
+    return { solids: prev.body.solids, marks };
+  }
+
   /** Vues projetées avec arêtes cachées (pour la mise en plan). */
   project(views: ViewName[]): Partial<Record<ViewName, ProjView>> {
     return this.tidy(() => {
-      const oc = getOC(); const s = this.lastBody.body.solids; if (!s.length) throw new CadError('La pièce ne contient aucun volume.'); const i = Math.SQRT1_2;
+      const oc = getOC(); if (!this.lastBody.body.solids.length) throw new CadError('La pièce ne contient aucun volume.'); const { solids: s, marks } = this.simplified(); const i = Math.SQRT1_2;
       const dirs: Record<ViewName, [V3, V3]> = { front: [[0, 0, 1], [1, 0, 0]], top: [[0, 1, 0], [1, 0, 0]], left: [[-1, 0, 0], [0, 0, 1]], iso: [[1, 1, 1], [i, 0, -i]] }; const out: Partial<Record<ViewName, ProjView>> = {};
       for (const v of views) {
         const a = k(new oc.HLRBRep_Algo()); for (const x of s) a.Add(x, 0); a.Projector(k(new oc.HLRAlgo_Projector(ax2([0, 0, 0], dirs[v][0], dirs[v][1])))); a.Update(); a.Hide(); const h = k(new oc.HLRBRep_HLRToShape(a));
         const get = (names: string[]): Prim[] => { const o: Prim[] = []; for (const n of names) { const c = k(h[n]()); if (!c || c.IsNull()) continue; oc.BRepLib.BuildCurves3d(c); for (const e of sub(c, 'EDGE')) { const p = prim(e); if (p) o.push(p); } } return dedupe(o); };
         const r: ProjView = { visible: get(['VCompound', 'OutLineVCompound']), smooth: get(['Rg1LineVCompound']), hidden: get(['HCompound', 'OutLineHCompound']), min: [Infinity, Infinity], max: [-Infinity, -Infinity] };
+        if (v !== 'iso') for (const m of marks) threadLines(m, r, dirs[v][0], dirs[v][1]);
         for (const p of [...r.visible, ...r.smooth]) for (const q of primPts(p)) { r.min = [Math.min(r.min[0], q[0]), Math.min(r.min[1], q[1])]; r.max = [Math.max(r.max[0], q[0]), Math.max(r.max[1], q[1])]; }
         out[v] = r;
       }
       return out;
     });
   }
+}
+
+/** Trait fin conventionnel d'un filetage : deux génératrices de profil, trois quarts de cercle en bout. */
+function threadLines(m: ThreadMark, w: ProjView, d: V3, x: V3) {
+  const y: V3 = [d[1] * x[2] - d[2] * x[1], d[2] * x[0] - d[0] * x[2], d[0] * x[1] - d[1] * x[0]]; const T = (p: V3): V2 => [dot(p, x), dot(p, y)]; const at = (t: number) => add(m.o, mul(m.z, t)); const c = dot(m.z, d);
+  if (Math.abs(c) > 0.9999) {
+    const C = T(m.o), near = m.free[c < 0 ? 0 : 1], q = Math.PI / 2; (near ? w.smooth : w.hidden).push({ t: 'c', c: C, r: m.thin, a0: q + 0.12, a1: 2 * Math.PI + 0.12 }); (w.threads ??= []).push({ c: C, r: m.r, label: m.label });
+    const ch = (p: Prim) => p.t === 'c' && Math.hypot(p.c[0] - C[0], p.c[1] - C[1]) < 1e-3 && m.ch.some(r => r !== undefined && Math.abs(r - p.r) < 1e-3); w.visible = w.visible.filter(p => !ch(p)); w.hidden = w.hidden.filter(p => !ch(p)); return;
+  }
+  if (Math.abs(c) > 1e-4) return; const a = T(at(0)), b = T(at(m.len)), l = Math.hypot(b[0] - a[0], b[1] - a[1]), n: V2 = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; const P = (p: V2, k: number): V2 => [p[0] + n[0] * k, p[1] + n[1] * k]; const cut = (i: 0 | 1) => { const r = m.ch[i]; return r === undefined ? 0 : Math.max(0, m.inner ? r - m.thin : m.thin - r); };
+  const u: V2 = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; const A: V2 = [a[0] + u[0] * cut(0), a[1] + u[1] * cut(0)], B: V2 = [b[0] - u[0] * cut(1), b[1] - u[1] * cut(1)]; const to = m.inner ? w.hidden : w.smooth;
+  for (const s of [1, -1]) to.push({ t: 'l', a: P(A, m.thin * s), b: P(B, m.thin * s) }); if (!m.whole) (m.inner ? w.hidden : w.visible).push({ t: 'l', a: P(b, Math.max(m.r, m.thin)), b: P(b, -Math.max(m.r, m.thin)) });
 }
 
 function prim(e: Shape): Prim | null {

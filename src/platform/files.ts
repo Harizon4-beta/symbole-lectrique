@@ -13,7 +13,7 @@ export const canShare = () => isNative() || !!navigator.canShare?.({ files: [new
 export async function incomingFile(): Promise<{ name: string; data: Uint8Array } | null> { const name = window.AndroidHost?.incoming(); if (!name) return null; const r = await fetch('/_ouvrir'); return r.ok ? { name, data: new Uint8Array(await r.arrayBuffer()) } : null; }
 
 export const safeName = (s: string) => s.trim().replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').slice(0, 80) || 'Piece';
-const MIME: Record<string, string> = { step: 'application/step', stl: 'model/stl', '3mf': 'model/3mf', pdf: 'application/pdf', atelier: 'application/zip' };
+const MIME: Record<string, string> = { step: 'application/step', stl: 'model/stl', '3mf': 'model/3mf', pdf: 'application/pdf', dxf: 'image/vnd.dxf', swb: 'text/plain', txt: 'text/plain', atelier: 'application/zip' };
 
 /** Enregistre dans Téléchargements/Atelier CAO (Android) ou télécharge ; `share` ouvre le partage. Renvoie l'emplacement. */
 export async function saveFile(name: string, data: Uint8Array, share = false): Promise<string> {

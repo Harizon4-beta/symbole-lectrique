@@ -1,4 +1,5 @@
 // Modèle de document : tout est du JSON pur (annuler/rétablir = instantanés).
+import type { FontId } from './text';
 
 export type V3 = [number, number, number];
 export type V2 = [number, number];
@@ -94,6 +95,19 @@ export interface FHole extends FBase {
   dia: number; end: 'blind' | 'through'; depth: number; reverse: boolean;
   cbDia: number; cbDepth: number; csDia: number; csAngle: number;
 }
+/** Filetage métrique réellement modélisé, sur une ou plusieurs faces cylindriques (vis ou taraudage, reconnu tout seul). */
+export interface FThread extends FBase {
+  type: 'thread'; faces: FaceRef[]; size: string; dia: number; pitch: number;
+  end: 'full' | 'blind'; length: number; flip: boolean; left: boolean;
+  /** jeu au diamètre pour l'impression 3D */
+  gap: number; chamfer: boolean;
+}
+/** Texte gravé ou en relief sur un plan ou une face plane. */
+export interface FText extends FBase {
+  type: 'text'; op: Op; plane: PlaneRef | null; text: string; font: FontId; size: number; depth: number;
+  /** position du point d'ancrage dans le repère du plan, et orientation en degrés */
+  x: number; y: number; angle: number; align: 'left' | 'center' | 'right'; spacing: number; mirror: boolean; merge: boolean;
+}
 export interface FLinear extends FBase {
   type: 'linear'; seeds: string[]; bodies: boolean;
   dir: AxisRef | null; count: number; spacing: number; reverse: boolean;
@@ -109,7 +123,7 @@ export interface FPlane extends FBase {
 export interface FImport extends FBase { type: 'import'; blob: string; file: string }
 
 export type Feature =
-  | FSketch | FExtrude | FRevolve | FSweep | FLoft | FFillet | FChamfer | FShell | FHole
+  | FSketch | FExtrude | FRevolve | FSweep | FLoft | FFillet | FChamfer | FShell | FHole | FThread | FText
   | FLinear | FCircular | FMirror | FPlane | FImport;
 export type FeatureType = Feature['type'];
 
@@ -124,6 +138,8 @@ export interface DrawDim {
   at: V2;
   auto?: boolean;
   count?: number;
+  /** désignation qui remplace le diamètre (filetage) */
+  label?: string;
 }
 export interface Drawing {
   format: 'A4' | 'A3'; scale: number; hidden: boolean; iso: boolean;
@@ -151,6 +167,8 @@ export interface FaceMeta {
   n: string; t: 'plane' | 'cyl' | 'cone' | 'sphere' | 'torus' | 'other';
   p: V3; solid: number; area: number;
   nrm?: V3; ax?: V3; o?: V3; r?: number;
+  /** cylindre creux (alésage) */
+  inner?: boolean;
 }
 export interface EdgeMeta {
   f: [string, string]; t: 'line' | 'circle' | 'other'; m: V3; l: number; solid: number;
@@ -172,6 +190,8 @@ export interface MeshData {
 export interface FeatResult {
   id: string; error?: string; warning?: string;
   frame?: Frame; sk?: Sketch; axis?: { o: V3; d: V3 };
+  /** encombrement du texte autour de son point d'ancrage */
+  box?: [V2, V2];
 }
 export interface RebuildResult {
   feats: FeatResult[];
@@ -190,4 +210,4 @@ export type Prim =
   | { t: 'l'; a: V2; b: V2 }
   | { t: 'c'; c: V2; r: number; a0: number; a1: number }
   | { t: 'p'; pts: V2[] };
-export interface ProjView { visible: Prim[]; smooth: Prim[]; hidden: Prim[]; min: V2; max: V2 }
+export interface ProjView { visible: Prim[]; smooth: Prim[]; hidden: Prim[]; min: V2; max: V2; /** cercles filetés vus en bout */ threads?: { c: V2; r: number; label: string }[] }

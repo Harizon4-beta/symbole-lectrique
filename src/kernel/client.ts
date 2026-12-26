@@ -26,7 +26,7 @@ export class Kernel {
   async restart() { this.w.terminate(); for (const p of this.wait.values()) p.ko(new Error('Calcul interrompu.')); this.wait.clear(); this.ready = this.boot(); await this.ready; }
 
   setBlobs(b: Map<string, Uint8Array>) { this.blobs = b; this.sent.clear(); }
-  async rebuild(features: Feature[], opt: { preview?: string; known?: string[] }): Promise<RebuildResult & { heap: number }> {
+  async rebuild(features: Feature[], opt: { preview?: string; known?: string[]; draft?: boolean }): Promise<RebuildResult & { heap: number }> {
     await this.ready; for (const f of features) if (f.type === 'import' && !this.sent.has(f.blob)) { const d = this.blobs.get(f.blob); if (d) { await this.raw('setBlob', [f.blob, d]); this.sent.add(f.blob); } }
     return this.raw('rebuild', [features, opt]);
   }

@@ -20,7 +20,7 @@ export const VIEW_LABEL: Record<ViewName, string> = { front: 'Vue de face', top:
 function primCmds(p: Prim, T: (v: V2) => V2): Cmd[] {
   if (p.t === 'l') return [['M', ...T(p.a)], ['L', ...T(p.b)]]; if (p.t === 'p') return p.pts.map((q, i) => [i ? 'L' : 'M', ...T(q)] as Cmd); return arcCmds(p.c, p.r, p.a0, p.a1, T);
 }
-function arcCmds(c: V2, r: number, a0: number, a1: number, T: (v: V2) => V2): Cmd[] {
+export function arcCmds(c: V2, r: number, a0: number, a1: number, T: (v: V2) => V2): Cmd[] {
   const n = Math.max(1, Math.ceil(Math.abs(a1 - a0) / (Math.PI / 2) - 1e-9)), w = (a1 - a0) / n, k = 4 / 3 * Math.tan(w / 4); const P = (a: number, d = 0): V2 => T([c[0] + r * (Math.cos(a) - d * Math.sin(a)), c[1] + r * (Math.sin(a) + d * Math.cos(a))]);
   const o: Cmd[] = [['M', ...P(a0)]]; for (let i = 0; i < n; i++) { const a = a0 + w * i, b = a + w; o.push(['C', ...P(a, k), ...P(b, -k), ...P(b)]); } if (Math.abs(a1 - a0) > 2 * Math.PI - 1e-9) o.push(['Z']); return o;
 }
@@ -29,10 +29,12 @@ export function dimInput(d: DrawDim): DimIn {
   const g = d.g; if (d.k === 'dia' || d.k === 'rad') return { k: d.k, c: [g[0], g[1]], r: g[2] }; if (d.k === 'ang') return { k: 'ang', o: [g[0], g[1]], a0: g[2], a1: g[3] }; return { k: d.k, a: [g[0], g[1]], b: [g[2], g[3]] };
 }
 export function dimText(d: DrawDim): string {
-  const g = d.g, n = d.count && d.count > 1 ? `${d.count}× ` : ''; if (d.k === 'dia') return `${n}Ø${fmt(g[2] * 2, 2)}`; if (d.k === 'rad') return `${n}R${fmt(g[2], 2)}`; if (d.k === 'ang') return `${fmt((g[3] - g[2]) * 180 / Math.PI, 1)}°`;
+  const g = d.g, n = d.count && d.count > 1 ? `${d.count}× ` : ''; if (d.label) return n + d.label; if (d.k === 'dia') return `${n}Ø${fmt(g[2] * 2, 2)}`; if (d.k === 'rad') return `${n}R${fmt(g[2], 2)}`; if (d.k === 'ang') return `${fmt((g[3] - g[2]) * 180 / Math.PI, 1)}°`;
   return fmt(d.k === 'h' ? Math.abs(g[2] - g[0]) : d.k === 'v' ? Math.abs(g[3] - g[1]) : Math.hypot(g[2] - g[0], g[3] - g[1]), 2);
 }
 
+/** Désignation du filetage porté par un cercle, sinon chaîne vide. */
+export const tag = (w: ProjView, p: { c: V2; r: number }) => w.threads?.find(t => Math.hypot(t.c[0] - p.c[0], t.c[1] - p.c[1]) < 1e-3 && Math.abs(t.r - p.r) < 1e-3)?.label ?? '';
 /** Cotes d'encombrement et diamètres posés automatiquement. */
 export function autoDims(v: Views, scale: number, nid: () => string): DrawDim[] {
   const o: DrawDim[] = [], m = 11 / scale; const f = v.front, l = v.left; const add = (d: Omit<DrawDim, 'id' | 'auto'>) => o.push({ ...d, id: nid(), auto: true });
@@ -44,10 +46,10 @@ export function autoDims(v: Views, scale: number, nid: () => string): DrawDim[] 
   if (l) wide('left', l);
   for (const n of ['front', 'top', 'left'] as const) {
     const w = v[n]; if (!w) continue; const by = new Map<string, { c: V2; r: number }[]>();
-    for (const p of w.visible) if (p.t === 'c' && p.a1 - p.a0 > 2 * Math.PI - 1e-6) { const k = p.r.toFixed(3); const L = by.get(k) ?? []; if (!L.some(q => Math.hypot(q.c[0] - p.c[0], q.c[1] - p.c[1]) < 1e-3)) L.push(p); by.set(k, L); }
+    for (const p of w.visible) if (p.t === 'c' && p.a1 - p.a0 > 2 * Math.PI - 1e-6) { const k = p.r.toFixed(3) + tag(w, p); const L = by.get(k) ?? []; if (!L.some(q => Math.hypot(q.c[0] - p.c[0], q.c[1] - p.c[1]) < 1e-3)) L.push(p); by.set(k, L); }
     // une étiquette par diamètre, à droite de la vue, réparties de haut en bas sans se chevaucher
     const lab = [...by.values()].sort((a, b) => b[0].r - a[0].r).slice(0, 9).map(L => { const c = L.sort((a, b) => (b.c[0] + b.c[1]) - (a.c[0] + a.c[1]))[0]; return { c, n: L.length, y: c.c[1] + c.r }; }).sort((a, b) => b.y - a.y); const gap = 5.6 / scale; let y = Math.min(w.max[1] + 3 / scale, Math.max((lab[0]?.y ?? 0) + 2 / scale, (w.min[1] + w.max[1] + gap * (lab.length - 1)) / 2));
-    for (const l of lab) { add({ view: n, k: 'dia', g: [l.c.c[0], l.c.c[1], l.c.r], at: [w.max[0] + 6 / scale, y], count: l.n }); y -= gap; }
+    for (const l of lab) { const label = tag(w, l.c); add({ view: n, k: 'dia', g: [l.c.c[0], l.c.c[1], l.c.r], at: [w.max[0] + 6 / scale, y], count: l.n, ...(label ? { label } : {}) }); y -= gap; }
   }
   return o;
 }
@@ -63,11 +65,8 @@ export function autoScale(d: Drawing, v: Views): number {
 
 export function buildSheet(d: Drawing, v: Views, info: { material: string; mass?: number; color?: string }, sel?: string): Sheet {
   const [w, h] = sheetSize(d); const items: Item[] = []; const { W, H, D } = bounds(v); const scale = d.scale || autoScale(d, v); const s = scale;
-  const line = (x1: number, y1: number, x2: number, y2: number, lw = 0.25) => items.push({ t: 'path', d: [['M', x1, y1], ['L', x2, y2]], w: lw });
   const text = (x: number, y: number, t: string, size: number, o: Partial<Extract<Item, { t: 'text' }>> = {}) => items.push({ t: 'text', x, y, s: t, size, ...o });
-  // cadre
-  items.push({ t: 'path', d: [['M', FRAME, FRAME], ['L', w - FRAME, FRAME], ['L', w - FRAME, h - FRAME], ['L', FRAME, h - FRAME], ['Z']], w: 0.7 });
-  for (const [x, y, dx, dy] of [[w / 2, FRAME, 0, -5], [w / 2, h - FRAME, 0, 5], [FRAME, h / 2, -5, 0], [w - FRAME, h / 2, 5, 0]]) line(x, y, x + dx, y + dy, 0.5);
+  sheetFrame(items, w, h);
   // placement : face en haut à gauche, gauche à droite de la face, dessus en dessous
   const aw = w - 2 * FRAME, ah = h - 2 * FRAME; const usedW = (W + D) * s, usedH = (H + D) * s; const gx = Math.max(24, Math.min(50, (aw - usedW - 36) / 2)), gy = Math.max(16, Math.min(40, (ah - usedH - 30) / 2)); const x0 = FRAME + Math.max(22, (aw - usedW - gx) / 2.4), y0 = FRAME + Math.max(18, (ah - usedH - gy) / 2.2);
   const places: Sheet['places'] = {}; const put = (n: ViewName, x: number, y: number, k = s) => { const q = v[n]; if (q) places[n] = { ox: x - q.min[0] * k, oy: y + q.max[1] * k, s: k }; };
@@ -89,16 +88,25 @@ export function buildSheet(d: Drawing, v: Views, info: { material: string; mass?
     for (const a of g.arrows) { const [x, y] = T(a.p), ux = a.d[0], uy = -a.d[1]; items.push({ t: 'path', d: [['M', x, y], ['L', x - ux * 2.8 - uy * 0.5, y - uy * 2.8 + ux * 0.5], ['L', x - ux * 2.8 + uy * 0.5, y - uy * 2.8 - ux * 0.5], ['Z']], fill: col ?? '#000000', dim: c.id }); }
     const [tx, ty] = T(g.text); text(tx, ty, dimText(c), 2.6, { anchor: 'middle', rot: g.rot * 180 / Math.PI, col, dim: c.id });
   }
-  // cartouche
-  const X = w - FRAME - TB.w, Y = h - FRAME - TB.h; items.push({ t: 'path', d: [['M', X, Y], ['L', X + TB.w, Y], ['L', X + TB.w, Y + TB.h], ['L', X, Y + TB.h], ['Z']], fill: '#ffffff' }, { t: 'path', d: [['M', X, Y + TB.h], ['L', X, Y], ['L', X + TB.w, Y]], w: 0.7 });
-  line(X, Y + 17, X + TB.w, Y + 17, 0.35); line(X, Y + 25.5, X + TB.w, Y + 25.5, 0.2); line(X + 98, Y, X + 98, Y + TB.h, 0.35); line(X + 49, Y + 17, X + 49, Y + TB.h, 0.2); line(X + 124, Y + 17, X + 124, Y + TB.h, 0.2);
-  const fit = (t: string, size: number, max: number, bold = false) => Math.min(size, max * 0.716 / (textWidth(t, bold) || 1)); const cell = (x: number, y: number, k: string, t: string, max: number) => { text(x + 1.5, y + 2.9, k, 1.5, { col: '#555555' }); text(x + 1.5, y + 7, t, fit(t, 2.4, max - 3)); };
-  text(X + 1.5, Y + 2.9, 'Titre', 1.5, { col: '#555555' }); text(X + 49, Y + 11.5, d.title, fit(d.title, 4.6, 92, true), { anchor: 'middle', bold: true });
-  cell(X, Y + 17, 'Dessiné par', d.author || '—', 49); cell(X + 49, Y + 17, 'Date', d.date || '—', 49); cell(X, Y + 25.5, 'Matière', info.material, 49); cell(X + 49, Y + 25.5, 'Tolérances générales', d.tolerance || '—', 49);
-  cell(X + 98, Y + 17, 'Échelle', scaleLabel(scale), 26); cell(X + 124, Y + 17, 'Format', d.format, 26); cell(X + 98, Y + 25.5, 'Masse', info.mass ? (info.mass < 1000 ? `${fmt(info.mass, 1)} g` : `${fmt(info.mass / 1000, 2)} kg`) : '—', 26); cell(X + 124, Y + 25.5, 'Unité', 'mm', 26);
-  text(X + 99.5, Y + 2.9, 'N° de plan', 1.5, { col: '#555555' }); text(X + 99.5, Y + 9, d.number || '—', fit(d.number || '—', 3, 28)); symbol(items, X + 131, Y + 8.5);
-  if (d.note) { text(FRAME + 3, h - FRAME - 7.5, 'Remarques', 1.6, { col: '#555555' }); text(FRAME + 3, h - FRAME - 3.5, d.note, fit(d.note, 2.4, X - FRAME - 6)); }
+  const X = titleBlock(items, w, h, { title: d.title, number: d.number, author: d.author, date: d.date, a: ['Matière', info.material], b: ['Tolérances générales', d.tolerance || '—'], scale: scaleLabel(scale), format: d.format, c: ['Masse', info.mass ? (info.mass < 1000 ? `${fmt(info.mass, 1)} g` : `${fmt(info.mass / 1000, 2)} kg`) : '—'], projection: true });
+  if (d.note) { text(FRAME + 3, h - FRAME - 7.5, 'Remarques', 1.6, { col: '#555555' }); text(FRAME + 3, h - FRAME - 3.5, d.note, fitText(d.note, 2.4, X - FRAME - 6)); }
   return { w, h, items, places, scale };
+}
+const fitText = (t: string, size: number, max: number, bold = false) => Math.min(size, max * 0.716 / (textWidth(t, bold) || 1));
+export function sheetFrame(items: Item[], w: number, h: number) {
+  items.push({ t: 'path', d: [['M', FRAME, FRAME], ['L', w - FRAME, FRAME], ['L', w - FRAME, h - FRAME], ['L', FRAME, h - FRAME], ['Z']], w: 0.7 });
+  for (const [x, y, dx, dy] of [[w / 2, FRAME, 0, -5], [w / 2, h - FRAME, 0, 5], [FRAME, h / 2, -5, 0], [w - FRAME, h / 2, 5, 0]]) items.push({ t: 'path', d: [['M', x, y], ['L', x + dx, y + dy]], w: 0.5 });
+}
+/** Cartouche en bas à droite ; renvoie son bord gauche. `a`, `b`, `c` : libellé et valeur des cases libres. */
+export function titleBlock(items: Item[], w: number, h: number, t: { title: string; number: string; author: string; date: string; a: [string, string]; b: [string, string]; c: [string, string]; scale: string; format: string; projection: boolean }): number {
+  const X = w - FRAME - TB.w, Y = h - FRAME - TB.h; const line = (x1: number, y1: number, x2: number, y2: number, lw: number) => items.push({ t: 'path', d: [['M', x1, y1], ['L', x2, y2]], w: lw }); const text = (x: number, y: number, s: string, size: number, o: Partial<Extract<Item, { t: 'text' }>> = {}) => items.push({ t: 'text', x, y, s, size, ...o });
+  items.push({ t: 'path', d: [['M', X, Y], ['L', X + TB.w, Y], ['L', X + TB.w, Y + TB.h], ['L', X, Y + TB.h], ['Z']], fill: '#ffffff' }, { t: 'path', d: [['M', X, Y + TB.h], ['L', X, Y], ['L', X + TB.w, Y]], w: 0.7 });
+  line(X, Y + 17, X + TB.w, Y + 17, 0.35); line(X, Y + 25.5, X + TB.w, Y + 25.5, 0.2); line(X + 98, Y, X + 98, Y + TB.h, 0.35); line(X + 49, Y + 17, X + 49, Y + TB.h, 0.2); line(X + 124, Y + 17, X + 124, Y + TB.h, 0.2);
+  const cell = (x: number, y: number, k: string, v: string, max: number) => { text(x + 1.5, y + 2.9, k, 1.5, { col: '#555555' }); text(x + 1.5, y + 7, v, fitText(v, 2.4, max - 3)); };
+  text(X + 1.5, Y + 2.9, 'Titre', 1.5, { col: '#555555' }); text(X + 49, Y + 11.5, t.title, fitText(t.title, 4.6, 92, true), { anchor: 'middle', bold: true });
+  cell(X, Y + 17, 'Dessiné par', t.author || '—', 49); cell(X + 49, Y + 17, 'Date', t.date || '—', 49); cell(X, Y + 25.5, ...t.a, 49); cell(X + 49, Y + 25.5, ...t.b, 49);
+  cell(X + 98, Y + 17, 'Échelle', t.scale, 26); cell(X + 124, Y + 17, 'Format', t.format, 26); cell(X + 98, Y + 25.5, ...t.c, 26); cell(X + 124, Y + 25.5, 'Unité', 'mm', 26);
+  text(X + 99.5, Y + 2.9, 'N° de plan', 1.5, { col: '#555555' }); text(X + 99.5, Y + 9, t.number || '—', fitText(t.number || '—', 3, 28)); if (t.projection) symbol(items, X + 131, Y + 8.5); return X;
 }
 /** Symbole de projection premier dièdre (méthode E). */
 function symbol(o: Item[], x: number, y: number) {

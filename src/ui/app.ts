@@ -1,10 +1,11 @@
 // État de l'application : document, historique, commandes, sélection, échanges avec le moteur.
 import { useEffect, useState } from 'preact/hooks';
-import { emptySketch, featureName, MATERIALS, newDoc, newFeature } from '../core/defaults';
-import { STD, STD_NAMES, dist, dot, frameFromNormal, toWorld } from '../core/math';
+import { emptySketch, featureName, MATERIALS, newDoc, newFeature, threadFor, THREADS } from '../core/defaults';
+import { STD, STD_NAMES, dist, dot, frameFromNormal, toLocal, toWorld } from '../core/math';
 import { inRegion } from '../core/regions';
 import type { AxisRef, Doc, Drawing, EdgeRef, FExtrude, FImport, FRevolve, FSketch, FaceRef, Feature, FeatureType, Frame, MassProps, MeshData, Op, PlaneRef, RebuildResult, Sketch, StdPlane, V2, V3, VertexRef, ViewName } from '../core/types';
 import { to3MF, toSTL } from '../export/mesh';
+import { surveyable, surveySheet, toDXF } from '../export/survey';
 import { autoDims, autoScale, buildSheet, validDims, type Views } from '../export/sheet';
 import { toPDF } from '../export/pdf';
 import { Kernel } from '../kernel/client';
@@ -20,7 +21,7 @@ export type Tab = 'features' | 'sketch' | 'evaluate' | 'output';
 export interface Cmd { f: Feature; isNew: boolean; index: number; field: string; final: boolean; err?: string; /** premier aperçu déjà cadré */ framed?: boolean }
 export interface Ask { title: string; value: number; unit: string; done: (v: number) => void; note?: string; at?: { x: number; y: number }; int?: boolean; min?: number; max?: number }
 export interface Menu { x: number; y: number; title?: string; items: { label: string; icon?: string; act: () => void; danger?: boolean; off?: boolean }[] }
-type Dialog = { k: 'export' } | { k: 'help' } | { k: 'mass'; m: MassProps } | { k: 'material' } | { k: 'rename'; id: string | null } | { k: 'confirm'; title: string; text: string; ok: string; act: () => void };
+type Dialog = { k: 'export' } | { k: 'help' } | { k: 'mass'; m: MassProps } | { k: 'material' } | { k: 'survey'; id: string } | { k: 'rename'; id: string | null } | { k: 'confirm'; title: string; text: string; ok: string; act: () => void };
 
 /** Champs de sélection de chaque fonction : ce que chaque zone accepte. */
 export const ACCEPT: Record<string, PickFilter & { sketch?: boolean; feature?: boolean; line?: boolean; region?: boolean }> = {
@@ -48,13 +49,16 @@ class App {
 
   async boot() { listDocs().then(l => this.set({ recent: l })).catch(() => {}); try { await this.kernel.start(p => { this.loading = p; this.notify(); }); this.loading = 1; if (this.doc) this.rebuild(); this.notify(); } catch (e) { console.error(e); this.fatal = (e as Error).message; this.notify(); } }
   mount(el: HTMLElement) {
-    this.viewer = new Viewer(el); this.viewer.overlay = c => { if (!this.sketch) this.drawSketches(c); this.sketch?.draw(c); this.drawHandle(c); };
+    this.viewer = new Viewer(el); this.viewer.overlay = c => { if (!this.sketch) this.drawSketches(c); this.sketch?.draw(c); this.drawHandle(c); this.drawText(c); };
     this.viewer.extra = () => { const o: V3[] = []; const add = (f: Frame, sk: Sketch) => { for (const [k, p] of Object.entries(sk.pts)) if (k !== 'O') o.push(toWorld(f, p.x, p.y)); for (const e of sk.ents) if (e.t === 'circle') for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) o.push(toWorld(f, sk.pts[e.o].x + x * e.r, sk.pts[e.o].y + y * e.r)); if (f === this.sketch?.frame) for (const c of sk.cons) if (c.pos) o.push(toWorld(f, ...c.pos)); }; const s = this.sketch, k = this.sketchData(); if (s && k) add(s.frame, k); else for (const x of this.shownSketches()) add(x.frame, x.sk); return o; };
-    bindGestures(el, this.viewer, { nav: () => this.sketch ? 'pan' : 'rotate', down: p => this.down(p), move: p => this.move(p), up: (p, m) => { if (this.dragging) { this.dragging = false; return; } this.sketch?.up(p, m); }, cancel: () => { this.dragging = false; this.sketch?.cancel(); }, tap: (p, d) => this.tap(p, d), hover: p => this.onHover(p), long: p => this.long(p) });
+    bindGestures(el, this.viewer, { nav: () => this.sketch ? 'pan' : 'rotate', down: p => this.down(p), move: p => this.move(p), up: (p, m) => { if (this.dragging) { this.dragging = false; this.dropText(); return; } this.sketch?.up(p, m); }, cancel: () => { this.dragging = false; this.txt = null; this.viewer.shiftTool([0, 0, 0]); this.sketch?.cancel(); }, tap: (p, d) => this.tap(p, d), hover: p => this.onHover(p), long: p => this.long(p) });
   }
 
   // ---- documents
   async newPart() { const n = this.recent.map(r => /^Pièce(\d+)$/.exec(r.name)?.[1]).filter(Boolean).map(Number); this.load(newDoc('Pièce' + (Math.max(0, ...n) + 1)), new Map(), crypto.randomUUID()); }
+  /** Relevé sur le terrain : esquisse vue de dessus, à l'échelle d'une pièce de bâtiment. */
+  newSurvey() { const n = this.recent.map(r => /^Relevé(\d+)$/.exec(r.name)?.[1]).filter(Boolean).map(Number); this.load(newDoc('Relevé' + (Math.max(0, ...n) + 1)), new Map(), crypto.randomUUID()); requestAnimationFrame(async () => { await this.idle(); this.first = false; this.span = 2600; this.beginSketch({ k: 'std', p: 'top' }); this.span = 45; }); }
+  private span = 45;
   load(doc: Doc, blobs: Map<string, Uint8Array>, id: string) {
     this.doc = doc; this.blobs = blobs; this.docId = id; this.past = []; this.future = []; this.snap = JSON.stringify(doc); this.kernel.setBlobs(blobs); this.meshes.clear(); this.res = null; this.sel = []; this.cmd = null; this.sketch = null; this.measure = null; this.section = null; this.pickPlane = false; this.after = null; this.tab = 'features'; this.screen = 'part'; this.dialog = null; this.first = true; this.dr = null; this.thumb = ''; this.display = null; this.notify();
     requestAnimationFrame(() => { this.viewer.setClip(null); this.viewer.setLook(this.style, doc.color); this.viewer.setMesh(null); this.syncPlanes(); this.viewer.goTo(VIEWS.iso.q, undefined, 0); this.rebuild(); });
@@ -91,7 +95,7 @@ class App {
   private async pump() {
     if (this.busy || !this.want || !this.doc || this.loading < 1) return; this.want = false; this.busy = true; const my = ++this.seq; const slow = window.setTimeout(() => { this.slow = true; this.notify(); }, 1200); this.notify();
     try {
-      const { list, preview } = this.plan(); const r = await this.kernel.rebuild(JSON.parse(JSON.stringify(list)), { preview, known: [...this.meshes.keys()] }); if (r.mesh) this.meshes.set(r.key, r.mesh); if (r.prevMesh) this.meshes.set(r.prevKey!, r.prevMesh); while (this.meshes.size > 10) this.meshes.delete(this.meshes.keys().next().value!);
+      const { list, preview } = this.plan(); const r = await this.kernel.rebuild(JSON.parse(JSON.stringify(list)), { preview, known: [...this.meshes.keys()], draft: !!this.cmd && !this.cmd.final }); if (r.mesh) this.meshes.set(r.key, r.mesh); if (r.prevMesh) this.meshes.set(r.prevKey!, r.prevMesh); while (this.meshes.size > 10) this.meshes.delete(this.meshes.keys().next().value!);
       if (my === this.seq && this.doc) { this.res = r; this.show(); if (r.heap > 1600 && Date.now() - this.lastRestart > 60000) { this.lastRestart = Date.now(); this.want = true; await this.kernel.restart(); } }
     } catch (e) { this.toast((e as Error).message); } finally { clearTimeout(slow); this.busy = false; this.slow = false; this.notify(); if (this.want) this.pump(); }
   }
@@ -102,7 +106,7 @@ class App {
   private show() {
     const r = this.res!, v = this.viewer; const cur = this.meshes.get(r.key) ?? null; const c = this.cmd; const mine = r.feats[r.feats.length - 1];
     if (c) {
-      const prev = this.meshes.get(r.prevKey ?? r.key) ?? cur; c.err = mine?.error ?? mine?.warning; const m = c.final ? cur : prev; this.display = m; v.ghost = false; v.setMesh(m); if (c.final || mine?.error) v.setTool(null); else if (r.tool) { v.setTool({ mesh: r.tool.mesh, cut: r.tool.op === 'cut' }); if (c.isNew && !c.framed && !prev?.solids) { c.framed = true; const { min: a, max: b } = r.tool.mesh; v.goTo(null, [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i & 1 ? a[0] : b[0], i & 2 ? a[1] : b[1], i & 4 ? a[2] : b[2]] as V3)); } } else if (cur && ['fillet', 'chamfer', 'shell'].includes(c.f.type)) { const F = cur.faces.map((f, i) => f.n.startsWith(c.f.id + ':') ? i : -1).filter(i => i >= 0); v.setTool(F.length ? { mesh: cur, faces: F, cut: c.f.type === 'shell' } : null); } else v.setTool(null);
+      const prev = this.meshes.get(r.prevKey ?? r.key) ?? cur; c.err = mine?.error ?? mine?.warning; const m = c.final ? cur : prev; this.display = m; v.ghost = false; v.setMesh(m); if (c.final || mine?.error) v.setTool(null); else if (r.tool) { v.setTool({ mesh: r.tool.mesh, cut: r.tool.op === 'cut', top: c.f.type === 'text' }); if (c.isNew && !c.framed && !prev?.solids) { c.framed = true; const { min: a, max: b } = r.tool.mesh; v.goTo(null, [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i & 1 ? a[0] : b[0], i & 2 ? a[1] : b[1], i & 4 ? a[2] : b[2]] as V3)); } } else if (cur && ['fillet', 'chamfer', 'shell'].includes(c.f.type)) { const F = cur.faces.map((f, i) => f.n.startsWith(c.f.id + ':') ? i : -1).filter(i => i >= 0); v.setTool(F.length ? { mesh: cur, faces: F, cut: c.f.type === 'shell' } : null); } else v.setTool(null);
     } else { this.display = cur; v.setTool(null); v.setMesh(cur); }
     if (this.sketch) { this.sketch.loadModel(); }
     if (this.first) { this.first = false; if (cur?.solids) v.goTo(null); } this.applyClip(); this.syncPlanes(); this.marks(); if (this.measure) this.runMeasure();
@@ -122,7 +126,7 @@ class App {
   planeRef(id: string): PlaneRef { return id in STD ? { k: 'std', p: id as StdPlane } : { k: 'feat', id }; }
   marks() {
     const g = { faces: [] as number[], edges: [] as number[], verts: [] as number[] }; const add = (s: Sel) => { if (s.k === 'face') g.faces.push(this.findFace(s.ref)); else if (s.k === 'edge') g.edges.push(this.findEdge(s.ref)); else if (s.k === 'vertex') g.verts.push(this.findVertex(s.ref)); else if (s.k === 'feature') this.display?.faces.forEach((f, i) => { if (this.owner(f.n)?.id === s.id) g.faces.push(i); }); };
-    for (const s of this.measure ? this.measure.sel : this.cmd ? this.cmdSel() : this.sel) add(s); let h = null; if (this.hover) { const x = this.hover; h = { faces: x.k === 'face' ? [x.i] : [], edges: x.k === 'edge' ? [x.i] : [], verts: x.k === 'vertex' ? [x.i] : [] }; } this.viewer.setMarks([g], h);
+    for (const s of this.measure ? this.measure.sel : this.cmd ? this.cmdSel() : this.sel) add(s); let h = null; if (this.hover) { const x = this.hover; h = { faces: x.k === 'face' ? [x.i] : [], edges: x.k === 'edge' ? [x.i] : [], verts: x.k === 'vertex' ? [x.i] : [] }; } const c = this.cmd?.f.type; const soft = !this.cmd?.final && this.viewer.hasTool && (c === 'text' || c === 'thread'); this.viewer.setMarks([soft ? { ...g, opacity: 0.16 } : g], h);
   }
   cmdSel(): Sel[] { const f = this.cmd!.f as any; const o: Sel[] = []; const F = (r?: FaceRef | null) => r && o.push({ k: 'face', ref: r }), A = (a?: AxisRef | null) => { if (a?.k === 'edge') o.push({ k: 'edge', ref: a.ref }); if (a?.k === 'face') o.push({ k: 'face', ref: a.ref }); }, P = (p?: PlaneRef | null) => { if (p?.k === 'face') F(p.ref); }; for (const r of f.faces ?? []) F(r); for (const r of f.edges ?? []) o.push({ k: 'edge', ref: r }); F(f.end === 'upto' ? f.upto : null); A(f.dir); A(f.dir2); A(f.axis?.k ? f.axis : null); P(f.plane); P(f.base); for (const id of f.seeds ?? []) o.push({ k: 'feature', id }); return o; }
   syncPlanes() {
@@ -134,8 +138,8 @@ class App {
 
   // ---- gestes
   private filter(): PickFilter { if (this.pickPlane) return { face: true, plane: true }; if (this.cmd) { const a = ACCEPT[this.cmd.field]; return a ? { face: a.face, edge: a.edge, vertex: a.vertex, plane: a.plane } : {}; } if (this.measure) return { face: true, edge: true, vertex: true }; return { face: true, edge: true, vertex: true, plane: true }; }
-  private down(p: PInfo): boolean { this.ctxBar = null; if (this.menu) { this.menu = null; this.notify(); } if (this.handle && Math.hypot(p.x - this.handle.b[0], p.y - this.handle.b[1]) < (p.type === 'touch' ? 34 : 20)) { this.dragging = true; return true; } return this.sketch?.down(p) ?? false; }
-  private move(p: PInfo) { if (this.dragging) this.dragHandle(p); else this.sketch?.move(p); }
+  private down(p: PInfo): boolean { this.ctxBar = null; if (this.menu) { this.menu = null; this.notify(); } if (this.handle && Math.hypot(p.x - this.handle.b[0], p.y - this.handle.b[1]) < (p.type === 'touch' ? 34 : 20)) { this.dragging = true; return true; } if (this.grabText(p)) { this.dragging = true; return true; } return this.sketch?.down(p) ?? false; }
+  private move(p: PInfo) { if (this.dragging) { if (this.txt) this.dragText(p); else this.dragHandle(p); } else this.sketch?.move(p); }
   private onHover(p: PInfo | null) { if (this.sketch) { this.sketch.hover(p); return; } const h = p ? this.viewer.pick(p.x, p.y, this.filter(), p.tol) : null; const same = h?.k === this.hover?.k && (h as any)?.i === (this.hover as any)?.i && (h as any)?.id === (this.hover as any)?.id; this.hover = h; if (!same) { this.marks(); if (this.viewer.planes.length) this.syncPlanes(); } }
   private triad(p: PInfo) { return Math.hypot(p.x - 46, p.y - (this.viewer.h - 46)) < 40; }
   private lastX = 0;
@@ -166,6 +170,22 @@ class App {
   }
   private dragHandle(p: PInfo) { const h = this.handle, f = this.cmd?.f; if (!h || f?.type !== 'extrude') return; const v = this.viewer, a = v.project(h.o), u = v.project([h.o[0] + h.dir[0], h.o[1] + h.dir[1], h.o[2] + h.dir[2]]), ux = u[0] - a[0], uy = u[1] - a[1], l2 = ux * ux + uy * uy, l = Math.sqrt(l2); let d = ((p.x - ux / l * 26 - a[0]) * ux + (p.y - uy / l * 26 - a[1]) * uy) / l2; const px = 1 / l; const step = px > 2 ? 10 : px > 0.8 ? 5 : px > 0.2 ? 1 : px > 0.08 ? 0.5 : 0.1; if (f.end === 'mid') d = Math.abs(d * 2); d = Math.round(d / step) * step; const rev = d < 0; d = Math.max(step, +Math.abs(d).toFixed(3)); this.patch(rev ? { depth: d, reverse: !f.reverse } : { depth: d }); }
 
+  // ---- texte déplacé au doigt
+  private txt: { p0: V2; x: number; y: number; nx: number; ny: number; snap: [boolean, boolean] } | null = null;
+  private textFrame() { const f = this.cmd?.f; if (f?.type !== 'text') return null; const r = this.featRes(f.id); if (!r?.frame || !r.box || r.error) return null; return { f, frame: r.frame, box: r.box }; }
+  /** Centre de la face qui porte le texte, dans le repère de la face. */
+  private textHome(f: { plane: PlaneRef | null }, frame: Frame): V2 { if (f.plane?.k !== 'face') return [0, 0]; const m = this.display?.faces[this.findFace(f.plane.ref)]; const q = toLocal(frame, m?.p ?? f.plane.ref.p); return [q[0], q[1]]; }
+  private grabText(p: PInfo): boolean { const t = this.textFrame(); if (!t) return false; const q = this.viewer.onPlane(t.frame, p.x, p.y); if (!q) return false; const a = -t.f.angle * Math.PI / 180, dx = q[0] - t.f.x, dy = q[1] - t.f.y, u = dx * Math.cos(a) - dy * Math.sin(a), v = dx * Math.sin(a) + dy * Math.cos(a), m = (p.type === 'touch' ? 16 : 6) / this.viewer.zoom; if (u < t.box[0][0] - m || u > t.box[1][0] + m || v < t.box[0][1] - m || v > t.box[1][1] + m) return false; this.txt = { p0: q, x: t.f.x, y: t.f.y, nx: t.f.x, ny: t.f.y, snap: [false, false] }; return true; }
+  private dragText(p: PInfo) { const t = this.textFrame(), d = this.txt; if (!t || !d) return; const q = this.viewer.onPlane(t.frame, p.x, p.y); if (!q) return; const px = 1 / this.viewer.zoom, st = px > 0.8 ? 5 : px > 0.15 ? 1 : px > 0.05 ? 0.5 : 0.1, h = this.textHome(t.f, t.frame); const one = (v: number, c: number): [number, boolean] => Math.abs(v - c) < 9 * px ? [+c.toFixed(4), true] : [+(Math.round(v / st) * st).toFixed(3), false]; const [x, sx] = one(d.x + q[0] - d.p0[0], h[0]), [y, sy] = one(d.y + q[1] - d.p0[1], h[1]); d.nx = x; d.ny = y; d.snap = [sx, sy]; const a = toWorld(t.frame, d.x, d.y), b = toWorld(t.frame, x, y); this.viewer.shiftTool([b[0] - a[0], b[1] - a[1], b[2] - a[2]]); }
+  private dropText() { const d = this.txt; this.txt = null; if (d && (d.nx !== d.x || d.ny !== d.y)) this.patch({ x: d.nx, y: d.ny }); else this.viewer.draw(); }
+  centerText() { const t = this.textFrame(); if (t) { const h = this.textHome(t.f, t.frame); this.patch({ x: +h[0].toFixed(4) || 0, y: +h[1].toFixed(4) || 0 }); } }
+  private drawText(c: CanvasRenderingContext2D) {
+    const t = this.textFrame(); if (!t || this.cmd!.final) return; const d = this.txt, x = d?.nx ?? t.f.x, y = d?.ny ?? t.f.y, a = t.f.angle * Math.PI / 180, V = this.viewer, m = 7 / V.zoom; const P = (u: number, v: number): V2 => { const q = V.project(toWorld(t.frame, x + u * Math.cos(a) - v * Math.sin(a), y + u * Math.sin(a) + v * Math.cos(a))); return [q[0], q[1]]; };
+    const [[x0, y0], [x1, y1]] = t.box; c.save(); c.strokeStyle = '#2f7fe6'; c.lineWidth = 1.6; c.setLineDash([6, 4]); c.beginPath(); [[x0 - m, y0 - m], [x1 + m, y0 - m], [x1 + m, y1 + m], [x0 - m, y1 + m]].forEach(([u, v], i) => { const q = P(u, v); i ? c.lineTo(...q) : c.moveTo(...q); }); c.closePath(); c.stroke();
+    if (d) { const h = this.textHome(t.f, t.frame), L = 4e3 / V.zoom, W = (u: number, v: number): V2 => { const q = V.project(toWorld(t.frame, u, v)); return [q[0], q[1]]; }; c.setLineDash([]); c.strokeStyle = '#c2408f'; c.lineWidth = 1.2; c.beginPath(); if (d.snap[0]) { c.moveTo(...W(h[0], h[1] - L)); c.lineTo(...W(h[0], h[1] + L)); } if (d.snap[1]) { c.moveTo(...W(h[0] - L, h[1])); c.lineTo(...W(h[0] + L, h[1])); } c.stroke(); }
+    c.restore();
+  }
+
   // ---- commandes (PropertyManager)
   patch(p: Record<string, any>) { if (!this.cmd) return; Object.assign(this.cmd.f, p); this.rebuild(); this.viewer.draw(); this.syncPlanes(); this.notify(); }
   focus(field: string) { if (!this.cmd) return; this.cmd.field = this.cmd.field === field ? '' : field; this.syncPlanes(); this.viewer.draw(); this.notify(); }
@@ -178,13 +198,19 @@ class App {
     if (type === 'sketch') { this.after = null; this.beginSketch(); return; } if (needs) { const s = this.lastSketch(); if (!s) { this.after = { type, op }; this.beginSketch(); return; } this.open(type, op, s); return; } this.open(type, op, '');
   }
   private open(type: FeatureType, op: Op, sketch: string) {
-    const d = this.doc!; const over: any = {}; let field = ''; const faces = this.sel.flatMap(s => s.k === 'face' ? [s.ref] : []), edges = this.sel.flatMap(s => s.k === 'edge' ? [s.ref] : []); const planes = this.sel.flatMap((s): PlaneRef[] => s.k === 'plane' ? [this.planeRef(s.id)] : s.k === 'face' && s.ref.t === 'plane' ? [{ k: 'face', ref: s.ref }] : []); const seeds = this.sel.flatMap(s => s.k === 'feature' ? [s.id] : []).filter(id => ['extrude', 'revolve', 'sweep', 'loft', 'hole', 'linear', 'circular', 'mirror'].includes(d.features.find(f => f.id === id)!.type)); const body = !!this.display?.solids;
+    const d = this.doc!; const over: any = {}; let field = ''; const faces = this.sel.flatMap(s => s.k === 'face' ? [s.ref] : []), edges = this.sel.flatMap(s => s.k === 'edge' ? [s.ref] : []); const planes = this.sel.flatMap((s): PlaneRef[] => s.k === 'plane' ? [this.planeRef(s.id)] : s.k === 'face' && s.ref.t === 'plane' ? [{ k: 'face', ref: s.ref }] : []); const seeds = this.sel.flatMap(s => s.k === 'feature' ? [s.id] : []).filter(id => ['extrude', 'revolve', 'sweep', 'loft', 'hole', 'thread', 'text', 'linear', 'circular', 'mirror'].includes(d.features.find(f => f.id === id)!.type)); const body = !!this.display?.solids;
     if (type === 'extrude') { Object.assign(over, { op, sketch }); if (op === 'cut') { over.end = 'through'; } } if (type === 'revolve') { Object.assign(over, { op, sketch }); const sk = this.sketchOf(sketch)?.sk ?? this.featRes(sketch)?.sk; const l = sk?.ents.filter(e => e.t === 'line' && e.c && !e.ext) ?? []; if (l.length === 1) over.axis = { k: 'line', sketch, ent: l[0].id }; field = l.length === 1 ? '' : 'axis'; }
     if (type === 'hole') Object.assign(over, { sketch }); if (type === 'sweep' || type === 'loft') { over.op = op; const s = this.active.filter(f => f.type === 'sketch' && !absorbedBy(d, f.id)).map(f => f.id); if (type === 'sweep') { over.sketch = s[0] ?? ''; over.path = s[1] ?? ''; field = !s[0] ? 'sketch' : !s[1] ? 'path' : ''; } else { over.sketches = s; field = 'sketches'; } if (s.length < 2) this.toast(type === 'sweep' ? 'Il faut deux esquisses : le profil et la trajectoire.' : 'Il faut au moins deux esquisses sur des plans différents.'); }
-    if (['fillet', 'chamfer', 'shell', 'linear', 'circular', 'mirror'].includes(type) && !body) { this.toast('Créez d’abord un volume (Bossage extrudé).'); return; }
+    if (['fillet', 'chamfer', 'shell', 'thread', 'linear', 'circular', 'mirror'].includes(type) && !body) { this.toast('Créez d’abord un volume (Bossage extrudé).'); return; }
     if (type === 'fillet' || type === 'chamfer') { over.edges = edges; over.faces = faces; field = 'edges'; } if (type === 'shell') { over.faces = faces; field = 'faces'; } if (type === 'mirror') { over.seeds = seeds; over.plane = planes[0] ?? null; field = over.plane ? 'seeds' : 'plane'; if (!seeds.length) over.bodies = true; } if (type === 'linear' || type === 'circular') { over.seeds = seeds; const a: AxisRef | null = edges[0] ? { k: 'edge', ref: edges[0] } : null; if (type === 'linear') over.dir = a; else over.axis = a; field = a ? 'seeds' : type === 'linear' ? 'dir' : 'axis'; } if (type === 'plane') { over.base = planes[0] ?? null; field = planes[0] ? '' : 'base'; }
+    if (type === 'thread') { over.faces = faces.filter(r => this.cylOf(r)); if (over.faces.length) Object.assign(over, this.threadGuess(over.faces[0])); field = 'faces'; if (faces.length && !over.faces.length) this.toast('Choisissez une face cylindrique : tige ou trou.'); }
+    if (type === 'text') { over.op = body ? op : 'boss'; over.plane = planes[0] ?? null; if (planes[0]) Object.assign(over, this.textAt(planes[0])); field = planes[0] ? '' : 'plane'; op = over.op; }
     const f = newFeature(type, this.nid(), featureName(d, type, op === 'cut' && 'op' in over), over); this.cmd = { f, isNew: true, index: this.end(), field, final: false }; this.sel = []; this.panel = true; this.section && this.applyClip(); this.rebuild(); this.marks(); this.syncPlanes(); this.notify();
   }
+  private cylOf(r: FaceRef) { const m = this.display?.faces[this.findFace(r)]; return m?.t === 'cyl' ? m : null; }
+  /** Taille de filet la plus proche du cylindre touché. */
+  private threadGuess(r: FaceRef) { const m = this.cylOf(r); if (!m) return {}; const size = threadFor(m.r! * 2, !!m.inner), [dia, pitch] = THREADS[size]; return { size, dia, pitch }; }
+  private textAt(p: PlaneRef): { x: number; y: number } { const fr = this.frameOf(p); if (!fr) return { x: 0, y: 0 }; const h = this.textHome({ plane: p }, fr); return { x: +h[0].toFixed(4) || 0, y: +h[1].toFixed(4) || 0 }; }
   edit(id: string) { const d = this.doc!; if (this.cmd) { this.toast('Terminez d’abord la fonction en cours.'); return; } const i = d.features.findIndex(f => f.id === id); if (i < 0) return; const f = d.features[i]; if (f.type === 'sketch') { this.editSketch(id); return; } if (f.type === 'import') { this.toast('Une pièce importée n’a pas de paramètres : ajoutez des fonctions par-dessus.'); return; } if (this.sketch) this.exitSketch(true); this.ctxBar = null; this.menu = null; this.sel = []; this.cmd = { f: JSON.parse(JSON.stringify(f)), isNew: false, index: i, field: '', final: false }; this.panel = true; this.rebuild(); this.notify(); }
   okCmd() {
     const c = this.cmd, d = this.doc!; if (!c) return; const r = this.featRes(c.f.id); if (this.busy || this.want) { this.pendingOk = true; const t = () => { if (!this.pendingOk) return; if (this.busy || this.want) setTimeout(t, 60); else { this.pendingOk = false; this.okCmd(); } }; setTimeout(t, 60); return; }
@@ -203,16 +229,16 @@ class App {
   cmdPick(s: Sel) {
     const c = this.cmd!; const f = c.f as any, k = c.field; const toggle = (list: any[], x: any, key = (q: any) => JSON.stringify(q)) => list.some(q => key(q) === key(x)) ? list.filter(q => key(q) !== key(x)) : [...list, x]; const er = (q: any) => q.f.join('|') + q.m.map((v: number) => v.toFixed(4)).join(), fr = (q: any) => q.n + q.p.map((v: number) => v.toFixed(4)).join(); const idx = (id: string) => this.doc!.features.findIndex(f => f.id === id);
     switch (k) {
-      case 'edges': if (s.k === 'edge') this.patch({ edges: toggle(f.edges, s.ref, er) }); else if (s.k === 'face') this.patch({ faces: toggle(f.faces, s.ref, fr) }); break; case 'faces': if (s.k === 'face') this.patch({ faces: toggle(f.faces, s.ref, fr) }); break;
+      case 'edges': if (s.k === 'edge') this.patch({ edges: toggle(f.edges, s.ref, er) }); else if (s.k === 'face') this.patch({ faces: toggle(f.faces, s.ref, fr) }); break; case 'faces': if (s.k === 'face') { if (f.type === 'thread' && !this.cylOf(s.ref)) { this.toast('Choisissez une face cylindrique : tige ou trou.'); break; } this.patch({ faces: toggle(f.faces, s.ref, fr), ...(f.type === 'thread' && !f.faces.length ? this.threadGuess(s.ref) : {}) }); } break;
       case 'upto': if (s.k === 'face') { this.patch({ upto: s.ref }); this.advance(); } break; case 'sketch': case 'path': if (s.k === 'feature' && this.isSketch(s.id)) { this.patch({ [k]: s.id }); this.advance(); } break; case 'sketches': if (s.k === 'feature' && this.isSketch(s.id)) this.patch({ sketches: toggle(f.sketches, s.id) }); break;
       case 'dir': case 'dir2': case 'axis': if (s.k === 'edge' || s.k === 'face') { this.patch({ [k]: { k: s.k, ref: s.ref } }); this.advance(); } break;
-      case 'plane': case 'base': if (s.k === 'plane') { this.patch({ [k]: this.planeRef(s.id) }); this.advance(); } else if (s.k === 'face') { if (s.ref.t !== 'plane') { this.toast('Choisissez une face plane.'); break; } this.patch({ [k]: { k: 'face', ref: s.ref } }); this.advance(); } else if (s.k === 'feature' && this.doc!.features[idx(s.id)]?.type === 'plane') { this.patch({ [k]: { k: 'feat', id: s.id } }); this.advance(); } break;
+      case 'plane': case 'base': if (s.k === 'plane') { this.patch({ [k]: this.planeRef(s.id), ...(f.type === 'text' ? { x: 0, y: 0 } : {}) }); this.advance(); } else if (s.k === 'face') { if (s.ref.t !== 'plane') { this.toast('Choisissez une face plane.'); break; } const pr: PlaneRef = { k: 'face', ref: s.ref }; this.patch({ [k]: pr, ...(f.type === 'text' ? this.textAt(pr) : {}) }); this.advance(); } else if (s.k === 'feature' && this.doc!.features[idx(s.id)]?.type === 'plane') { this.patch({ [k]: { k: 'feat', id: s.id } }); this.advance(); } break;
       case 'seeds': { const o = s.k === 'face' ? this.owner(s.ref.n) : s.k === 'feature' ? this.doc!.features[idx(s.id)] : undefined; if (!o || idx(o.id) >= c.index) break; if (['fillet', 'chamfer', 'shell', 'sketch', 'plane', 'import'].includes(o.type)) { this.toast(o.type === 'sketch' || o.type === 'plane' ? 'Choisissez une fonction qui crée ou enlève de la matière.' : 'Cette fonction ne se répète pas seule : cochez « Répéter le corps ».'); break; } this.patch({ seeds: toggle(f.seeds, o.id), bodies: false }); break; }
     } this.marks();
   }
   private isSketch(id: string) { return this.doc!.features.find(f => f.id === id)?.type === 'sketch'; }
   /** Passe à la prochaine zone obligatoire encore vide. */
-  advance() { const c = this.cmd!, f = c.f as any; const order: Partial<Record<FeatureType, string[]>> = { sweep: ['sketch', 'path'], linear: ['dir', 'seeds'], circular: ['axis', 'seeds'], mirror: ['plane', 'seeds'] }; const n = order[f.type as FeatureType]?.find(k => { const v = f[k]; return k === 'seeds' ? !f.bodies && !v.length : !v; }); c.field = n ?? ''; this.syncPlanes(); this.viewer.draw(); this.notify(); }
+  advance() { const c = this.cmd!, f = c.f as any; const order: Partial<Record<FeatureType, string[]>> = { sweep: ['sketch', 'path'], linear: ['dir', 'seeds'], circular: ['axis', 'seeds'], mirror: ['plane', 'seeds'], text: ['plane'] }; const n = order[f.type as FeatureType]?.find(k => { const v = f[k]; return k === 'seeds' ? !f.bodies && !v.length : !v; }); c.field = n ?? ''; this.syncPlanes(); this.viewer.draw(); this.notify(); }
 
   // ---- esquisse
   beginSketch(plane?: PlaneRef) {
@@ -223,7 +249,7 @@ class App {
   editSketch(id: string) { if (this.sketch) this.exitSketch(true); const r = this.featRes(id); const f = this.sketchOf(id); if (!f) return; const fr = r?.frame ?? (f.plane.k === 'std' ? STD[f.plane.p] : null); if (!fr) { this.toast(r?.error ?? 'Le plan de cette esquisse est introuvable. Utilisez « Changer de plan ».'); return; } if (r?.sk) f.sk = JSON.parse(JSON.stringify(r.sk)); this.enterSketch(id, fr, false, this.snap); }
   private enterSketch(id: string, frame: Frame, isNew: boolean, entry: string) {
     this.sketchId = id; this.sketchNew = isNew; this.sketchEntry = entry; this.sel = []; this.ctxBar = null; this.menu = null; this.hover = null; this.measure = null; this.tab = 'sketch'; const f = this.sketchOf(id)!; this.sketch = new Sketcher({ viewer: this.viewer, sketchData: () => this.sketchOf(this.sketchId)?.sk ?? null, commit: () => this.commit(), changed: () => this.notify(), toast: m => this.toast(m), askDim: (title, value, unit, done, dr) => { if (dr) { this.toast('Cote pilotée : sa valeur dépend des autres cotes.'); return; } const w = innerWidth, x = this.lastX + (w - this.viewer.w); this.ask = { title, value, unit, done: v => { done(v); this.keepInView(); }, at: { x: x < w * 0.6 ? w - 390 : Math.max(8, x - 460), y: innerHeight / 2 - 150 } }; this.notify(); }, snapGrid: () => this.prefs.grid, showRelations: () => this.prefs.relations }, frame);
-    this.commit(); this.viewer.ghost = true; this.rebuild(); this.syncPlanes(); this.marks(); const P = Object.values(f.sk.pts); const pts: V3[] = P.length > 1 ? P.map(p => toWorld(frame, p.x, p.y)) : []; const m = this.display; if (m?.solids) for (const i of [0, 1]) for (const j of [0, 1]) for (const k of [0, 1]) pts.push([[m.min, m.max][i][0], [m.min, m.max][j][1], [m.min, m.max][k][2]]); if (!pts.length) pts.push(toWorld(frame, -45, -30), toWorld(frame, 45, 30)); this.viewer.goTo(viewQuat(frame.z, frame.y), pts); if (isNew) this.sketch.setTool('line'); this.notify();
+    this.commit(); this.viewer.ghost = true; this.rebuild(); this.syncPlanes(); this.marks(); const P = Object.values(f.sk.pts); const pts: V3[] = P.length > 1 ? P.map(p => toWorld(frame, p.x, p.y)) : []; const m = this.display; if (m?.solids) for (const i of [0, 1]) for (const j of [0, 1]) for (const k of [0, 1]) pts.push([[m.min, m.max][i][0], [m.min, m.max][j][1], [m.min, m.max][k][2]]); if (!pts.length) pts.push(toWorld(frame, -this.span, -this.span * 0.667), toWorld(frame, this.span, this.span * 0.667)); this.viewer.goTo(viewQuat(frame.z, frame.y), pts); if (isNew) this.sketch.setTool('line'); this.notify();
   }
   /** Recadre si une cote a poussé l'esquisse hors de l'écran. */
   private keepInView() { const s = this.sketch, k = this.sketchData(), v = this.viewer; if (s && k && Object.values(k.pts).some(p => { const q = v.project(toWorld(s.frame, p.x, p.y)); return q[0] < 0 || q[0] > v.w - 80 || q[1] < 52 || q[1] > v.h; })) v.goTo(null); }
@@ -263,6 +289,14 @@ class App {
     } if (this.measure === M) { M.text = out; this.notify(); }
   }
   async massProps() { if (this.cmd) { this.toast('Terminez d’abord la fonction en cours.'); return; } if (this.sketch) this.exitSketch(true); try { await this.idle(); this.dialog = { k: 'mass', m: await this.kernel.mass() }; this.notify(); } catch (e) { this.toast((e as Error).message); } }
+  /** Relevé de l'esquisse ouverte, sélectionnée, ou de la dernière esquisse mesurable. */
+  async openSurvey() {
+    if (this.cmd) { this.toast('Terminez d’abord la fonction en cours.'); return; } const cur = this.sketch ? this.sketchId : ''; if (cur) this.exitSketch(true); await this.idle(); const L = (this.doc?.features ?? []).filter((f): f is FSketch => f.type === 'sketch' && surveyable(this.surveySk(f.id)!)); const sel = this.sel.flatMap(s => s.k === 'feature' ? [s.id] : []);
+    const f = L.find(x => x.id === cur) ?? L.find(x => sel.includes(x.id)) ?? L[L.length - 1]; if (!f) { this.toast('Dessinez d’abord le contour à mesurer dans une esquisse.'); return; } this.dialog = { k: 'survey', id: f.id }; this.notify();
+  }
+  surveySk(id: string): Sketch | undefined { return this.featRes(id)?.sk ?? this.sketchOf(id)?.sk; }
+  surveySheet(id: string, all: boolean, format: 'A4' | 'A3') { return surveySheet(this.surveySk(id)!, { title: this.doc!.name, author: this.prefs.author, date: new Date().toLocaleDateString('fr-FR'), format, all }); }
+  async exportSurvey(id: string, kind: 'pdf' | 'dxf', all: boolean, format: 'A4' | 'A3', share = false) { try { const n = safeName(this.doc!.name); const w = await saveFile(`${n}.${kind}`, kind === 'pdf' ? toPDF(this.surveySheet(id, all, format), this.doc!.name) : toDXF(this.surveySk(id)!), share); if (w && !share) this.toast(`Enregistré : ${w}`); } catch (e) { this.toast((e as Error).message); } }
   setSection(s: App['section']) { this.section = s; this.applyClip(); this.notify(); }
   private applyClip() { const s = this.section; if (!s || !this.display?.solids || this.sketch) { this.viewer.setClip(null); return; } const z = STD[s.p].z, k = s.flip ? 1 : -1; this.viewer.setClip({ n: z.map(x => x * k) as V3, d: s.d * k }); }
   sectionRange(p: StdPlane): [number, number] { const m = this.display; if (!m) return [-50, 50]; const i = p === 'front' ? 2 : p === 'top' ? 1 : 0; return [m.min[i], m.max[i]]; }

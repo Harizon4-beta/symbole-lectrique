@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { MATERIALS } from '../core/defaults';
 import { fmt } from '../core/expr';
+import { fmtArea, fmtLen, survey } from '../export/survey';
 import { canShare } from '../platform/files';
 import { app } from './app';
+import { SheetItems } from './drawing';
 import { Icon } from './icons';
 import { Check, Modal, Pad, Seg, useVeil } from './widgets';
 
@@ -15,7 +17,13 @@ function Dialogs() {
   if (d.k === 'rename') return <Rename id={d.id} />; if (d.k === 'help') return <Help close={close} />;
   if (d.k === 'mass') { const m = d.m, D = app.density(), g = m.volume / 1000 * D, L = m.volume / (Math.PI * 0.875 ** 2) / 1000, plastic = D < 1.45 && app.doc!.material !== 'Contreplaqué' && app.doc!.material !== 'Résine'; return <Modal title="Propriétés de masse" onClose={close}><dl class="kv lg"><dt>Matériau</dt><dd>{app.doc!.material} ({fmt(D)} g/cm³)</dd><dt>Masse</dt><dd>{g < 1000 ? `${fmt(g, 2)} g` : `${fmt(g / 1000, 3)} kg`}</dd><dt>Volume</dt><dd>{fmt(m.volume, 2)} mm³</dd><dt>Aire de surface</dt><dd>{fmt(m.area, 2)} mm²</dd><dt>Encombrement X × Y × Z</dt><dd>{[0, 1, 2].map(i => fmt(m.max[i] - m.min[i], 2)).join(' × ')} mm</dd><dt>Centre de masse</dt><dd>X {fmt(m.c[0], 2)} · Y {fmt(m.c[1], 2)} · Z {fmt(m.c[2], 2)}</dd><dt>Nombre de corps</dt><dd>{m.solids}</dd>{plastic && <><dt>Filament 1,75 mm</dt><dd>{fmt(L, 2)} m (pièce pleine)</dd></>}</dl></Modal>; }
   if (d.k === 'material') return <Modal title="Matériau et couleur" onClose={close}><h4>Matériau</h4><div class="chips">{Object.entries(MATERIALS).map(([k, v]) => <button key={k} class={app.doc!.material === k ? 'on' : ''} onClick={() => app.setMaterial(k)}>{k}<i>{fmt(v)}</i></button>)}</div><p class="note">Densité en g/cm³, utilisée pour la masse et le cartouche.</p><h4>Couleur</h4><div class="colors">{COLORS.map(c => <button key={c} aria-label={`Couleur ${c}`} class={app.doc!.color === c ? 'on' : ''} style={{ background: c }} onClick={() => app.setMaterial(app.doc!.material, c)} />)}</div></Modal>;
+  if (d.k === 'survey') return <SurveyDlg id={d.id} close={close} />;
   return <Export close={close} />;
+}
+function SurveyDlg({ id, close }: { id: string; close: () => void }) {
+  const [all, setAll] = useState(true), [format, setFormat] = useState<'A4' | 'A3'>('A4'); const sk = app.surveySk(id); if (!sk) return null; const S = survey(sk), sh = app.surveySheet(id, all, format);
+  return <Modal title="Relevé de surface" onClose={close} wide><div class="srv"><div class="srv-l"><div class="srv-t"><span>Surface totale</span><b>{fmtArea(S.area)}</b></div>{S.zones.length > 1 ? <table><thead><tr><th>Zone</th><th>Surface</th><th>Périmètre</th></tr></thead><tbody>{S.zones.map(z => <tr key={z.n}><td>{z.n}</td><td>{fmtArea(z.area)}</td><td>{fmtLen(z.perim)}</td></tr>)}</tbody></table> : !!S.zones.length && <p class="note">Périmètre : {fmtLen(S.perim)}</p>}{!!S.open.length && <div class="msg warn"><Icon n="warn" s={20} /><span>{S.open.length} extrémité{S.open.length > 1 ? 's' : ''} libre{S.open.length > 1 ? 's' : ''} : un contour ouvert n’est pas compté.</span></div>}<Check label="Coter tous les côtés" on={all} onChange={setAll} /><Seg value={format} onChange={setFormat} options={[['A4', 'A4'], ['A3', 'A3']]} /></div><svg class="srv-s" viewBox={`0 0 ${sh.w} ${sh.h}`}><SheetItems items={sh.items} /></svg></div>
+    <div class="btns">{canShare() && <button onClick={() => app.exportSurvey(id, 'pdf', all, format, true)}>Partager le PDF</button>}<button onClick={() => app.exportSurvey(id, 'dxf', all, format)}>DXF pour SolidWorks</button><button class="cta" onClick={() => app.exportSurvey(id, 'pdf', all, format)}>Enregistrer en PDF</button></div></Modal>;
 }
 function Export({ close }: { close: () => void }) {
   const R: [string, string, string, string][] = [['step', 'step', 'STEP', 'À ouvrir et modifier dans SolidWorks'], ['3mf', '3mf', '3MF', 'Impression 3D (Bambu Studio, PrusaSlicer, Cura…)'], ['stl', 'stl', 'STL', 'Impression 3D, compatible partout'], ['pdf', 'pdf', 'PDF', 'Mise en plan cotée avec cartouche'], ['atelier', 'project', 'Projet .atelier', 'Copie modifiable, à rouvrir dans cette application']]; const go = (k: string, s: boolean) => { if (k === 'pdf') { close(); app.exportPDF(s); } else app.export(k as any, s); };

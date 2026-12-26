@@ -133,6 +133,12 @@ export function fuse(body: Body, tool: Body, merge = true): Body {
   return { solids: [...rest, ...cur.solids], names: all([{ solids: rest, names: body.names }, cur]) };
 }
 
+/** Ajoute de nombreux petits volumes d'un coup (lettres d'un texte), même s'ils se chevauchent. */
+export function fuseAll(body: Body, tool: Body): Body {
+  const tb = bbox(tool.solids); const near = body.solids.filter(s => !apart(bbox([s]), tb)), far = body.solids.filter(s => !near.includes(s)); const src: Body = near.length ? { solids: near, names: body.names } : { solids: tool.solids.slice(0, 1), names: tool.names };
+  const rest = near.length ? tool : { solids: tool.solids.slice(1), names: tool.names }; const r = rest.solids.length ? boolean('Fuse', src, rest) : src; const names = new ShapeMap<string>(); for (const b of [{ solids: far, names: body.names }, r]) for (const s of b.solids) for (const f of sub(s, 'FACE')) { const n = b.names.get(f); if (n !== undefined) names.set(f, n); } return { solids: [...far, ...r.solids], names };
+}
+
 export function cut(body: Body, tool: Body): { body: Body; changed: boolean } {
   const solids: Shape[] = [], names = new ShapeMap<string>(); let changed = false; const tb = bbox(tool.solids);
   const keep = (b: Body) => { for (const s of b.solids) { solids.push(s); for (const f of sub(s, 'FACE')) { const n = b.names.get(f); if (n !== undefined) names.set(f, n); } } };
@@ -188,6 +194,7 @@ export function faceGeom(f: Shape): Omit<FaceMeta, 'n' | 'solid'> {
     o.nrm = f.Orientation() === 'TopAbs_REVERSED' ? [-n[0], -n[1], -n[2]] : n;
   } else if (ty === 'GeomAbs_Cylinder') {
     o.t = 'cyl'; const c = s.Cylinder(), a = c.Axis(); o.o = xyz(c.Location()); o.ax = xyz(a.Direction()); o.r = c.Radius(); a.delete(); c.delete();
+    const u = (s.FirstUParameter() + s.LastUParameter()) / 2, v = (s.FirstVParameter() + s.LastVParameter()) / 2; const d = s.EvalD1(u, v), n = cross(xyz(d.D1U), xyz(d.D1V)), q = xyz(d.Point); const w = (f.Orientation() === 'TopAbs_REVERSED' ? -1 : 1) * (n[0] * (q[0] - o.o[0]) + n[1] * (q[1] - o.o[1]) + n[2] * (q[2] - o.o[2])); o.inner = w < 0;
   } else if (ty === 'GeomAbs_Cone') o.t = 'cone';
   else if (ty === 'GeomAbs_Sphere') { o.t = 'sphere'; const c = s.Sphere(); o.o = xyz(c.Location()); o.r = c.Radius(); c.delete(); }
   else if (ty === 'GeomAbs_Torus') o.t = 'torus';
