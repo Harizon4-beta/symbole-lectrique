@@ -163,6 +163,7 @@ export function transform(b: Body, trsf: any, prefix: string): Body {
 }
 export const translation = (v: V3) => { const t = k(new oc.gp_Trsf()); t.SetTranslation(vec(v)); return t; };
 export const rotation = (o: V3, d: V3, a: number) => { const t = k(new oc.gp_Trsf()); t.SetRotation(ax1(o, d), a); return t; };
+export const scaling = (o: V3, s: number) => { const t = k(new oc.gp_Trsf()); t.SetScale(pnt(o), s); return t; };
 export const mirroring = (f: Frame) => { const t = k(new oc.gp_Trsf()); t.SetMirror(ax2(f.o, f.z, f.x)); return t; };
 
 // ---------------------------------------------------------------- topologie décrite

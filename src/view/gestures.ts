@@ -14,7 +14,7 @@ export function bindGestures(el: HTMLElement, v: Viewer, h: Handler) {
   const info = (e: PointerEvent): PInfo => { const r = el.getBoundingClientRect(); const type = e.pointerType === 'pen' ? 'pen' : e.pointerType === 'mouse' ? 'mouse' : 'touch'; return { x: e.clientX - r.left, y: e.clientY - r.top, type, tol: type === 'touch' ? 20 : type === 'pen' ? 12 : 8, add: e.ctrlKey || e.shiftKey || e.metaKey }; };
   const stop = () => clearTimeout(timer);
   el.addEventListener('pointerdown', e => {
-    const p = info(e); el.setPointerCapture(e.pointerId); stop(); h.hover(null); if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+    const p = info(e); el.setPointerCapture(e.pointerId); stop(); h.hover(null); const act = document.activeElement; if (act instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(act.tagName)) act.blur();
     if (p.type === 'touch') { touches.set(e.pointerId, { x: p.x, y: p.y }); if (touches.size === 2) { if (mode === 'tool') h.cancel(); mode = 'pinch'; main = null; return; } if (touches.size > 2 || mode === 'pinch') return; }
     if (main !== null) return; main = e.pointerId; [sx, sy, lx, ly] = [p.x, p.y, p.x, p.y]; moved = longed = false;
     const middle = e.button === 1, right = e.button === 2 || e.button === 5; if (p.type !== 'touch' && (middle || right)) { mode = 'nav'; navKind = (middle && (e.ctrlKey || e.shiftKey)) || (right && p.type === 'mouse') ? 'pan' : 'rotate'; moved = right && p.type === 'mouse' ? false : true; if (navKind === 'rotate') v.startRotate(p.x, p.y); return; }

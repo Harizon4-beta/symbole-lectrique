@@ -19,10 +19,16 @@ export interface CircleE { id: string; t: 'circle'; o: string; r: number; c?: bo
 /** Arc parcouru dans le sens trigonométrique de a vers b. */
 export interface ArcE { id: string; t: 'arc'; o: string; a: string; b: string; c?: boolean; ext?: Ext }
 export interface PointE { id: string; t: 'point'; p: string; c?: boolean; ext?: Ext }
-export type Ent = LineE | CircleE | ArcE | PointE;
+/** Ellipse : centre, bout du grand axe, bout du petit axe ; portion parcourue en sens trigonométrique de p vers q si elle est ajustée. */
+export interface EllipseE { id: string; t: 'ellipse'; o: string; a: string; b: string; p?: string; q?: string; c?: boolean; ext?: Ext }
+/** Spline passant par une suite de points ; `a`, `b` : bouts posés sur la courbe quand elle est ajustée. */
+export interface SplineE { id: string; t: 'spline'; p: string[]; closed?: boolean; a?: string; b?: string; c?: boolean; ext?: Ext }
+export type Ent = LineE | CircleE | ArcE | PointE | EllipseE | SplineE;
 
 export type ConKind =
   | 'coi' | 'hor' | 'ver' | 'par' | 'per' | 'col' | 'tan' | 'equ' | 'mid' | 'on' | 'sym' | 'fix'
+  /** répétitions et décalages : [p0, q0, p, q] même vecteur ; [p, q, centre] rotation de v degrés ; [e1, d1, e2, d2] même distance */
+  | 'vec' | 'rot' | 'ofs'
   | 'dis' | 'rad' | 'dia' | 'ang';
 
 export interface Con {
@@ -63,7 +69,8 @@ export type AxisRef =
   | { k: 'std'; p: 'x' | 'y' | 'z' }
   | { k: 'edge'; ref: EdgeRef }
   | { k: 'face'; ref: FaceRef }
-  | { k: 'line'; sketch: string; ent: string };
+  | { k: 'line'; sketch: string; ent: string }
+  | { k: 'feat'; id: string };
 
 // ---------------------------------------------------------------- fonctions
 
@@ -74,16 +81,19 @@ export type EndCond = 'blind' | 'mid' | 'through' | 'both' | 'upto';
 interface FBase { id: string; name: string; suppressed?: boolean; hidden?: boolean }
 
 export interface FSketch extends FBase { type: 'sketch'; plane: PlaneRef; sk: Sketch }
+/** Fonction mince : le tracé, ouvert ou fermé, reçoit une épaisseur (d'un côté, au milieu, ou t1 et t2). */
+export interface Thin { side: 'one' | 'mid' | 'two'; t1: number; t2: number; flip: boolean }
 export interface FExtrude extends FBase {
   type: 'extrude'; op: Op; sketch: string; end: EndCond; depth: number; reverse: boolean;
   upto?: FaceRef; dir2: boolean; depth2: number; draft: number; draftOut: boolean;
-  merge: boolean; regions: RegionSel[];
+  merge: boolean; regions: RegionSel[]; thin?: Thin | null;
 }
 export interface FRevolve extends FBase {
   type: 'revolve'; op: Op; sketch: string; axis: AxisRef | null; angle: number; mid: boolean; reverse: boolean;
-  merge: boolean; regions: RegionSel[];
+  merge: boolean; regions: RegionSel[]; thin?: Thin | null;
 }
-export interface FSweep extends FBase { type: 'sweep'; op: Op; sketch: string; path: string; merge: boolean; regions: RegionSel[] }
+/** `path` : esquisse ou hélice ; `dia` : profil circulaire, sans esquisse de profil. */
+export interface FSweep extends FBase { type: 'sweep'; op: Op; sketch: string; path: string; merge: boolean; regions: RegionSel[]; round?: boolean; dia?: number }
 export interface FLoft extends FBase { type: 'loft'; op: Op; sketches: string[]; ruled: boolean; merge: boolean }
 export interface FFillet extends FBase { type: 'fillet'; radius: number; edges: EdgeRef[]; faces: FaceRef[] }
 export interface FChamfer extends FBase {
@@ -120,11 +130,26 @@ export interface FMirror extends FBase { type: 'mirror'; seeds: string[]; bodies
 export interface FPlane extends FBase {
   type: 'plane'; base: PlaneRef | null; offset: number; reverse: boolean; angle: number; axis: 'x' | 'y';
 }
+/** Axe de référence : arête, cylindre ou ligne ; intersection de deux plans ; deux points. */
+export interface FAxis extends FBase { type: 'axis'; kind: 'one' | 'planes' | 'points'; axis: AxisRef | null; p1: PlaneRef | null; p2: PlaneRef | null; verts: VertexRef[] }
+/** Hélice sur le cercle d'une esquisse ; deux des trois valeurs (pas, tours, hauteur) la définissent. */
+export interface FHelix extends FBase { type: 'helix'; sketch: string; by: 'pt' | 'ht' | 'hp'; pitch: number; turns: number; height: number; start: number; cw: boolean; reverse: boolean; taper: number; taperOut: boolean }
+/** Dépouille des faces par rapport à un plan neutre. */
+export interface FDraft extends FBase { type: 'draft'; neutral: PlaneRef | null; faces: FaceRef[]; angle: number; reverse: boolean }
+export interface FScale extends FBase { type: 'scale'; about: 'centroid' | 'origin'; factor: number }
+/** Les corps sont désignés par l'une de leurs faces. */
+export interface FCombine extends FBase { type: 'combine'; mode: 'add' | 'sub' | 'common'; main: FaceRef | null; bodiesRef: FaceRef[] }
+export interface FMove extends FBase { type: 'move'; bodiesRef: FaceRef[]; dx: number; dy: number; dz: number; axis: AxisRef | null; angle: number; copy: boolean }
+export interface FDelBody extends FBase { type: 'delbody'; bodiesRef: FaceRef[]; keep: boolean }
+export interface FSplit extends FBase { type: 'split'; plane: PlaneRef | null; keep: 'both' | 'front' | 'back' }
+/** Répétition pilotée par les points d'une esquisse. */
+export interface FSkPat extends FBase { type: 'skpat'; seeds: string[]; bodies: boolean; sketch: string; from: 'centroid' | 'origin' }
 export interface FImport extends FBase { type: 'import'; blob: string; file: string }
 
 export type Feature =
   | FSketch | FExtrude | FRevolve | FSweep | FLoft | FFillet | FChamfer | FShell | FHole | FThread | FText
-  | FLinear | FCircular | FMirror | FPlane | FImport;
+  | FLinear | FCircular | FMirror | FPlane | FImport
+  | FAxis | FHelix | FDraft | FScale | FCombine | FMove | FDelBody | FSplit | FSkPat;
 export type FeatureType = Feature['type'];
 
 // ---------------------------------------------------------------- mise en plan
@@ -190,6 +215,8 @@ export interface MeshData {
 export interface FeatResult {
   id: string; error?: string; warning?: string;
   frame?: Frame; sk?: Sketch; axis?: { o: V3; d: V3 };
+  /** tracé d'une hélice, et milieu utile d'un axe de référence */
+  curve?: V3[];
   /** encombrement du texte autour de son point d'ancrage */
   box?: [V2, V2];
 }

@@ -4,8 +4,15 @@ Modeleur 3D de pièces pour tablette Android (pensé pour la Galaxy Tab S9), dan
 
 ## Ce que l'application sait faire
 
-- **Esquisses** sur plan, face ou plan décalé : ligne, rectangles, cercle, arcs, polygone, oblong, ajuster, décaler, congé, chanfrein, symétrie, conversion d'arêtes, relations et cotes pilotantes (les cotes acceptent un calcul, par exemple `40/2+3`).
-- **Fonctions** : bossage et enlèvement (extrudé, révolution, balayé), lissage, perçage (simple, lamé, fraisé, avant-trou de taraudage), congé, chanfrein, coque, répétitions linéaire et circulaire, symétrie, plan de référence.
+- **Esquisses** sur plan, face ou plan décalé :
+  - ligne, ligne de construction, rectangles (sommet, centre, 3 points, parallélogramme), cercles, arcs, ellipse, polygone, rainures droites et en arc, spline, point ;
+  - ajuster (ciseaux), prolonger, décaler, congé, chanfrein, symétrie, conversion d'arêtes, répétitions linéaire et circulaire, déplacer, copier, pivoter, échelle ;
+  - relations, cotes pilotantes et pilotées (une cote accepte un calcul, par exemple `40/2+3`).
+- **Fonctions** :
+  - bossage et enlèvement de matière (extrudé, révolution, balayé, lissé), fonction mince, perçage (simple, lamé, fraisé, avant-trou de taraudage), congé, chanfrein, coque, dépouille ;
+  - répétitions linéaire, circulaire et pilotée par une esquisse, symétrie ;
+  - plan, axe de référence, hélice (ressorts) ;
+  - corps : combiner, fractionner, déplacer ou copier, supprimer, échelle.
 - **Arbre** modifiable : éditer, renommer, déplacer, désactiver, barre de reprise.
 - **Filetages** métriques ISO (vis et taraudages) avec jeu réglable pour l'impression 3D : filets réels dans le STL, le 3MF et le STEP.
 - **Texte** gravé ou en relief, huit polices embarquées.

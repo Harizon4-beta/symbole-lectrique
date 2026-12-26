@@ -78,4 +78,27 @@ export const PARTS: Record<string, (E: Engine) => Feature[]> = {
     const P = new Part(E).s('S1', new B().rect(0, 0, 30, 20).rect(20, 10, 30, 20)).x('extrude', 'E1', { sketch: 'S1', depth: 5 }); P.x('extrude', 'E2', { sketch: 'S1', depth: 9, regions: [{ k: '', p: [25, 15] }] });
     P.s('S2', new B().rect(4, 4, 3, 3)).x('extrude', 'E3', { sketch: 'S2', op: 'cut', end: 'through', reverse: true }).x('linear', 'L', { seeds: ['E3'], dir: ax('x'), count: 3, spacing: 6, dir2: ax('z'), count2: 2, spacing2: 5, reverse2: true }); return P.x('mirror', 'M', { bodies: true, plane: std('right') }).f;
   },
+  /** ellipse, ellipse et spline ajustées, spline fermée */
+  courbes: E => {
+    const s = emptySketch(); const el = S.addEnt(s, { t: 'ellipse', o: 'O', a: S.addPt(s, 0, 30), b: S.addPt(s, -18, 0) }), l = S.addEnt(s, { t: 'line', a: S.addPt(s, -40, 5), b: S.addPt(s, 40, 5) }); S.trim(s, el, [0, -18 * 0 - 30]); void l; S.trim(s, l, [-35, 5]); S.trim(s, l, [35, 5]); solve(s);
+    const w = emptySketch(); S.addEnt(w, { t: 'spline', p: [[-6, 8], [0, 14], [7, 9], [1, 6]].map(q => S.addPt(w, q[0], q[1] + 6)), closed: true });
+    const u = emptySketch(); const sp = S.addEnt(u, { t: 'spline', p: [[-30, 0], [-12, 9], [6, -4], [30, 6]].map(q => S.addPt(u, q[0], q[1])) }), a = S.addEnt(u, { t: 'line', a: S.addPt(u, -20, 20), b: S.addPt(u, -20, -20) }), b = S.addEnt(u, { t: 'line', a: S.addPt(u, 20, 20), b: S.addPt(u, 20, -20) }), c = S.addEnt(u, { t: 'line', a: u.ents.find(e => e.id === a)! && (u.ents.find(e => e.id === a) as any).b, b: (u.ents.find(e => e.id === b) as any).b }); void c;
+    S.trim(u, sp, [-29, 0.6]); S.trim(u, sp, [29, 5.7]); S.trim(u, a, [-20, 19]); S.trim(u, b, [20, 19]); solve(u);
+    return new Part(E).s('S1', s).x('extrude', 'E1', { sketch: 'S1', depth: 12 }).s('S2', w).x('extrude', 'E2', { sketch: 'S2', op: 'cut', end: 'through', reverse: true }).s('S3', u, std('top')).x('extrude', 'E3', { sketch: 'S3', depth: 5 }).f;
+  },
+  /** hélice, balayage à profil circulaire, hélice conique, échelle */
+  ressort: E => new Part(E).s('S1', new B().circ(3, 2, 10), std('top')).x('helix', 'H1', { sketch: 'S1', pitch: 6, turns: 3.5, start: 30, cw: true }).x('sweep', 'W1', { round: true, dia: 2.5, path: 'H1' })
+    .s('S2', new B().circ(40, 0, 6)).x('helix', 'H2', { sketch: 'S2', by: 'hp', pitch: 5, height: 15, taper: 10, taperOut: true, reverse: true }).x('sweep', 'W2', { round: true, dia: 2, path: 'H2', merge: false }).x('scale', 'K', { factor: 0.5, about: 'origin' }).f,
+  /** corps multiples : déplacer, copier, combiner, soustraire, fractionner, supprimer */
+  corps: E => {
+    const P = box(E, 40, 30, 10); P.s('S2', new B().rect(15, -5, 20, 10)).x('extrude', 'E2', { sketch: 'S2', depth: 6, merge: false }); const top = (x: number) => P.faces(m => m.t === 'plane' && m.nrm![1] > 0.99 && Math.abs(m.p[0] - x) < 8).slice(0, 1), low = () => P.faces(m => m.t === 'plane' && m.nrm![1] > 0.99).sort((a, b) => a.p[1] - b.p[1]);
+    void top; P.x('move', 'M1', { bodiesRef: [low()[0]], dx: 0, dy: 2, dz: 3, axis: ax('y'), angle: 30, copy: true }); P.x('combine', 'C1', { mode: 'sub', main: low()[2], bodiesRef: [low()[1]] }); P.x('combine', 'C2', { mode: 'add', bodiesRef: low().slice(0, 2) });
+    P.s('S3', new B().rect(60, 0, 10, 10)).x('extrude', 'E3', { sketch: 'S3', depth: 8, merge: false }).x('split', 'F1', { plane: std('right') }); P.x('delbody', 'D1', { bodiesRef: P.faces(m => m.t === 'plane' && m.nrm![0] > 0.99 && Math.abs(m.p[0] - 70) < 1e-6) }); return P.x('split', 'F2', { plane: std('front'), keep: 'back' }).f;
+  },
+  /** dépouille, axes de référence, répétition par esquisse, parois minces */
+  reperes: E => {
+    const P = box(E, 60, 40, 12); P.x('draft', 'D', { neutral: P.up(12), faces: P.faces(m => m.t === 'plane' && Math.abs(m.nrm![1]) < 0.01), angle: 5 }); P.x('axis', 'X1', { kind: 'planes', p1: std('front'), p2: std('right') });
+    P.s('S2', new B().circ(20, 0, 2), P.up(12)).x('extrude', 'E2', { sketch: 'S2', depth: 5 }).x('circular', 'C', { seeds: ['E2'], axis: { k: 'feat', id: 'X1' }, count: 3, angle: 90 }).s('S3', new B().pt(20, 12).pt(-20, 12).pt(-20, -12), P.up(12)).x('skpat', 'R', { seeds: ['E2'], sketch: 'S3' });
+    const s = emptySketch(); const a = S.addPt(s, -10, -14), b = S.addPt(s, -10, -4), c = S.addPt(s, 6, -4); S.addEnt(s, { t: 'line', a, b }); S.addEnt(s, { t: 'line', a: b, b: c }); return P.s('S4', s, P.up(12)).x('extrude', 'E3', { sketch: 'S4', depth: 8, thin: { side: 'mid', t1: 2, t2: 2, flip: false } }).f;
+  },
 };

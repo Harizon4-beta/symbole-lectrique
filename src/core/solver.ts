@@ -1,6 +1,7 @@
 // Solveur de contraintes d'esquisse : Newton à norme minimale (moindre déplacement),
 // jacobienne par différences centrées, analyse des degrés de liberté par élimination.
-import type { ArcE, CircleE, Con, Ent, LineE, Sketch } from './types';
+import { makeSpline, splAt, splNear } from './spline';
+import type { ArcE, CircleE, Con, EllipseE, Ent, LineE, Sketch, SplineE, V2 } from './types';
 
 export interface SolveResult { ok: boolean; err: number; dof: number; /** ids (points/entités) encore libres */ free: Set<string>; bad: string[] }
 
@@ -8,6 +9,9 @@ interface Eq { con: string | null; idx: number[]; n: number; f: (X: Float64Array
 
 export const isPt = (sk: Sketch, id: string) => id in sk.pts;
 export const entOf = (sk: Sketch, id: string) => sk.ents.find(e => e.id === id);
+/** Points d'une entité ; `endsOf` : seulement ses deux extrémités, s'il y en a. */
+export const ptsOf = (e: Ent): string[] => e.t === 'line' ? [e.a, e.b] : e.t === 'circle' ? [e.o] : e.t === 'arc' ? [e.o, e.a, e.b] : e.t === 'ellipse' ? [e.o, e.a, e.b, ...(e.p && e.q ? [e.p, e.q] : [])] : e.t === 'spline' ? [...e.p, ...(e.a ? [e.a] : []), ...(e.b ? [e.b] : [])] : [e.p];
+export const endsOf = (e: Ent): string[] => e.t === 'line' || e.t === 'arc' ? [e.a, e.b] : e.t === 'ellipse' ? (e.p && e.q ? [e.p, e.q] : []) : e.t === 'spline' && (!e.closed || (e.a && e.b)) ? [e.a ?? e.p[0], e.b ?? e.p[e.p.length - 1]] : [];
 export const DIMS = new Set(['dis', 'rad', 'dia', 'ang']);
 export const isDim = (c: Con) => DIMS.has(c.k);
 
@@ -37,7 +41,7 @@ function build(sk: Sketch): Sys {
   for (const id of ids) { ptIdx.set(id, k); X[k] = sk.pts[id].x; X[k + 1] = sk.pts[id].y; k += 2; }
   for (const e of sk.ents) if (e.t === 'circle') { rIdx.set(e.id, k); X[k++] = e.r; }
   const fixPt = (id: string) => { const i = ptIdx.get(id); if (i !== undefined) fixed[i] = fixed[i + 1] = 1; };
-  const entPts = (e: Ent) => e.t === 'line' ? [e.a, e.b] : e.t === 'circle' ? [e.o] : e.t === 'arc' ? [e.o, e.a, e.b] : [e.p];
+  const entPts = ptsOf;
   fixPt('O');
   const ents = new Map(sk.ents.map(e => [e.id, e]));
   for (const e of sk.ents) if (e.ext) { entPts(e).forEach(fixPt); if (e.t === 'circle') fixed[rIdx.get(e.id)!] = 1; }
@@ -63,7 +67,24 @@ function build(sk: Sketch): Sys {
     const dx = X[b] - X[a], dy = X[b + 1] - X[a + 1], l = Math.hypot(dx, dy) || 1e-12;
     return ((X[p] - X[a]) * dy - (X[p + 1] - X[a + 1]) * dx) / l;
   };
-  const cl = pointClusters(sk);
+  const cl = pointClusters(sk); const xy = (ids: string[]) => ids.flatMap(q => [P(q), P(q) + 1]);
+  /** écart d'un point (indice p) à une ellipse, à peu près en mm, et gradient de son équation */
+  const ell = (X: Float64Array, e: EllipseE, p: number): { r: number; g: V2 } => {
+    const o = P(e.o), a = P(e.a), b = P(e.b), ax = X[a] - X[o], ay = X[a + 1] - X[o + 1], A = Math.hypot(ax, ay) || 1e-9, B = Math.hypot(X[b] - X[o], X[b + 1] - X[o + 1]) || 1e-9, dx = X[p] - X[o], dy = X[p + 1] - X[o + 1], u = (dx * ax + dy * ay) / A, v = (dy * ax - dx * ay) / A;
+    const gx = u / (A * A), gy = v / (B * B), k = Math.hypot(u / A, v / B); return { r: (k - 1) * k / (Math.hypot(gx, gy) || 1e-9), g: [(gx * ax - gy * ay) / A, (gx * ay + gy * ax) / A] };
+  };
+  const spl = (X: Float64Array, e: SplineE) => makeSpline(e.p.map(q => { const i = P(q); return [X[i], X[i + 1]] as V2; }), !!e.closed);
+  /** direction d'une entité en l'un de ses bouts */
+  const endDir = (X: Float64Array, e: Ent, q: string): V2 => {
+    const p = P(q); if (e.t === 'line') { const a = P(e.a), b = P(e.b); return [X[b] - X[a], X[b + 1] - X[a + 1]]; } if (e.t === 'spline') { const s = spl(X, e); return splAt(s, q === e.a || q === e.b ? splNear(s, [X[p], X[p + 1]]) : cl(e.p[0]) === cl(q) ? 0 : 1, 1); } if (e.t === 'ellipse') { const g = ell(X, e, p).g; return [-g[1], g[0]]; }
+    const o = P((e as ArcE).o); return [X[o + 1] - X[p + 1], X[p] - X[o]];
+  };
+  const onSpl = (con: string | null, p: number, e: SplineE) => eq(con, [p, p + 1, ...xy(e.p)], 1, (X, r) => { const s = spl(X, e), q: V2 = [X[p], X[p + 1]], u = splNear(s, q), a = splAt(s, u), d = splAt(s, u, 1); r[0] = (d[0] * (q[1] - a[1]) - d[1] * (q[0] - a[0])) / (Math.hypot(...d) || 1e-9); });
+  for (const e of sk.ents) if (e.t === 'spline' && !e.ext) for (const q of [e.a, e.b]) if (q) onSpl(null, P(q), e);
+  for (const e of sk.ents) if (e.t === 'ellipse' && !e.ext) {
+    const o = P(e.o), a = P(e.a), b = P(e.b); eq(null, [o, o + 1, a, a + 1, b, b + 1], 1, (X, r) => { const ux = X[a] - X[o], uy = X[a + 1] - X[o + 1], wx = X[b] - X[o], wy = X[b + 1] - X[o + 1]; r[0] = (ux * wx + uy * wy) / (Math.sqrt(Math.hypot(ux, uy) * Math.hypot(wx, wy)) || 1e-9); });
+    for (const q of endsOf(e)) { const p = P(q); eq(null, [...xy([e.o, e.a, e.b]), p, p + 1], 1, (X, r) => { r[0] = ell(X, e, p).r; }); }
+  }
 
   for (const e of sk.ents) if (e.t === 'arc' && !e.ext) {
     const o = P(e.o), a = P(e.a), b = P(e.b);
@@ -92,10 +113,15 @@ function build(sk: Sketch): Sys {
       case 'tan': {
         const e1 = ents.get(i)!, e2 = ents.get(j)!;
         const L = e1.t === 'line' ? e1 : e2.t === 'line' ? e2 : null;
-        const ends = (e: Ent) => e.t === 'line' || e.t === 'arc' ? [e.a, e.b] : [];
         // extrémité commune : tangence au point de contact, sinon le système serait singulier
         let shared: [number, number] | null = null;
-        for (const p of ends(e1)) for (const q of ends(e2)) if (cl(p) === cl(q)) shared ??= [P(p), P(q)];
+        for (const p of endsOf(e1)) for (const q of endsOf(e2)) if (cl(p) === cl(q)) shared ??= [P(p), P(q)];
+        const other = [e1, e2].find(e => e.t === 'ellipse' || e.t === 'spline');
+        if (other) {
+          if (shared) { const p = endsOf(e1).find(x => P(x) === shared![0])!, q = endsOf(e2).find(x => P(x) === shared![1])!; eq(c.id, xy([...ptsOf(e1), ...ptsOf(e2)]), 1, (X, r) => { const u = endDir(X, e1, p), w = endDir(X, e2, q), m = L ? Math.hypot(...endDir(X, L, p)) : Math.hypot(...u); r[0] = (u[0] * w[1] - u[1] * w[0]) / ((Math.hypot(...u) * Math.hypot(...w)) || 1e-9) * Math.max(1, Math.min(m, 100)); }); }
+          else if (L && other.t === 'ellipse') { const [a, b] = line(L.id), o = P(other.o), x = P(other.a), y = P(other.b), sg = Math.sign(pl(X, o, a, b)) || 1; eq(c.id, [...li(L.id), ...xy([other.o, other.a, other.b])], 1, (X, r) => { const d = pl(X, o, a, b); r[0] = d * sg - Math.hypot(pl(X, x, a, b) - d, pl(X, y, a, b) - d); }); }
+          break;
+        }
         if (L) {
           const C = (L === e1 ? e2 : e1) as CircleE | ArcE; const R = rad(C.id); const [a, b] = line(L.id);
           if (shared) {
@@ -134,6 +160,8 @@ function build(sk: Sketch): Sys {
         eq(c.id, [p, p + 1, ...li(j)], 2, (X, r) => { r[0] = X[p] - (X[a] + X[b]) / 2; r[1] = X[p + 1] - (X[a + 1] + X[b + 1]) / 2; }); break; }
       case 'on': { const p = P(i), e = ents.get(j)!;
         if (e.t === 'line') { const [a, b] = line(j); eq(c.id, [p, p + 1, ...li(j)], 1, (X, r) => { r[0] = pl(X, p, a, b); }); }
+        else if (e.t === 'ellipse') eq(c.id, [p, p + 1, ...xy([e.o, e.a, e.b])], 1, (X, r) => { r[0] = ell(X, e, p).r; });
+        else if (e.t === 'spline') { if (!ptsOf(e).includes(i)) onSpl(c.id, p, e); }
         else if (e.t !== 'point') { const R = rad(j); eq(c.id, [p, p + 1, ...R.idx], 1, (X, r) => { r[0] = Math.hypot(X[p] - X[R.o], X[p + 1] - X[R.o + 1]) - R.r(X); }); }
         break; }
       case 'sym': { const p = P(i), q = P(j), [a, b] = line(c.e[2]);
@@ -143,6 +171,11 @@ function build(sk: Sketch): Sys {
           r[0] = ((mx - X[a]) * dy - (my - X[a + 1]) * dx) / l;
           r[1] = ((X[q] - X[p]) * dx + (X[q + 1] - X[p + 1]) * dy) / l;
         }); break; }
+      case 'vec': { const [a, b, p, q] = c.e.map(P); eq(c.id, xy(c.e), 2, (X, r) => { r[0] = X[q] - X[p] - X[b] + X[a]; r[1] = X[q + 1] - X[p + 1] - X[b + 1] + X[a + 1]; }); break; }
+      case 'rot': { const [p, q, o] = c.e.map(P), C = Math.cos(v * Math.PI / 180), S = Math.sin(v * Math.PI / 180); eq(c.id, xy(c.e), 2, (X, r) => { const dx = X[p] - X[o], dy = X[p + 1] - X[o + 1]; r[0] = X[q] - X[o] - dx * C + dy * S; r[1] = X[q + 1] - X[o + 1] - dx * S - dy * C; }); break; }
+      case 'ofs': {
+        const D = (i: string, j: string): { idx: number[]; f: (X: Float64Array) => number } => { if (ents.get(i)!.t === 'line') { const [a, b] = line(i), [d] = line(j); return { idx: [...li(i), d, d + 1], f: X => pl(X, d, a, b) }; } const A = rad(i), B = rad(j); return { idx: [...A.idx, ...B.idx], f: X => B.r(X) - A.r(X) }; };
+        const A = D(c.e[0], c.e[1]), B = D(c.e[2], c.e[3]), s = (Math.sign(A.f(X)) || 1) * (Math.sign(B.f(X)) || 1); eq(c.id, [...A.idx, ...B.idx], 1, (X, r) => { r[0] = A.f(X) - s * B.f(X); }); break; }
       case 'rad': case 'dia': { const R = rad(i); const t = c.k === 'dia' ? v / 2 : v; eq(c.id, R.idx, 1, (X, r) => { r[0] = R.r(X) - t; }); break; }
       case 'dis': {
         const e1 = isP(i) ? null : ents.get(i)!, e2 = j === undefined ? null : isP(j) ? null : ents.get(j)!;
@@ -272,7 +305,7 @@ export function solve(sk: Sketch, opts: { heavy?: string[]; analyse?: boolean; f
     const isFree = (i: number) => col[i] >= 0 && !det[col[i]];
     for (const [id, i] of s.ptIdx) if (isFree(i) || isFree(i + 1)) free.add(id);
     for (const e of sk.ents) {
-      const pts = e.t === 'line' ? [e.a, e.b] : e.t === 'arc' ? [e.o, e.a, e.b] : e.t === 'circle' ? [e.o] : [e.p];
+      const pts = ptsOf(e);
       if (pts.some(p => free.has(p)) || (e.t === 'circle' && isFree(s.rIdx.get(e.id)!))) free.add(e.id);
     }
   }

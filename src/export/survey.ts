@@ -2,7 +2,7 @@
 import { dimGeometry, type DimIn } from '../core/dims';
 import { fmt } from '../core/expr';
 import { d2 } from '../core/math';
-import { findRegions, inPoly, loopPoints, type Loop, type Region } from '../core/regions';
+import { at, curveOf, findRegions, inPoly, loopPoints, type Loop, type Region, sampleU, type Seg } from '../core/regions';
 import { dimShapeOf, P, radiusOf } from '../core/sketchops';
 import { entOf, isDim, measure } from '../core/solver';
 import type { Sketch, V2 } from '../core/types';
@@ -11,7 +11,8 @@ import { arcCmds, type Cmd, type Item, sheetFrame, type Sheet, scaleLabel, title
 export interface Zone { n: number; area: number; perim: number; at: V2; room: number; region: Region }
 export interface Survey { zones: Zone[]; area: number; perim: number; open: V2[]; crossed: boolean }
 
-const segLen = (l: Loop) => l.reduce((t, g) => t + (g.t === 'line' ? d2(...g.p, ...g.q) : g.r! * Math.abs(g.a1! - g.a0!)), 0);
+const cvLen = (g: Seg) => { const n = 200; let t = 0, a: V2 = g.p; for (let i = 1; i <= n; i++) { const b = at(g.k!, g.u0! + (g.u1! - g.u0!) * i / n); t += d2(...a, ...b); a = b; } return t; };
+const segLen = (l: Loop) => l.reduce((t, g) => t + (g.t === 'line' ? d2(...g.p, ...g.q) : g.t === 'cv' ? cvLen(g) : g.r! * Math.abs(g.a1! - g.a0!)), 0);
 /** Point le plus éloigné des bords, pour y écrire l'aire ; renvoie aussi la place disponible. */
 function pole(r: Region): { at: V2; room: number } {
   const L = [r.outer, ...r.holes].map(l => loopPoints(l, 0.2)); const xs = L[0].map(p => p[0]), ys = L[0].map(p => p[1]); let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); const inside = (p: V2) => inPoly(p, L[0]) && !L.slice(1).some(h => inPoly(p, h));
@@ -35,12 +36,13 @@ export function surveySheet(sk: Sketch, o: SurveyInfo): Sheet {
   const curves: { d: V2[]; cons: boolean; arc?: { c: V2; r: number; a0: number; a1: number }; line?: [V2, V2] }[] = [];
   for (const e of sk.ents) {
     if (e.t === 'point' || e.ext) continue; if (e.t === 'line') { const l: [V2, V2] = [P(sk, e.a), P(sk, e.b)]; curves.push({ d: l, cons: !!e.c, line: l }); continue; }
+    if (e.t === 'ellipse' || e.t === 'spline') { const k = curveOf(sk, e); if (k) curves.push({ d: sampleU(k, 0, 1, 0.08).map(u => at(k, u)), cons: !!e.c }); continue; }
     const c = P(sk, e.o), r = radiusOf(sk, e); let a0 = 0, a1 = 2 * Math.PI; if (e.t === 'arc') { const a = P(sk, e.a), b = P(sk, e.b); a0 = Math.atan2(a[1] - c[1], a[0] - c[0]); a1 = Math.atan2(b[1] - c[1], b[0] - c[0]); while (a1 <= a0 + 1e-9) a1 += 2 * Math.PI; } const n = Math.max(8, Math.ceil((a1 - a0) / 0.15)); curves.push({ d: Array.from({ length: n + 1 }, (_, i) => [c[0] + r * Math.cos(a0 + (a1 - a0) * i / n), c[1] + r * Math.sin(a0 + (a1 - a0) * i / n)] as V2), cons: !!e.c, arc: { c, r, a0, a1 } });
   }
   const pts = curves.filter(c => !c.cons).flatMap(c => c.d); if (!pts.length) pts.push([0, 0], [100, 100]); const min = [0, 1].map(i => Math.min(...pts.map(p => p[i]))), max = [0, 1].map(i => Math.max(...pts.map(p => p[i]))); const W = max[0] - min[0] || 1, H = max[1] - min[1] || 1;
   const table = S.zones.length > 1 ? Math.min(S.zones.length, 14) * 5 + 12 : 0; const top = 24, left = 26, aw = w - 2 * left, ah = h - top - 10 - 34 - 16; const scale = SCALES.find(k => W * k <= aw && H * k <= ah) ?? Math.min(aw / W, ah / H); const ox = w / 2 - (min[0] + W / 2) * scale, oy = top + (ah + H * scale) / 2 + min[1] * scale; const T = (p: V2): V2 => [ox + p[0] * scale, oy - p[1] * scale];
   for (const z of S.zones) { const d: Cmd[] = []; for (const l of [z.region.outer, ...z.region.holes]) { loopPoints(l, 0.1).forEach((p, i) => d.push([i ? 'L' : 'M', ...T(p)] as Cmd)); d.push(['Z']); } items.push({ t: 'path', d, fill: '#eef4fb' }); }
-  for (const c of curves) items.push({ t: 'path', d: c.line ? [['M', ...T(c.line[0])], ['L', ...T(c.line[1])]] : arcCmds(c.arc!.c, c.arc!.r, c.arc!.a0, c.arc!.a1, T), w: c.cons ? 0.18 : 0.6, ...(c.cons ? { dash: [4, 0.8, 0.6, 0.8] } : {}) });
+  for (const c of curves) items.push({ t: 'path', d: c.line ? [['M', ...T(c.line[0])], ['L', ...T(c.line[1])]] : !c.arc ? c.d.map((p, i) => [i ? 'L' : 'M', ...T(p)] as Cmd) : arcCmds(c.arc!.c, c.arc!.r, c.arc!.a0, c.arc!.a1, T), w: c.cons ? 0.18 : 0.6, ...(c.cons ? { dash: [4, 0.8, 0.6, 0.8] } : {}) });
   // cotes de l'esquisse, puis côtés restants
   const u = 1 / scale; const dims: { d: DimIn; at: V2; t: string }[] = []; const done: V2[] = []; const vec = (a: V2, b: V2): V2 => { let x = b[0] - a[0], y = b[1] - a[1]; if (x < -1e-9 || (Math.abs(x) < 1e-9 && y < 0)) { x = -x; y = -y; } return [x, y]; };
   const outward = (a: V2, b: V2, k: number): V2 => { const m: V2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], l = d2(...a, ...b) || 1, n: V2 = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l], e = Math.max(W, H) * 1e-3; const inn = (s: number) => S.zones.some(z => { const q: V2 = [m[0] + n[0] * e * s, m[1] + n[1] * e * s]; return inPoly(q, loopPoints(z.region.outer)) && !z.region.holes.some(x => inPoly(q, loopPoints(x))); }); const s = inn(1) && !inn(-1) ? -1 : 1; return [m[0] + n[0] * k * s, m[1] + n[1] * k * s]; };
@@ -64,7 +66,9 @@ export function toDXF(sk: Sketch): Uint8Array {
   g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(0, 'ENDSEC'); g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 1); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, 0); g(0, 'ENDTAB'); g(0, 'TABLE'); g(2, 'LAYER'); g(70, 2); layer('CONTOUR', 7, 'CONTINUOUS'); layer('CONSTRUCTION', 8, 'CONTINUOUS'); g(0, 'ENDTAB'); g(0, 'ENDSEC'); g(0, 'SECTION'); g(2, 'ENTITIES');
   for (const e of sk.ents) {
     if (e.ext && e.c) continue; const L = e.c ? 'CONSTRUCTION' : 'CONTOUR'; const xy = (i: number, p: V2) => { g(10 + i, p[0]); g(20 + i, p[1]); g(30 + i, 0); };
-    if (e.t === 'line') { g(0, 'LINE'); g(8, L); xy(0, P(sk, e.a)); xy(1, P(sk, e.b)); } else if (e.t === 'point') { g(0, 'POINT'); g(8, L); xy(0, P(sk, e.p)); } else { const c = P(sk, e.o), r = radiusOf(sk, e); g(0, e.t === 'circle' ? 'CIRCLE' : 'ARC'); g(8, L); xy(0, c); g(40, r); if (e.t === 'arc') { const deg = (p: V2) => (Math.atan2(p[1] - c[1], p[0] - c[0]) * 180 / Math.PI + 360) % 360; g(50, deg(P(sk, e.a))); g(51, deg(P(sk, e.b))); } }
+    if (e.t === 'line') { g(0, 'LINE'); g(8, L); xy(0, P(sk, e.a)); xy(1, P(sk, e.b)); } else if (e.t === 'point') { g(0, 'POINT'); g(8, L); xy(0, P(sk, e.p)); }
+    else if (e.t === 'ellipse' || e.t === 'spline') { const k = curveOf(sk, e); if (!k) continue; const p = sampleU(k, 0, 1, 0.05).map(u => at(k, u)); if (k.full) p.pop(); g(0, 'POLYLINE'); g(8, L); g(66, 1); xy(0, [0, 0]); g(70, k.full ? 1 : 0); for (const q of p) { g(0, 'VERTEX'); g(8, L); xy(0, q); } g(0, 'SEQEND'); g(8, L); }
+    else { const c = P(sk, e.o), r = radiusOf(sk, e); g(0, e.t === 'circle' ? 'CIRCLE' : 'ARC'); g(8, L); xy(0, c); g(40, r); if (e.t === 'arc') { const deg = (p: V2) => (Math.atan2(p[1] - c[1], p[0] - c[0]) * 180 / Math.PI + 360) % 360; g(50, deg(P(sk, e.a))); g(51, deg(P(sk, e.b))); } }
   }
   g(0, 'ENDSEC'); g(0, 'EOF'); return new TextEncoder().encode(o.join('\r\n') + '\r\n');
 }

@@ -188,9 +188,46 @@ End Sub
 Private Sub Attendre(ByVal dv As Double, ByVal gx As Double, ByVal gy As Double, ByVal gz As Double, ByVal tol As Double)
     ' volume ajoute ou enleve par la fonction qui suit, et centre de gravite de cette difference
     AttV = dv * 0.000000001: AttX = gx * 0.001: AttY = gy * 0.001: AttZ = gz * 0.001: AttTol = tol
-    NV = 0: NG = 0
+    NV = 0: NG = 0: NT = 0
+    AttTout = False
     NbTotal = NbTotal + 1
 End Sub
+
+Private Sub Bilan(ByVal dv As Double, ByVal gx As Double, ByVal gy As Double, ByVal gz As Double, ByVal tol As Double, ByVal corps As Long)
+    ' comme Attendre, mais avec le centre de gravite de toute la piece et le nombre de corps
+    Attendre dv, gx, gy, gz, tol
+    AttTout = True
+    AttCorps = corps
+End Sub
+
+Private Sub Temoin(ByVal x As Double, ByVal y As Double, ByVal z As Double)
+    ' point par lequel une face ou une courbe doit passer une fois la fonction faite
+    NT = NT + 1
+    ReDim Preserve Tx(1 To NT)
+    ReDim Preserve Ty(1 To NT)
+    ReDim Preserve Tz(1 To NT)
+    Tx(NT) = x * 0.001: Ty(NT) = y * 0.001: Tz(NT) = z * 0.001
+End Sub
+
+Private Function NbCorps() As Long
+    Dim l As Variant
+    On Error Resume Next
+    l = Part.GetBodies2(0, True)
+    If IsArray(l) Then NbCorps = UBound(l) - LBound(l) + 1
+End Function
+
+Private Function EcartTout(ByVal v As Double, ByVal x As Double, ByVal y As Double, ByVal z As Double) As Double
+    Dim e As Double, i As Long
+    e = Abs(v - V0 - AttV) / (AttTol * Abs(v) + 1E-15)
+    If v > 1E-18 Then e = e + Sqr((x / v - AttX) ^ 2 + (y / v - AttY) ^ 2 + (z / v - AttZ) ^ 2) / (0.00002 + AttTol * Taille * 0.001)
+    If NbCorps() <> AttCorps Then e = e + 5
+    If AttTol < 0.01 Then
+        For i = 1 To NT
+            If Trouver(False, Tx(i), Ty(i), Tz(i)) Is Nothing Then e = e + 2
+        Next
+    End If
+    EcartTout = e
+End Function
 
 Private Sub Viser(ByVal x As Double, ByVal y As Double, ByVal z As Double)
     ' point d'une arete ou d'une face a selectionner
@@ -211,6 +248,10 @@ Private Function Ecart() As Double
     ' 1 ou moins : conforme
     Dim v As Double, x As Double, y As Double, z As Double, d As Double, e As Double, a As Double, w As Double
     Mesurer v, x, y, z
+    If AttTout Then
+        Ecart = EcartTout(v, x, y, z)
+        Exit Function
+    End If
     d = v - V0
     a = Abs(AttV) + 1E-18
     w = Abs(d - AttV) / (AttTol * a + 0.00001 * Abs(v) + 1E-15)
@@ -415,6 +456,40 @@ End Sub
 
 Private Sub Ce(ByVal n As Long, ByVal o As Long, ByVal r As Double, ByVal c As Boolean)
     Segment n, SkM.CreateCircleByRadius(Px(o), Py(o), 0, r * 0.001), c, r * 0.001
+End Sub
+
+Private Sub El(ByVal n As Long, ByVal o As Long, ByVal a As Long, ByVal b As Long, ByVal c As Boolean)
+    ' ellipse : centre, bout du grand rayon, bout du petit
+    Segment n, SkM.CreateEllipse(Px(o), Py(o), 0, Px(a), Py(a), 0, Px(b), Py(b), 0), c, 0
+End Sub
+
+Private Sub Ea(ByVal n As Long, ByVal o As Long, ByVal a As Long, ByVal b As Long, ByVal p1 As Long, ByVal p2 As Long, ByVal c As Boolean)
+    Segment n, SkM.CreateEllipticalArc(Px(o), Py(o), 0, Px(a), Py(a), 0, Px(b), Py(b), 0, Px(p1), Py(p1), 0, Px(p2), Py(p2), 0, Sens), c, 0
+End Sub
+
+Private Sub Su(ByVal a As Long)
+    ' point de passage de la spline qui suit
+    NQ = NQ + 1
+    ReDim Preserve Qp(1 To NQ)
+    Qp(NQ) = a
+End Sub
+
+Private Sub Sp(ByVal n As Long, ByVal ferme As Boolean, ByVal c As Boolean)
+    Dim d() As Double, v As Variant, i As Long, m As Long, S As Object
+    On Error Resume Next
+    If ferme Then Su Qp(1)
+    m = NQ
+    NQ = 0
+    ReDim d(0 To 3 * m - 1)
+    For i = 1 To m
+        d(3 * i - 3) = Px(Qp(i))
+        d(3 * i - 2) = Py(Qp(i))
+        d(3 * i - 1) = 0
+    Next
+    v = d
+    Set S = SkM.CreateSpline2(v, Not ferme)
+    If S Is Nothing Then Set S = SkM.CreateSpline(v)
+    Segment n, S, c, 0
 End Sub
 
 Private Sub Pt(ByVal a As Long)
@@ -825,6 +900,97 @@ Private Sub ConstruireAxe(ByVal id As String)
     Part.ClearSelection2 True
 End Sub
 
+Private Sub AxePlans(ByVal id As String, ByVal g1 As Long, ByVal r1 As String, ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, ByVal g2 As Long, ByVal r2 As String, ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double)
+    ' axe a l'intersection de deux plans
+    Dim F As Object
+    On Error Resume Next
+    Part.ClearSelection2 True
+    If ChoisirPlan(g1, r1, x1, y1, z1, 0) Then
+        If ChoisirPlan(g2, r2, x2, y2, z2, 0) Then
+            Reperer
+            Part.InsertAxis2 True
+            Set F = Nouvelle()
+            If Not (F Is Nothing) Then
+                If AxeBon(F, NA) Then
+                    Retenir F, id, ""
+                Else
+                    Effacer F
+                End If
+            End If
+        End If
+    End If
+    Part.ClearSelection2 True
+End Sub
+
+Private Sub AxeRef(ByVal id As String, ByVal nom As String)
+    ' axe de reference voulu pour lui-meme
+    On Error Resume Next
+    NbTotal = NbTotal + 1
+    ConstruireAxe id
+    If Fonc(id) Is Nothing Then
+        Rater nom
+    Else
+        Retenir Fonc(id), id, U(nom)
+        NbBon = NbBon + 1
+    End If
+End Sub
+
+Private Function HeliceBonne(ByVal F As Object) As Long
+    ' 1 : passe par les temoins ; 0 : non ; -1 : inverifiable
+    Dim l As Variant, q As Variant, i As Long, j As Long, d As Double, m As Double, vus As Long, rate As Boolean
+    On Error Resume Next
+    HeliceBonne = -1
+    l = F.GetSpecificFeature2.GetSegments
+    If Not IsArray(l) Then Exit Function
+    For i = 1 To NT
+        m = 1
+        For j = LBound(l) To UBound(l)
+            q = Empty
+            q = l(j).GetClosestPointOn(Tx(i), Ty(i), Tz(i))
+            If IsArray(q) Then
+                d = Sqr((q(0) - Tx(i)) ^ 2 + (q(1) - Ty(i)) ^ 2 + (q(2) - Tz(i)) ^ 2)
+                If d < m Then m = d
+                vus = vus + 1
+            End If
+        Next
+        If m > 0.00005 Then rate = True
+    Next
+    If vus > 0 Then HeliceBonne = IIf(rate, 0, 1)
+End Function
+
+Private Sub Helice(ByVal id As String, ByVal nom As String, ByVal esq As String, ByVal pas As Double, ByVal tours As Double, ByVal haut As Double, ByVal depart As Double, ByVal horaire As Boolean, ByVal inverse As Boolean, ByVal cone As Double, ByVal versDehors As Boolean)
+    ' le sens et l'angle de depart dependent du repere de l'esquisse : on essaie jusqu'a passer par les temoins
+    Dim k As Long, F As Object, r As Long, a As Double
+    On Error Resume Next
+    NbTotal = NbTotal + 1
+    For k = 0 To 15
+        Part.ClearSelection2 True
+        Reperer
+        ChoisirFonc Fonc(esq), 0
+        a = depart + (k \ 4) * 90
+        Do While a >= 360
+            a = a - 360
+        Loop
+        Part.InsertHelix inverse Xor (k Mod 2 = 1), horaire Xor ((k \ 2) Mod 2 = 1), cone > 0, versDehors, 0, haut * 0.001, pas * 0.001, tours, cone * 3.14159265358979 / 180, a * 3.14159265358979 / 180
+        Set F = Nouvelle()
+        If Not (F Is Nothing) Then
+            r = HeliceBonne(F)
+            If r <> 0 Then Exit For
+            Effacer F
+            Set F = Nothing
+        End If
+    Next
+    If F Is Nothing Then
+        Rater nom
+    Else
+        Retenir F, id, U(nom)
+        NbBon = NbBon + 1
+        If r < 0 Then Remarques = Remarques & "- " & U(nom) & U(" : v{E9}rifiez le sens et le d{E9}part.") & vbCrLf
+    End If
+    Part.ClearSelection2 True
+    NT = 0
+End Sub
+
 Private Function ChoisirAxe(ByVal id As String, ByVal marque As Long, ByVal facon As Long) As Boolean
     ' facon : 0 ligne de l'esquisse si elle existe, 1 axe de reference, 2 ligne d'une esquisse 3D
     Dim i As Long
@@ -913,18 +1079,19 @@ Private Sub Revolution(ByVal id As String, ByVal nom As String, ByVal esq As Str
     Rater nom
 End Sub
 
-Private Sub Balayage(ByVal id As String, ByVal nom As String, ByVal profil As String, ByVal chemin As String, ByVal enleve As Boolean, ByVal joindre As Boolean)
+Private Sub Balayage(ByVal id As String, ByVal nom As String, ByVal profil As String, ByVal chemin As String, ByVal enleve As Boolean, ByVal joindre As Boolean, ByVal rond As Double)
+    ' rond : diametre du profil circulaire, 0 si le profil est une esquisse
     Dim k As Long, F As Object, al As Long
     On Error Resume Next
     Do While Suite(k, 2)
         al = IIf(Essai = 0, 10, 0)
-        ChoisirFonc Fonc(profil), 1
+        If rond = 0 Then ChoisirFonc Fonc(profil), 1
         ChoisirFonc Fonc(chemin), 4
         Set F = Nothing
         If enleve Then
-            Set F = FM.InsertCutSwept5(False, False, 0, False, False, 0, 0, False, 0, 0, 0, al, True, True, 0, True, True, True, False, False, 0, 0)
+            Set F = FM.InsertCutSwept5(False, False, 0, False, False, 0, 0, False, 0, 0, 0, al, True, True, 0, True, True, True, False, rond > 0, rond * 0.001, 0)
         Else
-            Set F = FM.InsertProtrusionSwept4(False, False, 0, False, False, 0, 0, False, 0, 0, 0, al, joindre, True, True, 0, True, False, 0, 0)
+            Set F = FM.InsertProtrusionSwept4(False, False, 0, False, False, 0, 0, False, 0, 0, 0, al, joindre, True, True, 0, True, rond > 0, rond * 0.001, 0)
         End If
         If Juger(F, id, nom) Then Exit Sub
         k = k + 1
@@ -1059,6 +1226,148 @@ Private Sub Symetrie(ByVal id As String, ByVal nom As String, ByVal corps As Boo
         ChoisirPlan genre, ref, px, py, pz, 2
         Set F = Nothing
         Set F = FM.InsertMirrorFeature2(corps, Essai = 1, corps, False, 1)
+        If Juger(F, id, nom) Then Exit Sub
+        k = k + 1
+    Loop
+    Rater nom
+End Sub
+
+Private Sub RepetEsq(ByVal id As String, ByVal nom As String, ByVal esq As String, ByVal centre As Boolean)
+    ' repetition pilotee par les points d'une esquisse
+    Dim k As Long, F As Object
+    On Error Resume Next
+    Do While Suite(k, 4)
+        ChoisirSources False, 4
+        ChoisirFonc Fonc(esq), IIf(Essai < 2, 64, 1)
+        Set F = Nothing
+        Set F = FM.FeatureSketchDrivenPattern(centre, Essai Mod 2 = 1)
+        If Juger(F, id, nom) Then Exit Sub
+        k = k + 1
+    Loop
+    Rater nom
+End Sub
+
+Private Sub Depouille(ByVal id As String, ByVal nom As String, ByVal genre As Long, ByVal ref As String, ByVal px As Double, ByVal py As Double, ByVal pz As Double, ByVal angle As Double, ByVal inverse As Boolean)
+    Dim k As Long, F As Object
+    On Error Resume Next
+    Do While Suite(k, 2)
+        ChoisirPlan genre, ref, px, py, pz, 1
+        ChoisirCibles False, 2
+        Set F = Nothing
+        Set F = FM.InsertMultiFaceDraft(angle * 3.14159265358979 / 180, inverse Xor (Essai = 1), False, 0, False, False)
+        If F Is Nothing Then Set F = Nouvelle()
+        If Juger(F, id, nom) Then Exit Sub
+        k = k + 1
+    Loop
+    Rater nom
+End Sub
+
+Private Function CorpsVise(ByVal i As Long) As Object
+    ' corps dont une face passe par le point vise
+    On Error Resume Next
+    Set CorpsVise = Trouver(False, Vx(i), Vy(i), Vz(i)).GetBody
+End Function
+
+Private Sub ChoisirCorps(ByVal marque As Long)
+    Dim i As Long
+    For i = 1 To NV
+        ChoisirObjet CorpsVise(i), marque
+    Next
+End Sub
+
+Private Sub Echelle(ByVal id As String, ByVal nom As String, ByVal centre As Long, ByVal facteur As Double)
+    ' centre : 0 centre de gravite, 1 origine
+    Dim k As Long, F As Object, l As Variant, i As Long
+    On Error Resume Next
+    Do While Suite(k, 2)
+        If Essai = 1 Then
+            l = Part.GetBodies2(0, True)
+            For i = LBound(l) To UBound(l)
+                ChoisirObjet l(i), 1
+            Next
+        End If
+        Set F = Nothing
+        Set F = FM.InsertScale(centre, True, facteur, facteur, facteur)
+        If F Is Nothing Then Set F = Nouvelle()
+        If Juger(F, id, nom) Then Exit Sub
+        k = k + 1
+    Loop
+    Rater nom
+End Sub
+
+Private Sub Combiner(ByVal id As String, ByVal nom As String, ByVal genre As Long)
+    ' genre : 15901 commun, 15902 soustraire le reste du premier corps, 15903 ajouter
+    Dim k As Long, F As Object, t() As Object, v As Variant, i As Long, d As Long, principal As Object
+    On Error Resume Next
+    Do While Suite(k, 2)
+        d = IIf(genre = 15902 Or Essai = 1, 1, 0)
+        Set principal = Nothing
+        If d = 1 Then Set principal = CorpsVise(1)
+        ReDim t(0 To NV - 1 - d)
+        For i = 1 + d To NV
+            Set t(i - 1 - d) = CorpsVise(i)
+        Next
+        v = t
+        Set F = Nothing
+        Set F = FM.InsertCombineFeature(genre, principal, v)
+        If F Is Nothing Then Set F = Nouvelle()
+        If Juger(F, id, nom) Then Exit Sub
+        k = k + 1
+    Loop
+    Rater nom
+End Sub
+
+Private Sub Deplacer(ByVal id As String, ByVal nom As String, ByVal dx As Double, ByVal dy As Double, ByVal dz As Double, ByVal ox As Double, ByVal oy As Double, ByVal oz As Double, ByVal ax As Double, ByVal ay As Double, ByVal az As Double, ByVal bx As Double, ByVal by As Double, ByVal bz As Double, ByVal copier As Boolean)
+    ' translation, et rotation autour d'un point : deux ordres d'angles possibles, dans les deux sens
+    Dim k As Long, F As Object, r As Double
+    On Error Resume Next
+    Do While Suite(k, 4)
+        r = IIf(Essai Mod 2 = 1, -1, 1) * 3.14159265358979 / 180
+        ChoisirCorps 1
+        Set F = Nothing
+        Set F = FM.InsertMoveCopyBody2(dx * 0.001, dy * 0.001, dz * 0.001, 0, ox * 0.001, oy * 0.001, oz * 0.001, r * IIf(Essai < 2, ax, bx), r * IIf(Essai < 2, ay, by), r * IIf(Essai < 2, az, bz), copier, 1)
+        If F Is Nothing Then Set F = Nouvelle()
+        If Juger(F, id, nom) Then Exit Sub
+        k = k + 1
+    Loop
+    Rater nom
+End Sub
+
+Private Sub OterCorps(ByVal id As String, ByVal nom As String, ByVal garder As Boolean)
+    Dim k As Long, F As Object
+    On Error Resume Next
+    Do While Suite(k, 2)
+        ChoisirCorps Essai
+        Set F = Nothing
+        Set F = FM.InsertDeleteBody2(garder)
+        If F Is Nothing Then Set F = Nouvelle()
+        If Juger(F, id, nom) Then Exit Sub
+        k = k + 1
+    Loop
+    Rater nom
+End Sub
+
+Private Sub Fractionner(ByVal id As String, ByVal nom As String, ByVal genre As Long, ByVal ref As String, ByVal px As Double, ByVal py As Double, ByVal pz As Double, ByVal jeter As Boolean)
+    ' jeter : ne garder qu'un cote du plan
+    Dim k As Long, F As Object, v As Variant, o() As Object, c() As String, vo As Variant, vc As Variant, r As Long
+    On Error Resume Next
+    Do While Suite(k, 2)
+        ChoisirPlan genre, ref, px, py, pz, 0
+        Set F = Nothing
+        If jeter Then
+            Set F = FM.InsertCutSurface(Essai = 1, 0, False, True, Nothing, r)
+        ElseIf Essai = 0 Then
+            v = Empty
+            v = FM.PreSplitBody2
+            If IsArray(v) Then
+                ReDim o(LBound(v) To UBound(v))
+                ReDim c(LBound(v) To UBound(v))
+                vo = o
+                vc = c
+                Set F = FM.PostSplitBody2(v, False, vo, vc, "")
+            End If
+        End If
+        If F Is Nothing Then Set F = Nouvelle()
         If Juger(F, id, nom) Then Exit Sub
         k = k + 1
     Loop

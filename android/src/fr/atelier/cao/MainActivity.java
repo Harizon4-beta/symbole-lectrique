@@ -95,7 +95,11 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
-        if (focus) hideBars();
+        if (focus) {
+            hideBars();
+            // les touches du clavier physique (Suppr, Echap...) doivent arriver dans l'application
+            if (web != null && !web.hasFocus()) web.requestFocus();
+        }
     }
 
     private void createWeb() {

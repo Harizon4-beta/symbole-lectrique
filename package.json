@@ -1,6 +1,6 @@
 {
   "name": "atelier-cao",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Modeleur 3D paramétrique (esquisses + fonctions) pour tablette Android",

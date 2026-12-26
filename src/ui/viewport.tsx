@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { fmt } from '../core/expr';
 import type { StdPlane } from '../core/types';
-import { TOOL_HINT } from '../view/sketcher';
 import { VIEWS, viewQuat } from '../view/viewer';
 import { app } from './app';
 import { Icon } from './icons';
@@ -13,7 +12,7 @@ export function Viewport() {
   return <div class="vp"><div class="host" ref={ref} />{app.screen === 'part' && app.doc && <><Hud /><Corner /><Ctx />{app.section && !app.sketch && <Section />}{app.measure && <Measure />}<Hint /></>}</div>;
 }
 function Hud() {
-  const [m, setM] = useState(''); const v = app.viewer; const pop = (k: string) => setM(m === k ? '' : k); const f = app.sketch?.frame; const s = app.sel.find(s => s.k === 'face' || s.k === 'plane' || s.k === 'feature');
+  const [m0, setM0] = useState(''); const m = app.orient ? 'v' : m0, setM = (k: string) => { app.orient = false; setM0(k); app.notify(); }; const v = app.viewer; const pop = (k: string) => setM(m === k ? '' : k); const f = app.sketch?.frame; const s = app.sel.find(s => s.k === 'face' || s.k === 'plane' || s.k === 'feature');
   const normal = () => { if (f) { v.goTo(viewQuat(f.z, f.y), null); return; } if (!s) { app.toast('Sélectionnez d’abord une face plane ou un plan.'); return; } const fr = s.k === 'plane' ? app.frameOf(app.planeRef(s.id)) : s.k === 'face' ? app.frameOf({ k: 'face', ref: s.ref }) : app.featRes((s as any).id)?.frame; if (fr) v.normalTo(fr, null); else app.toast('Sélectionnez une face plane.'); };
   return <div class="hud"><button aria-label="Zoom au mieux" title="Zoom au mieux" onClick={() => v.goTo(null)}><Icon n="fit" /></button><button aria-label="Normal à" title="Normal à" onClick={normal}><Icon n="normal" /></button>
     <div class="pop"><button aria-label="Orientation de la vue" title="Orientation" onClick={() => pop('v')}><Icon n="cube" /><Icon n="more" s={11} /></button>{m === 'v' && <div class="menu grid3" onClick={() => setM('')}>{['iso', 'front', 'back', 'left', 'right', 'top', 'bottom'].map(k => <button key={k} onClick={() => v.goTo(VIEWS[k].q)}>{VIEWS[k].label}</button>)}</div>}</div>
@@ -44,4 +43,4 @@ export function StatusBar() {
   const left = k ? hintOf() : app.cmd ? `Édition : ${app.cmd.f.name}` : app.sel.length ? app.sel.map(s => app.labelOf(s)).slice(0, 3).join(', ') + (app.sel.length > 3 ? '…' : '') : e ? `${e} fonction${e > 1 ? 's' : ''} en erreur : touchez-la dans l’arbre pour voir pourquoi` : app.doc?.rollback != null ? 'Barre de reprise active : les fonctions en dessous sont ignorées' : 'Un doigt : tourner · deux doigts : déplacer et zoomer · double appui : ajuster la vue';
   return <footer class="status"><span class="l">{left}</span>{!k && m?.solids ? <span>{[0, 1, 2].map(i => fmt(m.max[i] - m.min[i], 1)).join(' × ')} mm{m.solids > 1 ? ` · ${m.solids} corps` : ''}</span> : null}{st && <span class={st[0] === 'T' ? 'full' : st[0] === 'C' ? 'bad' : 'under'}>{st}</span>}<span>{k ? 'Édition : ' + (app.sketchOf(app.sketchId)?.name ?? '') : 'Édition : pièce'}</span><span>MMGS</span></footer>;
 }
-const hintOf = () => TOOL_HINT[app.sketch!.tool];
+const hintOf = () => app.sketch!.hint;

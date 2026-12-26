@@ -5,6 +5,7 @@ export const emptySketch = (): Sketch => ({ pts: { O: { x: 0, y: 0 } }, ents: []
 const LABEL: Record<FeatureType, string> = {
   sketch: 'Esquisse', extrude: 'Boss.-Extru.', revolve: 'Révolution', sweep: 'Balayage', loft: 'Lissage', fillet: 'Congé', chamfer: 'Chanfrein', shell: 'Coque',
   hole: 'Perçage', thread: 'Filetage', text: 'Texte en relief', linear: 'Répétition linéaire', circular: 'Répétition circulaire', mirror: 'Symétrie', plane: 'Plan', import: 'Importé',
+  axis: 'Axe', helix: 'Hélice/Spirale', draft: 'Dépouille', scale: 'Échelle', combine: 'Combiner', move: 'Corps-Déplacer/Copier', delbody: 'Corps-Supprimer/Conserver', split: 'Fractionner', skpat: 'Répétition pilotée par esquisse',
 };
 const CUT: Partial<Record<FeatureType, string>> = { extrude: 'Enlèv. mat.-Extru.', revolve: 'Enlèv. mat.-Révol.', sweep: 'Enlèv. mat.-Balay.', loft: 'Enlèv. mat.-Lissage', text: 'Texte gravé' };
 
@@ -30,9 +31,20 @@ export function newFeature<T extends FeatureType>(type: T, id: string, name: str
     mirror: { seeds: [], bodies: false, plane: null },
     plane: { base: null, offset: 10, reverse: false, angle: 0, axis: 'x' },
     import: { blob: '', file: '' },
+    axis: { kind: 'one', axis: null, p1: null, p2: null, verts: [] },
+    helix: { sketch: '', by: 'pt', pitch: 5, turns: 5, height: 25, start: 0, cw: false, reverse: false, taper: 0, taperOut: false },
+    draft: { neutral: null, faces: [], angle: 3, reverse: false },
+    scale: { about: 'centroid', factor: 1.02 },
+    combine: { mode: 'add', main: null, bodiesRef: [] },
+    move: { bodiesRef: [], dx: 0, dy: 0, dz: 0, axis: null, angle: 0, copy: false },
+    delbody: { bodiesRef: [], keep: false },
+    split: { plane: null, keep: 'both' },
+    skpat: { seeds: [], bodies: false, sketch: '', from: 'centroid' },
   };
   return { ...b, ...D[type], ...over } as unknown as Extract<Feature, { type: T }>;
 }
+/** Pas, nombre de tours et hauteur d'une hélice, d'après les deux valeurs choisies. */
+export const helixDims = (f: { by: 'pt' | 'ht' | 'hp'; pitch: number; turns: number; height: number }) => f.by === 'pt' ? { pitch: f.pitch, turns: f.turns, height: f.pitch * f.turns } : f.by === 'ht' ? { pitch: f.height / f.turns, turns: f.turns, height: f.height } : { pitch: f.pitch, turns: f.height / f.pitch, height: f.height };
 export const newDoc = (name: string): Doc => ({ format: 'atelier-cao', version: 1, name, material: 'PLA', color: '#b9c0c8', features: [], rollback: null, planes: true, n: 0 });
 
 /** Perçages métriques ISO : passage (série moyenne), avant-trou de taraudage, tête CHC (lamage), tête fraisée. */
