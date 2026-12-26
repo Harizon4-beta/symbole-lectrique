@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./three.module.js"}}</script>
+<script type="module">
+import * as T from 'three';
+// Relit le vrai fichier i3d du mod et l'affiche dans une pose donnee.
+const doc=new DOMParser().parseFromString(await (await fetch('herseRotative6m.i3d')).text(),'text/xml');
+const V=s=>s.trim().split(/[ ,]+/).map(Number), rad=Math.PI/180;
+const tex=await new T.TextureLoader().loadAsync('autocollants.png'); tex.colorSpace=T.SRGBColorSpace;
+const mats={};
+for(const m of doc.querySelectorAll('Material')){const n=m.getAttribute('name'),c=m.querySelector('CustomParameter[name=colorScale]');
+ mats[m.getAttribute('materialId')]=new T.MeshStandardMaterial(n==='decal_mat'?{map:tex,transparent:true,roughness:.5}:{color:c?new T.Color(...V(c.getAttribute('value'))):0xff00ff,metalness:/acier|chrome/.test(n)?.75:.1,roughness:/noir/.test(n)?.6:.35});}
+const geo={};
+for(const s of doc.querySelectorAll('IndexedTriangleSet')){const g=new T.BufferGeometry(),p=[],n=[],u=[];
+ for(const v of s.querySelectorAll('v')){p.push(...V(v.getAttribute('p')));n.push(...V(v.getAttribute('n')));u.push(...V(v.getAttribute('t0')));}
+ g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('normal',new T.Float32BufferAttribute(n,3));g.setAttribute('uv',new T.Float32BufferAttribute(u,2));
+ g.setIndex([...s.querySelectorAll('t')].flatMap(t=>V(t.getAttribute('vi'))));
+ [...s.querySelectorAll('Subset')].forEach((q,i)=>g.addGroup(+q.getAttribute('firstIndex'),+q.getAttribute('numIndices'),i)); geo[s.getAttribute('shapeId')]=g;}
+const N={};
+const mk=e=>{let o;const col=e.getAttribute('nonRenderable')==='true';
+ if(e.tagName==='Shape'&&!col){o=new T.Mesh(geo[e.getAttribute('shapeId')],e.getAttribute('materialIds').split(',').map(i=>mats[i]));o.castShadow=o.receiveShadow=true;}else o=new T.Group();
+ o.name=e.getAttribute('name');N[o.name]=o;if(e.hasAttribute('translation'))o.position.set(...V(e.getAttribute('translation')));
+ if(e.hasAttribute('rotation'))o.rotation.set(...V(e.getAttribute('rotation')).map(a=>a*rad));for(const c of e.children)o.add(mk(c));return o;};
+const R=new T.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});document.body.append(R.domElement);
+R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;R.toneMapping=T.ACESFilmicToneMapping;R.toneMappingExposure=1.15;
+const S=new T.Scene();for(const e of doc.querySelector('Scene').children)S.add(mk(e));
+S.add(new T.HemisphereLight(0xdfeeff,0x8a7a60,2.2));const L=new T.DirectionalLight(0xfff2dd,4.2);L.castShadow=true;L.shadow.mapSize.set(4096,4096);Object.assign(L.shadow.camera,{left:-5,right:5,top:5,bottom:-5});L.shadow.bias=-.0004;S.add(L);
+const G=new T.Mesh(new T.PlaneGeometry(60,60),new T.MeshStandardMaterial({color:0x7d6a48,roughness:1}));G.rotation.x=-Math.PI/2;G.receiveShadow=true;S.add(G);
+const vise=(n,r)=>{S.updateMatrixWorld(true);const p=n.parent.worldToLocal(r.getWorldPosition(new T.Vector3())).sub(n.position);return p;};
+window.pose=({pli=0,bras=0,option=true,pieds=0})=>{ // pli 0..1, bras en degres, pieds 0 rentres / 1 sortis
+ for(const [c,s] of [['Gauche',1],['Droite',-1]]){const w=N[`aile${c}_component${s>0?2:3}`];w.rotation.z=s*pli*Math.PI/2;
+  S.updateMatrixWorld(true);const v=N['verin'+c],p=vise(v,N['verinRef'+c]);v.rotation.set(-Math.atan2(p.y,Math.hypot(p.x,p.z)),0,0);S.updateMatrixWorld(true);N['tige'+c].position.z=v.worldToLocal(N['verinRef'+c].getWorldPosition(new T.Vector3())).z;}
+ N.relevageArriere.visible=option;N.relevageBras.rotation.x=bras*rad;N.relevageCrochets.rotation.x=-bras*rad;S.updateMatrixWorld(true);N.relevageBrasHaut.lookAt(N.relevageBrasHautRef.getWorldPosition(new T.Vector3()));
+ const k=1-pieds;N.bequillesAvant.position.y=.26*k;for(const[c,s]of[['Gauche',1],['Droite',-1]])N['bequilleAr'+c].position.set(-s*.12155*k,.22996*k,0);
+ S.updateMatrixWorld(true);};
+window.vue=({pos,cible,fov=35,w=1600,h=900,fond='#b9d3e6',sol=true,soleil=[-4,7,-5]})=>{G.visible=sol;S.background=fond?new T.Color(fond):null;L.position.set(...soleil);
+ R.setPixelRatio(1);R.setSize(w,h);const c=new T.PerspectiveCamera(fov,w/h,.05,100);c.position.set(...pos);c.lookAt(...cible);R.render(S,c);};
+window.pret=true;
+</script>

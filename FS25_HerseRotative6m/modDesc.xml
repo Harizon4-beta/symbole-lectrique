@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<modDesc descVersion="93">
+    <author>Mod maison</author>
+    <version>1.0.0.0</version>
+    <title>
+        <en>Rotary harrow 6 m with rear lift</en>
+        <de>Kreiselegge 6 m mit Heckkraftheber</de>
+        <fr>Herse rotative 6 m avec relevage arrière</fr>
+    </title>
+    <description>
+        <en><![CDATA[Folding 6 m rotary harrow, PTO driven, about 3 m wide on the road. Optional rear three-point lift for a seeder. Unofficial mod.]]></en>
+        <de><![CDATA[Klappbare Kreiselegge, 6 m, Zapfwellenantrieb, etwa 3 m Transportbreite. Optionaler Dreipunkt-Heckkraftheber. Inoffizieller Mod.]]></de>
+        <fr><![CDATA[Herse rotative repliable de 6 m, entraînée par la prise de force, environ 3 m de large sur la route. Relevage arrière 3 points en option pour un semoir. Mod non officiel.]]></fr>
+    </description>
+    <iconFilename>icon_herseRotative6m.dds</iconFilename>
+    <multiplayer supported="true"/>
+
+    <vehicleTypes>
+        <type name="herseRotativeRelevage" className="Vehicle" filename="$dataS/scripts/vehicles/Vehicle.lua">
+            <specialization name="baseMaterial"/>
+            <specialization name="vehicleSettings"/>
+            <specialization name="animatedVehicle"/>
+            <specialization name="cylindered"/>
+            <specialization name="washable"/>
+            <specialization name="wearable"/>
+            <specialization name="wheels"/>
+            <specialization name="attachable"/>
+            <specialization name="attacherJoints"/>
+            <specialization name="powerTakeOffs"/>
+            <specialization name="powerConsumer"/>
+            <specialization name="turnOnVehicle"/>
+            <specialization name="foldable"/>
+            <specialization name="groundReference"/>
+            <specialization name="workArea"/>
+            <specialization name="cultivator"/>
+            <specialization name="aiImplement"/>
+        </type>
+    </vehicleTypes>
+
+    <storeItems>
+        <storeItem xmlFilename="herseRotative6m.xml"/>
+    </storeItems>
+
+    <l10n>
+        <text name="herse_nom">
+            <en>Rotary harrow 6 m</en>
+            <de>Kreiselegge 6 m</de>
+            <fr>Herse rotative 6 m</fr>
+        </text>
+        <text name="herse_type">
+            <en>Folding rotary harrow</en>
+            <de>Klappbare Kreiselegge</de>
+            <fr>Herse rotative repliable</fr>
+        </text>
+        <text name="herse_fonction">
+            <en>Prepares the seedbed. Needs a PTO. With the rear three-point lift, a seeder can be attached behind it.</en>
+            <de>Bereitet das Saatbett vor. Zapfwelle erforderlich. Mit dem Dreipunkt-Heckkraftheber kann eine Drillmaschine angebaut werden.</de>
+            <fr>Prépare le lit de semence. Prise de force obligatoire. Avec le relevage arrière 3 points, on peut accrocher un semoir derrière.</fr>
+        </text>
+        <text name="herse_option">
+            <en>Rear three-point lift</en>
+            <de>Dreipunkt-Heckkraftheber</de>
+            <fr>Relevage arrière 3 points</fr>
+        </text>
+        <text name="herse_sans">
+            <en>Without</en>
+            <de>Ohne</de>
+            <fr>Sans</fr>
+        </text>
+        <text name="herse_avec">
+            <en>With</en>
+            <de>Mit</de>
+            <fr>Avec</fr>
+        </text>
+    </l10n>
+</modDesc>
