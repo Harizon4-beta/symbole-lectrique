@@ -19,7 +19,7 @@ export interface ThreadGeom {
 }
 /** Profil d'un pas (rayon, z) et rayons extrêmes de la surface filetée. */
 /** Filetage en représentation simplifiée (mise en plan) : trait fort `r`, trait fin `thin`, rayon du chanfrein à chaque bout. */
-export interface ThreadMark { o: V3; z: V3; len: number; whole: boolean; r: number; thin: number; inner: boolean; free: [boolean, boolean]; ch: [number | undefined, number | undefined]; label: string }
+export interface ThreadMark { o: V3; z: V3; len: number; whole: boolean; /** rayon du cylindre fileté */ body: number; r: number; thin: number; inner: boolean; free: [boolean, boolean]; ch: [number | undefined, number | undefined]; label: string }
 
 export function threadProfile(g: Pick<ThreadGeom, 'inner' | 'r' | 'p' | 'gap' | 'body'>): { pr: V2[]; crest: number; root: number; cut: number } {
   const { p } = g; // demi-largeur du plein à un rayon donné, filet théorique à 60°

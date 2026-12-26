@@ -1,4 +1,5 @@
 // État de l'application : document, historique, commandes, sélection, échanges avec le moteur.
+import { strToU8 } from 'fflate';
 import { useEffect, useState } from 'preact/hooks';
 import { emptySketch, featureName, MATERIALS, newDoc, newFeature, threadFor, THREADS } from '../core/defaults';
 import { STD, STD_NAMES, dist, dot, frameFromNormal, toLocal, toWorld } from '../core/math';
@@ -8,6 +9,7 @@ import { to3MF, toSTL } from '../export/mesh';
 import { surveyable, surveySheet, toDXF } from '../export/survey';
 import { autoDims, autoScale, buildSheet, validDims, type Views } from '../export/sheet';
 import { toPDF } from '../export/pdf';
+import { macroNote, macroText } from '../export/swmacro';
 import { Kernel } from '../kernel/client';
 import { packProject, safeName, saveFile, unpackProject } from '../platform/files';
 import { getDoc, listDocs, loadPrefs, putDoc, savePrefs, type Prefs, type Saved } from '../platform/storage';
@@ -21,7 +23,7 @@ export type Tab = 'features' | 'sketch' | 'evaluate' | 'output';
 export interface Cmd { f: Feature; isNew: boolean; index: number; field: string; final: boolean; err?: string; /** premier aperçu déjà cadré */ framed?: boolean }
 export interface Ask { title: string; value: number; unit: string; done: (v: number) => void; note?: string; at?: { x: number; y: number }; int?: boolean; min?: number; max?: number }
 export interface Menu { x: number; y: number; title?: string; items: { label: string; icon?: string; act: () => void; danger?: boolean; off?: boolean }[] }
-type Dialog = { k: 'export' } | { k: 'help' } | { k: 'mass'; m: MassProps } | { k: 'material' } | { k: 'survey'; id: string } | { k: 'rename'; id: string | null } | { k: 'confirm'; title: string; text: string; ok: string; act: () => void };
+type Dialog = { k: 'export' } | { k: 'help' } | { k: 'mass'; m: MassProps } | { k: 'material' } | { k: 'survey'; id: string } | { k: 'macro'; where: string; note: string; notes: string[] } | { k: 'rename'; id: string | null } | { k: 'confirm'; title: string; text: string; ok: string; act: () => void };
 
 /** Champs de sélection de chaque fonction : ce que chaque zone accepte. */
 export const ACCEPT: Record<string, PickFilter & { sketch?: boolean; feature?: boolean; line?: boolean; region?: boolean }> = {
@@ -334,9 +336,9 @@ class App {
   }
 
   // ---- exports
-  async export(kind: 'step' | 'stl' | '3mf' | 'atelier', share: boolean) {
+  async export(kind: 'step' | 'stl' | '3mf' | 'atelier' | 'macro', share: boolean) {
     if (this.exporting || !this.doc) return; if (this.cmd) { this.toast('Terminez d’abord la fonction en cours (✓ ou ✗).'); return; } if (this.sketch) this.exitSketch(true); const n = safeName(this.doc.name); this.exporting = kind; this.notify(); const q = { draft: [0.1, 0.35], normal: [0.03, 0.17], fine: [0.008, 0.08] }[this.prefs.quality];
-    try { if (this.doc.rollback !== null && kind !== 'atelier') this.toast('Attention : la barre de reprise est active, seules les fonctions situées avant sont exportées.'); let d: Uint8Array; if (kind !== 'atelier') await this.idle(); if (kind === 'step') d = await this.kernel.exportStep(this.doc.name); else if (kind === 'atelier') d = packProject(this.doc, this.blobs); else { const m = await this.kernel.exportMesh(q[0], q[1]); d = kind === 'stl' ? toSTL(m, this.prefs.zUp) : to3MF(m, this.doc.name, this.doc.color, this.prefs.zUp); } const w = await saveFile(`${n}.${kind}`, d, share); if (w && !share) this.toast(`Enregistré : ${w}`); } catch (e) { this.toast((e as Error).message); } finally { this.exporting = ''; this.notify(); }
+    try { if (this.doc.rollback !== null && kind !== 'atelier') this.toast('Attention : la barre de reprise est active, seules les fonctions situées avant sont exportées.'); let d: Uint8Array; if (kind !== 'atelier') await this.idle(); let done: Dialog | null = null; if (kind === 'macro') { const r = await this.kernel.recipe(); d = strToU8(macroText(this.doc.name, r)); done = { k: 'macro', where: '', note: macroNote(r), notes: r.notes }; } else if (kind === 'step') d = await this.kernel.exportStep(this.doc.name); else if (kind === 'atelier') d = packProject(this.doc, this.blobs); else { const m = await this.kernel.exportMesh(q[0], q[1]); d = kind === 'stl' ? toSTL(m, this.prefs.zUp) : to3MF(m, this.doc.name, this.doc.color, this.prefs.zUp); } const w = await saveFile(kind === 'macro' ? `${n} - macro SolidWorks.txt` : `${n}.${kind}`, d, share); if (done && (w || share)) this.set({ dialog: { ...done, where: share ? '' : w } as Dialog }); else if (w && !share) this.toast(`Enregistré : ${w}`); } catch (e) { this.toast((e as Error).message); } finally { this.exporting = ''; this.notify(); }
   }
 }
 

@@ -1,4 +1,5 @@
 import type { Feature, MassProps, MeshData, ProjView, RebuildResult, V3, ViewName } from '../core/types';
+import type { Recipe } from '../core/recipe';
 import wasmUrl from 'replicad-opencascadejs/wasm?url';
 
 type Pending = { ok: (v: any) => void; ko: (e: Error) => void };
@@ -32,6 +33,7 @@ export class Kernel {
   }
   exportStep(name: string): Promise<Uint8Array> { return this.call('exportStep', name); }
   exportMesh(defl: number, ang: number): Promise<MeshData> { return this.call('exportMesh', defl, ang); }
+  recipe(): Promise<Recipe> { return this.call('recipe'); }
   mass(): Promise<MassProps> { return this.call('mass'); }
   distance(a: any, b: any): Promise<{ d: number; p: V3; q: V3 }> { return this.call('distance', a, b); }
   project(v: ViewName[]): Promise<Partial<Record<ViewName, ProjView>>> { return this.call('project', v); }

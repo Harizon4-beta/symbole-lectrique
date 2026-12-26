@@ -3,7 +3,7 @@ import type { V2 } from './types';
 
 export interface FontData { upm: number; cap: number; line: number; g: Record<string, [number, string]>; k: Record<string, number> }
 export type FontId = 'droite' | 'droite-gras' | 'etroite' | 'arrondie' | 'empattement' | 'elegante' | 'manuscrite' | 'pochoir';
-export const FONTS: Record<FontId, string> = { 'droite': 'Droite (Roboto)', 'droite-gras': 'Droite grasse (Roboto)', 'etroite': 'Étroite (Oswald)', 'arrondie': 'Arrondie (Nunito)', 'empattement': 'À empattements (Roboto Slab)', 'elegante': 'Élégante (Playfair)', 'manuscrite': 'Manuscrite (Pacifico)', 'pochoir': 'Pochoir (Allerta Stencil)' };
+export const FONTS: Record<FontId, string> = { 'droite': 'Droite (Roboto)', 'droite-gras': 'Droite grasse (Roboto)', 'etroite': 'Étroite (Oswald)', 'arrondie': 'Arrondie (Nunito)', 'empattement': 'À empattements (Roboto Slab)', 'elegante': 'Élégante', 'manuscrite': 'Manuscrite (Pacifico)', 'pochoir': 'Pochoir' };
 const LOAD: Record<FontId, () => Promise<{ default: any }>> = {
   'droite': () => import('../fonts/droite.json'), 'droite-gras': () => import('../fonts/droite-gras.json'), 'etroite': () => import('../fonts/etroite.json'), 'arrondie': () => import('../fonts/arrondie.json'),
   'empattement': () => import('../fonts/empattement.json'), 'elegante': () => import('../fonts/elegante.json'), 'manuscrite': () => import('../fonts/manuscrite.json'), 'pochoir': () => import('../fonts/pochoir.json'),

@@ -7,18 +7,30 @@ Modeleur 3D de pièces pour tablette Android (pensé pour la Galaxy Tab S9), dan
 - **Esquisses** sur plan, face ou plan décalé : ligne, rectangles, cercle, arcs, polygone, oblong, ajuster, décaler, congé, chanfrein, symétrie, conversion d'arêtes, relations et cotes pilotantes (les cotes acceptent un calcul, par exemple `40/2+3`).
 - **Fonctions** : bossage et enlèvement (extrudé, révolution, balayé), lissage, perçage (simple, lamé, fraisé, avant-trou de taraudage), congé, chanfrein, coque, répétitions linéaire et circulaire, symétrie, plan de référence.
 - **Arbre** modifiable : éditer, renommer, déplacer, désactiver, barre de reprise.
-- **Évaluer** : mesure, propriétés de masse, vue en coupe.
+- **Filetages** métriques ISO (vis et taraudages) avec jeu réglable pour l'impression 3D : filets réels dans le STL, le 3MF et le STEP.
+- **Texte** gravé ou en relief, huit polices embarquées.
+- **Évaluer** : mesure, propriétés de masse, vue en coupe, relevé de surface au sol (surface, périmètre, plan PDF ou DXF).
 - **Mise en plan** : vues, cotes, cartouche, PDF.
 
 | Format | Ouvrir | Enregistrer |
 |---|---|---|
 | STEP (.step, .stp) | oui, comme volume importé modifiable par de nouvelles fonctions | oui, AP214, s'ouvre dans SolidWorks |
+| Macro SolidWorks 2025 (.txt) | non | oui, refait les esquisses, cotes et fonctions dans SolidWorks |
 | .atelier | oui, avec esquisses et fonctions | oui |
 | STL, 3MF | non | oui, pour l'impression 3D |
-| PDF | non | oui, mise en plan |
+| PDF | non | oui, mise en plan et relevé de surface |
+| DXF | non | oui, relevé de surface |
 | .sldprt | non : format fermé, lisible seulement par SolidWorks | non |
 
-Entre SolidWorks et la tablette, le fichier d'échange est le **STEP** : la géométrie est exacte, mais les esquisses et les fonctions d'origine ne sont pas transmises.
+De la tablette vers SolidWorks, deux chemins : la **macro**, qui donne un arbre modifiable, et le **STEP**, qui donne le volume exact sans l'arbre. De SolidWorks vers la tablette, seul le STEP convient.
+
+### Utiliser la macro
+
+1. Ouvrir le fichier `… - macro SolidWorks.txt` avec le Bloc-notes et tout copier.
+2. Dans SolidWorks : Outils > Macro > Nouvelle, donner un nom, enregistrer.
+3. Remplacer tout le texte de la fenêtre par le texte copié, puis F5 (si une liste apparaît, choisir `main`).
+
+La macro mesure chaque fonction après l'avoir créée (volume, centre de gravité) et la refait autrement si le résultat diffère ; un compte rendu signale ce qui reste à vérifier. Les filetages deviennent des filetages cosmétiques, le texte des contours d'esquisse. Elle a été mise au point avec un simulateur de l'API construit sur la documentation officielle, pas encore dans SolidWorks même.
 
 ## Développer
 
@@ -38,7 +50,7 @@ L'APK se construit sans Android Studio, avec les paquets Debian/Ubuntu cités da
 - `src/kernel` : reconstruction des pièces avec Open CASCADE, dans un Web Worker
 - `src/view` : vue 3D, gestes, outils d'esquisse
 - `src/ui` : interface
-- `src/export` : STL, 3MF, PDF
+- `src/export` : STL, 3MF, PDF, DXF, macro SolidWorks (`swmacro.bas` est la boîte à outils VBA)
 - `android` : enveloppe Android (WebView, fichiers, partage)
 
 Licences des composants : [public/LICENCES.txt](public/LICENCES.txt). SolidWorks est une marque de Dassault Systèmes ; ce projet est indépendant.

@@ -5,6 +5,7 @@ import { STD, add, cross, dist, dot, frameFromNormal, mul, sub as vsub, toLocal,
 import { projectEdge } from '../core/project';
 import { profiles, type Loop } from '../core/regions';
 import { solve } from '../core/solver';
+import type { Recipe } from '../core/recipe';
 import type {
   AxisRef, EdgeRef, Ext, FChamfer, FCircular, FExtrude, FFillet, FHole, FImport, FLinear, FLoft, FMirror, FRevolve, FShell, FSweep, FText, FThread,
   FaceRef, FeatResult, Feature, Frame, MassProps, MeshData, Op, PlaneRef, Prim, ProjView, RebuildResult, Sketch, V2, V3, VertexRef, ViewName,
@@ -13,6 +14,7 @@ import {
   type Body, CadError, type OC, type Shape, ShapeMap, type Topo, ax1, ax2, bbox, carryNames, compound, cut, describe, dir, edgeGeom, emptyBody, errText,
   faceFrame, fillNames, freeArena, fuse, fuseAll, getOC, heapMB, k, list, meshOf, mirroring, plnOf, pnt, range, readP, rotation, setOC, sub, transform, translation, unlist, vec, volume,
 } from './occ';
+import { buildRecipe } from './recipe';
 import { threadProfile, threadTool, type ThreadGeom, type ThreadMark } from './thread';
 
 interface Tool { op: Op; body: Body; marks?: ThreadMark[] }
@@ -286,7 +288,7 @@ export class Engine {
       g.rc = cone(e); if (whole) g.rc2 = cone(x); const depth = Math.abs((g.rc ?? q.crest) - q.crest) + Math.abs((g.rc2 ?? q.crest) - q.crest); if (depth > g.len - F.pitch / 4 && g.rc2 !== undefined && x.re === undefined) g.rc2 = undefined;
       if (!marks) return threadTool(g, `${F.id}:${i}`);
       const maj = F.dia / 2, r = s.inner ? Math.max(s.r, maj - 0.54127 * F.pitch) : Math.min(s.r, maj), thin = s.inner ? maj : maj - 0.61343 * F.pitch; const L = g.len, R = s.inner ? 0 : s.r + 0.05, ch: ThreadMark['ch'] = [e.re === undefined ? g.rc : undefined, whole && x.re === undefined ? g.rc2 : undefined];
-      marks.push({ o: g.f.o, z, len: L, whole, r, thin, inner: s.inner, free: [e.free, whole && x.free], ch: [g.rc, g.rc2], label: `M${nom}×${fmt(F.pitch)}${F.left ? ' à gauche' : ''}` });
+      marks.push({ o: g.f.o, z, len: L, whole, body: s.r, r, thin, inner: s.inner, free: [e.free, whole && x.free], ch: [g.rc, g.rc2], label: `M${nom}×${fmt(F.pitch)}${F.left ? ' à gauche' : ''}` });
       const poly = (pts: V2[]): Body => { const oc = getOC(); const W = ([a, b]: V2) => pnt(add(add(g.f.o, mul(g.f.x, a)), mul(z, b))); const w = k(new oc.BRepBuilderAPI_MakeWire()); pts.forEach((p, j) => w.Add(k(k(new oc.BRepBuilderAPI_MakeEdge(W(p), W(pts[(j + 1) % pts.length]))).Edge()))); const mk = k(new oc.BRepPrimAPI_MakeRevol(k(k(new oc.BRepBuilderAPI_MakeFace(k(w.Wire()), true)).Face()), ax1(g.f.o, z), false)); mk.Build(range()); const solids = sub(k(mk.Shape()), 'SOLID'); for (const y of solids) if (volume(y) < 0) y.Reverse(); return fillNames({ solids, names: new ShapeMap() }, `${F.id}:${i}`); };
       const parts: Body[] = []; if (Math.abs(r - s.r) > 1e-4) parts.push(poly([[r, e.free ? -0.05 : 0], [r, whole && x.free ? L + 0.05 : L], [R, whole && x.free ? L + 0.05 : L], [R, e.free ? -0.05 : 0]]));
       const c45 = s.inner ? 1 : -1; for (const j of [0, 1] as const) { const c = ch[j]; if (c === undefined || (c - r) * c45 < 1e-4) continue; const t = (v: number) => j ? L - v : v, h = (c - r) * c45; parts.push(poly(s.inner ? [[c + 0.05, t(-0.05)], [0, t(-0.05)], [0, t(h)], [r, t(h)]] : [[c - 0.05, t(-0.05)], [R, t(-0.05)], [R, t(h + R - r)]])); }
@@ -483,6 +485,22 @@ export class Engine {
     const done = new Map<string, Res>(), marks: ThreadMark[] = []; let prev: Res = { key: '0', body: this.bodies.get('0')!, bodyKey: '0', out: { id: '' } }, own = false;
     F.forEach((f, i) => { own ||= f.type === 'thread'; const r = own ? this.run(f, prev, done, `plan:${i}:${this.cache[i].key}`, false, true) : this.cache[i]; if (!f.suppressed) { done.set(f.id, r); if (!r.out.error) for (const t of r.tools ?? []) if (t.marks) marks.push(...t.marks); } prev = r; });
     return { solids: prev.body.solids, marks };
+  }
+
+  /** Étapes à refaire dans SolidWorks, avec le volume attendu après chacune. */
+  recipe(): Recipe {
+    return this.tidy(() => {
+      if (!this.lastBody.body.solids.length) throw new CadError('La pièce ne contient aucun volume.');
+      return buildRecipe({
+        topo: r => this.topo(r), findFace: (r, x) => this.findFace(r, x), findEdge: (r, x) => this.findEdge(r, x), axis: (r, done, a) => this.axis(r, done, a), run: (F, prev, done, key) => this.run(F, prev, done, key, false, true),
+        /** un point vraiment sur la face (son centre peut tomber dans un trou), au milieu du plus grand triangle du maillage */
+        facePoint: (r, i) => {
+          const m = this.meshes.get(r.bodyKey) ?? meshOf(r.body, this.topo(r), r.bodyKey), P = (j: number): V3 => [m.pos[m.idx[j] * 3], m.pos[m.idx[j] * 3 + 1], m.pos[m.idx[j] * 3 + 2]]; this.meshes.set(r.bodyKey, m); let best = -1, c: V3 = this.topo(r).faces[i].m.p;
+          for (let j = m.groups[i * 2], n = j + m.groups[i * 2 + 1]; j < n; j += 3) { const [a, b, d] = [P(j), P(j + 1), P(j + 2)], s = Math.hypot(...cross(vsub(b, a), vsub(d, a))); if (s > best) { best = s; c = mul(add(add(a, b), d), 1 / 3); } }
+          const oc = getOC(), x = k(new oc.BRepExtrema_DistShapeShape(k(k(new oc.BRepBuilderAPI_MakeVertex(pnt(c))).Vertex()), this.topo(r).faces[i].s)); return x.IsDone() ? readP(k(x.PointOnShape2(1))) : c;
+        },
+      }, this.feats, this.cache, { key: '0', body: this.bodies.get('0')!, bodyKey: '0', out: { id: '' } });
+    });
   }
 
   /** Vues projetées avec arêtes cachées (pour la mise en plan). */
