@@ -4,6 +4,7 @@
 |---|---|
 | `5_casse-tetes_P1S.3mf` | Projet Bambu Studio : 2 plateaux placés et réglés (PLA, buse 0,4 mm, sans support) |
 | `Guide_et_solutions.pdf` | Impression, règles, puis solutions à partir de la page 3 |
+| `Le_Noeud_animation.mp4` | Le montage du Nœud en vidéo, étape par étape (1 min 37) |
 | `STL/` | Chaque pièce séparée, plus un STL par plateau complet |
 | `source/` | Scripts de génération et de contrôle |
 

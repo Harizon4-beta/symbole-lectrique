@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><style>@font-face{font-family:Rubik;font-weight:400 500;src:url(r4.woff2)}@font-face{font-family:Rubik;font-weight:700;src:url(r7.woff2)}</style><body style="margin:0"><canvas id="c"></canvas><script src="three.min.js"></script><script>
+__SCENE__
+const DATA=__DATA__;
+const sc=makeScene(THREE,DATA,document.getElementById('c')),O=document.createElement('canvas');O.width=O.height=1080;const g=O.getContext('2d');
+const wrap=(t,w)=>{const L=[''];for(const x of t.split(' ')){const u=(L[L.length-1]+' '+x).trim();if(g.measureText(u).width>w)L.push(x);else L[L.length-1]=u}return L};
+let last='';window.shot=(n,t)=>{const s=DATA.steps[n],K=s.k,i=Math.max(0,K.findIndex((k,j)=>j&&t<=k[0])-1),still=JSON.stringify(K[i][1])===JSON.stringify(K[i+1][1]),ar=s.ar.findIndex(a=>t>=a[0]&&t<a[1]),key=n===14||!still?'':[n,i,ar].join();
+ if(!key||key!==last)sc.draw(n,t,{w:1080,h:800,pr:1,yaw:n===14?Math.PI*2*t/s.d:0});last=key;g.fillStyle='#eeebe6';g.fillRect(0,0,1080,800);g.drawImage(document.getElementById('c'),0,0);
+ g.fillStyle='#17181c';g.fillRect(0,800,1080,280);g.fillStyle='#fff';g.textBaseline='alphabetic';g.font='700 54px Rubik, Arial';g.fillText(TXT[n][0],50,884);g.font='400 33px Rubik, Arial';wrap(TXT[n][1],980).forEach((l,i)=>g.fillText(l,50,942+i*44));
+ if(n&&n<14){g.textAlign='right';g.font='500 30px Rubik, Arial';g.fillStyle='#b9b6b0';g.fillText('étape '+n+' sur 13',1030,880);g.textAlign='left'}
+ let T=0,c=0;DATA.steps.forEach((s,i)=>{if(i<n)c+=s.d;T+=s.d});g.fillStyle='#3b3c43';g.fillRect(0,1068,1080,12);g.fillStyle='#e4674a';g.fillRect(0,1068,1080*(c+t)/T,12);
+ return O.toDataURL('image/jpeg',.92)};window.steps=DATA.steps.map(s=>s.d);
+</script></body>
